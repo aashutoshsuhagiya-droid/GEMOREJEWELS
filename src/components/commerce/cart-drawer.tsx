@@ -1,16 +1,32 @@
 "use client";
 
-import Image from "next/image";
-import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatAud } from "@/data/products";
 import { useCart } from "./cart-store";
+import { CartLine } from "./cart-line";
+import { ShippingProgress } from "./shipping-progress";
+import { useDialogFocus } from "@/components/admin/use-dialog-focus";
+import { CjButton } from "@/components/cj/cj-button";
+import { CjIcon } from "@/components/cj/cj-icon";
 
 export function CartDrawer() {
-  const { items, isOpen, setOpen, updateQuantity, removeItem, subtotal } = useCart();
+  const { items, isOpen, setOpen, updateQuantity, removeItem, subtotal, promotion } = useCart();
   const [freeShippingThreshold, setFreeShippingThreshold] = useState(40);
-  useEffect(() => { if (!isOpen) return; fetch("/api/storefront/settings").then(response => response.ok ? response.json() : null).then(data => { if (typeof data?.freeShippingThreshold === "number") setFreeShippingThreshold(data.freeShippingThreshold); }).catch(() => undefined); }, [isOpen]);
-  const remaining = Math.max(0, freeShippingThreshold - subtotal);
-  const progress = Math.min(100, Math.round((subtotal / Math.max(1, freeShippingThreshold)) * 100));
-  return <aside className={`cart-drawer ${isOpen ? "open" : ""}`} aria-label="Shopping cart"><div className="drawer-head"><h2>Your bag</h2><button className="close-drawer" onClick={() => setOpen(false)} aria-label="Close cart">×</button></div><div className="cart-lines">{items.length === 0 ? <p className="empty-state">Your bag is ready for a lifetime moment.</p> : items.map(item => <div className="cart-line" key={item.slug}><Image src={item.image} alt="Placeholder product thumbnail" width={170} height={170}/><div><h3>{item.name}</h3><p>{item.carat} · {item.metal}</p><strong>{formatAud(item.audPrice)}</strong><div className="qty-row"><button onClick={() => updateQuantity(item.slug, item.quantity - 1)} aria-label="Decrease quantity">−</button><span>{item.quantity}</span><button onClick={() => updateQuantity(item.slug, item.quantity + 1)} aria-label="Increase quantity">+</button><button className="remove-button" onClick={() => removeItem(item.slug)}>Remove</button></div></div></div>)}</div><div className="drawer-bottom"><div className="subtotal"><span>Subtotal</span><strong>{formatAud(subtotal)}</strong></div><div className="shipping-progress">{remaining > 0 ? `You're ${formatAud(remaining)} from free express delivery` : "Your order includes free express delivery"}<div className="progress-bar"><span style={{ width: `${progress}%` }}/></div></div><div className="drawer-actions"><Link href="/cart" onClick={() => setOpen(false)} className="button button-outline button-small">View cart</Link><Link href="/checkout" onClick={() => setOpen(false)} className="button button-small">Checkout</Link></div></div></aside>;
+  const panel = useRef<HTMLElement>(null);
+  useDialogFocus(panel, () => setOpen(false), isOpen);
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    fetch("/api/storefront/settings").then(response => response.ok ? response.json() : null).then(data => { if (active && typeof data?.freeShippingThreshold === "number") setFreeShippingThreshold(data.freeShippingThreshold); }).catch(() => undefined);
+    return () => { active = false; document.body.style.overflow = previous; };
+  }, [isOpen]);
+  return <>{isOpen ? <div className="cart-backdrop" onClick={() => setOpen(false)} aria-hidden="true"/> : null}
+    <aside ref={panel} id="shopping-cart" className={`cart-drawer${isOpen ? " open" : ""}`} role="dialog" aria-modal={isOpen ? true : undefined} aria-labelledby="cart-drawer-title" aria-hidden={!isOpen} inert={!isOpen}>
+      <div className="drawer-head"><h2 id="cart-drawer-title">Your bag</h2><button type="button" className="close-drawer" data-autofocus onClick={() => setOpen(false)} aria-label="Close cart"><CjIcon name="close"/></button></div>
+      <div className="cart-lines">{items.length ? items.map(item => <CartLine key={item.slug} item={item} onQuantity={updateQuantity} onRemove={removeItem} onNavigate={() => setOpen(false)}/>) : <div className="empty-state"><p>Your bag is ready for a lifetime moment.</p><CjButton href="/collections/engagement" onClick={() => setOpen(false)}>Find your ring</CjButton></div>}</div>
+      <div className="drawer-bottom"><div className="subtotal"><span>Subtotal</span><strong>{formatAud(subtotal)}</strong></div><div className="drawer-actions"><CjButton href="/cart" onClick={() => setOpen(false)} variant="secondary" small>View cart</CjButton><CjButton href="/checkout" onClick={() => setOpen(false)} small>Checkout</CjButton></div><ShippingProgress subtotal={subtotal} threshold={freeShippingThreshold} shippingFree={promotion?.shippingFree}/></div>
+    </aside>
+  </>;
 }

@@ -1,4 +1,28 @@
 "use client";
-import { useState } from "react";
-const filters = { Metal: ["Platinum", "Yellow Gold", "Rose Gold", "White Gold"], Carat: ["Under 1ct", "1–1.5ct", "1.5–2ct", "2ct+"], Shape: ["Round", "Oval", "Emerald", "Pear"], Setting: ["Solitaire", "Halo", "Bezel", "Three-Stone"], Price: ["Under $3,000", "$3,000–$5,000", "$5,000+"], Clarity: ["VVS", "VS"], Colour: ["D–F", "G–H"], Certification: ["IGI Certified"] };
-export function FilterSidebar({ active, onToggle, mobileOpen = false, onClose }: { active: string[]; onToggle: (filter: string) => void; mobileOpen?: boolean; onClose?: () => void }) { return <aside className={`filters ${mobileOpen ? "mobile-open" : ""}`}><div className="filter-mobile-head"><strong>Filters</strong><button onClick={onClose} aria-label="Close filters">×</button></div>{Object.entries(filters).map(([group, choices]) => <details className="filter-group" key={group} open={group === "Metal" || group === "Carat"}><summary>{group}</summary>{choices.map((choice, index) => <label className="filter-option" key={choice}><input type="checkbox" checked={active.includes(choice)} onChange={() => onToggle(choice)}/>{choice} <small>({12 + index * 4})</small></label>)}</details>)}<div className="filter-actions">{active.length > 0 && <button className="clear-filters" onClick={() => active.forEach(onToggle)}>Clear all</button>}<button className="button button-small" onClick={onClose}>View results</button></div></aside>; }
+
+import { useEffect, useRef } from "react";
+import { useDialogFocus } from "@/components/admin/use-dialog-focus";
+import { CjButton } from "@/components/cj/cj-button";
+import { CjIcon } from "@/components/cj/cj-icon";
+import type { CatalogFacet, CatalogFilters, FacetKey } from "@/components/cj/catalog-filters";
+
+export function FilterSidebar({ facets, filters, onToggle, onClear, mobileOpen = false, onClose }: { facets: CatalogFacet[]; filters: CatalogFilters; onToggle: (key: FacetKey, value: string) => void; onClear: () => void; mobileOpen?: boolean; onClose: () => void }) {
+  const panel = useRef<HTMLElement>(null);
+  useDialogFocus(panel, onClose, mobileOpen);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const media = window.matchMedia("(min-width: 720px)");
+    const resized = () => { if (media.matches) onClose(); };
+    media.addEventListener("change", resized);
+    return () => { document.body.style.overflow = previous; media.removeEventListener("change", resized); };
+  }, [mobileOpen, onClose]);
+  return <>{mobileOpen ? <div className="filter-backdrop" onClick={onClose} aria-hidden="true"/> : null}
+    <aside ref={panel} id="collection-filters" className={`filters${mobileOpen ? " mobile-open" : ""}`} aria-label="Filter collection" role={mobileOpen ? "dialog" : undefined} aria-modal={mobileOpen ? true : undefined}>
+      <div className="filter-mobile-head"><strong>Filters</strong><button type="button" className="icon-link" data-autofocus onClick={onClose} aria-label="Close filters"><CjIcon name="close"/></button></div>
+      {facets.map(facet => <details className="filter-group" key={facet.key} open={["metal", "shape", "carat", "price"].includes(facet.key)}><summary>{facet.label}<CjIcon name="chevron" size={14}/></summary>{facet.options.map(option => <label className="filter-option" key={option.value}><input type="checkbox" checked={Boolean(filters[facet.key]?.includes(option.value))} onChange={() => onToggle(facet.key, option.value)}/><span>{option.label}</span><small>({option.count})</small></label>)}</details>)}
+      <div className="filter-actions"><button type="button" className="clear-filters" onClick={onClear}>Clear all</button><CjButton small onClick={onClose}>View results</CjButton></div>
+    </aside>
+  </>;
+}

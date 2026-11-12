@@ -1,0 +1,474 @@
+{
+  "origin": "http://localhost:3001",
+  "timestamp": "2026-11-12T06:35:20.997Z",
+  "checks": [
+    "Desktop mega menu opens below the navy strip and Escape restores focus without reopening it.",
+    "Search dialog traps focus, locks page scrolling and closes with Escape.",
+    "Style tiles reach scale(1.1); carousel arrows, counters and boundary states update.",
+    "FAQs open and close by keyboard with navy icons and a 400 ms transition.",
+    "Mobile drawer expands navigation, stays navy, and restores hamburger focus on Escape.",
+    "Live PLP filters select navy checkboxes; product images crossfade in 200 ms without zoom.",
+    "Mobile filters open as a dialog and close with Escape.",
+    "PDP metal gradients, navy selection, AR dialog, cart quantities and checkout steps retain their behavior. No order was submitted.",
+    "The existing quiz completes, links its recommended setting, and restarts.",
+    "The mobile booking form saves through the existing endpoint and displays the navy confirmation.",
+    "The newsletter form validates consent, saves the subscription and displays confirmation.",
+    "Home, PLP, PDP, showroom, cart, checkout and FAQ have no horizontal overflow at 720, 1024 and 1280 px.",
+    "Reduced motion suppresses image zoom."
+  ],
+  "captures": [
+    {
+      "file": "home-1440.png",
+      "route": "/",
+      "width": 1440,
+      "pageWidth": 1440,
+      "height": 7704,
+      "heading": "Find the ring you'll love forever",
+      "navVisible": true,
+      "bodyFont": "jost, \"jost Fallback\", Arial, sans-serif, Arial, sans-serif",
+      "images": [
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        }
+      ],
+      "sections": [
+        {
+          "name": "hero",
+          "background": "rgb(255, 255, 255)",
+          "padding": "64px"
+        },
+        {
+          "name": "styles",
+          "background": "rgb(255, 255, 255)",
+          "padding": "120px"
+        },
+        {
+          "name": "ready-to-ship",
+          "background": "rgb(254, 250, 245)",
+          "padding": "80px"
+        },
+        {
+          "name": "showrooms",
+          "background": "rgb(255, 255, 255)",
+          "padding": "80px"
+        },
+        {
+          "name": "reviews",
+          "background": "rgb(22, 35, 58)",
+          "padding": "80px"
+        },
+        {
+          "name": "faqs",
+          "background": "rgb(255, 255, 255)",
+          "padding": "80px"
+        },
+        {
+          "name": "beyond",
+          "background": "rgb(254, 250, 245)",
+          "padding": "80px"
+        },
+        {
+          "name": "instagram",
+          "background": "rgb(255, 255, 255)",
+          "padding": "80px"
+        },
+        {
+          "name": "trust",
+          "background": "rgb(255, 255, 255)",
+          "padding": "80px"
+        },
+        {
+          "name": "newsletter",
+          "background": "rgb(254, 250, 245)",
+          "padding": "80px"
+        }
+      ]
+    },
+    {
+      "file": "plp-1440.png",
+      "route": "/collections/engagement?setting=Solitaire",
+      "width": 1440,
+      "pageWidth": 1440,
+      "height": 2434,
+      "heading": "Engagement Rings",
+      "navVisible": true,
+      "bodyFont": "jost, \"jost Fallback\", Arial, sans-serif, Arial, sans-serif",
+      "images": [
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        }
+      ],
+      "sections": []
+    },
+    {
+      "file": "pdp-1440.png",
+      "route": "/products/aaria-marquise-arc",
+      "width": 1440,
+      "pageWidth": 1440,
+      "height": 4111,
+      "heading": "Aaria Marquise Arc",
+      "navVisible": true,
+      "bodyFont": "jost, \"jost Fallback\", Arial, sans-serif, Arial, sans-serif",
+      "images": [
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        }
+      ],
+      "sections": []
+    },
+    {
+      "file": "home-390.png",
+      "route": "/",
+      "width": 390,
+      "pageWidth": 390,
+      "height": 7231,
+      "heading": "Find the ring you'll love forever",
+      "navVisible": false,
+      "bodyFont": "jost, \"jost Fallback\", Arial, sans-serif, Arial, sans-serif",
+      "images": [
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        }
+      ],
+      "sections": [
+        {
+          "name": "hero",
+          "background": "rgb(255, 255, 255)",
+          "padding": "64px"
+        },
+        {
+          "name": "styles",
+          "background": "rgb(255, 255, 255)",
+          "padding": "40px"
+        },
+        {
+          "name": "ready-to-ship",
+          "background": "rgb(254, 250, 245)",
+          "padding": "40px"
+        },
+        {
+          "name": "showrooms",
+          "background": "rgb(255, 255, 255)",
+          "padding": "40px"
+        },
+        {
+          "name": "reviews",
+          "background": "rgb(22, 35, 58)",
+          "padding": "40px"
+        },
+        {
+          "name": "faqs",
+          "background": "rgb(255, 255, 255)",
+          "padding": "40px"
+        },
+        {
+          "name": "beyond",
+          "background": "rgb(254, 250, 245)",
+          "padding": "40px"
+        },
+        {
+          "name": "instagram",
+          "background": "rgb(255, 255, 255)",
+          "padding": "40px"
+        },
+        {
+          "name": "trust",
+          "background": "rgb(255, 255, 255)",
+          "padding": "40px"
+        },
+        {
+          "name": "newsletter",
+          "background": "rgb(254, 250, 245)",
+          "padding": "40px"
+        }
+      ]
+    },
+    {
+      "file": "plp-390.png",
+      "route": "/collections/engagement?setting=Solitaire",
+      "width": 390,
+      "pageWidth": 390,
+      "height": 4869,
+      "heading": "Engagement Rings",
+      "navVisible": false,
+      "bodyFont": "jost, \"jost Fallback\", Arial, sans-serif, Arial, sans-serif",
+      "images": [
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        }
+      ],
+      "sections": []
+    },
+    {
+      "file": "pdp-390.png",
+      "route": "/products/aaria-marquise-arc",
+      "width": 390,
+      "pageWidth": 390,
+      "height": 4702,
+      "heading": "Aaria Marquise Arc",
+      "navVisible": false,
+      "bodyFont": "jost, \"jost Fallback\", Arial, sans-serif, Arial, sans-serif",
+      "images": [
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        },
+        {
+          "loaded": true,
+          "fallback": false
+        }
+      ],
+      "sections": []
+    }
+  ],
+  "consoleErrors": []
+}

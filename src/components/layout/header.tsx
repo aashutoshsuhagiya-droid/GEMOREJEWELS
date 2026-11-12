@@ -1,29 +1,98 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
-import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnnouncementBar } from "./announcement-bar";
+import { Logo } from "./logo";
+import { MobileMenu } from "./mobile-menu";
 import { CartDrawer } from "@/components/commerce/cart-drawer";
 import { useCart } from "@/components/commerce/cart-store";
+import { useDialogFocus } from "@/components/admin/use-dialog-focus";
+import { CjIcon } from "@/components/cj/cj-icon";
+import { CjMegaMenu } from "@/components/cj/cj-mega-menu";
+import { CjButton } from "@/components/cj/cj-button";
+import { storefrontNavigation, type HeaderCollection, type HeaderFeature } from "@/components/cj/navigation";
 
-const nav = ["Ready-to-Ship", "Engagement", "Wedding", "Fine Jewelry", "Education", "Contact"];
-const navHref: Record<string, string> = { "Ready-to-Ship": "/collections/ready-to-ship", Engagement: "/collections/engagement", Wedding: "/collections/wedding", "Fine Jewelry": "/collections/fine-jewelry", Education: "/faq", Contact: "/showroom" };
-export type HeaderCollection = { id: string; name: string; slug: string };
-export type HeaderFeature = { slug: string; name: string; image: string; priceAud: number };
+export type { HeaderCollection, HeaderFeature } from "@/components/cj/navigation";
 
-function Logo() { return <Link className="logo" href="/" aria-label="GEMOIREJEWELSLLP home"><span className="logo-main">GEMOIRE</span><span className="logo-sub">JEWELS LLP</span></Link>; }
+export function Header({ collections = [], featured, cities = [] }: { collections?: HeaderCollection[]; featured?: HeaderFeature; cities?: string[] }) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [activeMenu, setActiveMenu] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restoringFocus = useRef(false);
+  const header = useRef<HTMLElement>(null);
+  const searchPanel = useRef<HTMLDivElement>(null);
+  const pathname = usePathname();
+  const { count, setOpen } = useCart();
+  const navigation = storefrontNavigation(cities, collections);
+  const activeItem = navigation.find(item => item.id === activeMenu);
+  const closeMobile = useCallback(() => setMobileOpen(false), []);
+  useDialogFocus(searchPanel, () => setSearchOpen(false), searchOpen);
 
-export function MegaMenu({ open, collections, featured }: { open: boolean; collections: HeaderCollection[]; featured?: HeaderFeature }) {
-  return <div className={`mega ${open ? "open" : ""}`}><div className="shell mega-grid"><div><h4>Shop by metal</h4><div className="mega-list"><Link href="/collections/engagement">Platinum</Link><Link href="/collections/engagement">Yellow Gold</Link><Link href="/collections/engagement">Rose Gold</Link><Link href="/collections/engagement">White Gold</Link></div></div><div><h4>Collections</h4><div className="mega-list">{collections.map(collection => <Link href={`/collections/${collection.slug}`} key={collection.id}>{collection.name}</Link>)}</div></div><div><h4>Guidance</h4><div className="mega-list"><Link href="/faq">Diamond education</Link><Link href="/faq">Our craft promise</Link><Link href="/showroom">Book an appointment</Link><Link href="/">Find your setting</Link></div></div>{featured ? <Link href={`/products/${featured.slug}`} className="featured-menu-card"><Image src={featured.image} alt={featured.name} width={600} height={500}/><div><span className="label">Featured</span><br/>{featured.name} · AUD ${featured.priceAud.toLocaleString("en-AU")}</div></Link> : null}</div></div>;
-}
+  useEffect(() => {
+    const update = () => setScrolled(window.scrollY > 40);
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    return () => window.removeEventListener("scroll", update);
+  }, []);
+  useEffect(() => {
+    setActiveMenu(null);
+    setMobileOpen(false);
+    setSearchOpen(false);
+  }, [pathname]);
+  useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
+  useEffect(() => {
+    if (!searchOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, [searchOpen]);
 
-export function Header({ collections = [], featured }: { collections?: HeaderCollection[]; featured?: HeaderFeature }) {
-  const [menu, setMenu] = useState(false); const [mega, setMega] = useState(false); const [scrolled, setScrolled] = useState(false); const { count, setOpen } = useCart();
-  useEffect(() => { const listen = () => setScrolled(window.scrollY > 8); listen(); window.addEventListener("scroll", listen); return () => window.removeEventListener("scroll", listen); }, []);
-  return <><AnnouncementBar/><header className={`site-header ${scrolled ? "scrolled" : ""}`} onMouseLeave={() => setMega(false)}><div className="shell header-inner"><div className="desktop-nav desktop-only">{nav.map(item => ["Engagement", "Wedding", "Fine Jewelry", "Education"].includes(item) ? <Link className="nav-button" href={navHref[item]} onMouseEnter={() => setMega(true)} onFocus={() => setMega(true)} key={item}>{item}</Link> : <Link key={item} href={navHref[item]}>{item}</Link>)}</div><div className="mobile-only"><button className="hamburger" aria-label="Open menu" onClick={() => setMenu(true)}><span/><span/></button></div><Logo/><div className="header-actions"><Link className="icon-link" href="/collections/engagement" aria-label="Search">⌕</Link><Link className="icon-link showroom-link desktop-only" href="/showroom">Visit a Showroom</Link><Link className="icon-link account-link" href="/account">Account</Link><button className="cart-trigger" aria-label="Open cart" onClick={() => setOpen(true)}>Bag <span className="cart-badge">{count}</span></button></div></div><MegaMenu open={mega} collections={collections} featured={featured}/></header><MobileMenu open={menu} collections={collections} onClose={() => setMenu(false)}/><CartDrawer /></>;
-}
+  function cancelClose() { if (closeTimer.current) clearTimeout(closeTimer.current); }
+  function showMenu(id: string) { cancelClose(); setActiveMenu(id); }
+  function scheduleClose() { cancelClose(); closeTimer.current = setTimeout(() => setActiveMenu(null), 180); }
 
-export function MobileMenu({ open, collections, onClose }: { open: boolean; collections: HeaderCollection[]; onClose: () => void }) {
-  return <aside className={`mobile-menu ${open ? "open" : ""}`} aria-hidden={!open}><div className="mobile-menu-top"><Logo/><button className="mobile-menu-close" onClick={onClose} aria-label="Close menu">×</button></div><input className="mobile-search" aria-label="Search products" placeholder="Search diamonds and settings"/><nav>{["Ready-to-Ship", "Engagement", "Wedding", "Fine Jewelry", "Education"].map(item => <details key={item}><summary>{item}</summary><Link onClick={onClose} href={navHref[item]}>Shop {item}</Link><Link onClick={onClose} href="/faq">Explore the guide</Link></details>)}{collections.length ? <details><summary>Collections</summary>{collections.map(collection => <Link onClick={onClose} href={`/collections/${collection.slug}`} key={collection.id}>{collection.name}</Link>)}</details> : null}</nav><span className="region-select">Region: Australia (AUD) · Change</span></aside>;
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) return null;
+  return <>
+    <a className="skip-link" href="#storefront-content">Skip to content</a>
+    <AnnouncementBar/>
+    <header ref={header} className={`site-header${scrolled ? " scrolled" : ""}`}
+      onMouseLeave={scheduleClose} onMouseEnter={cancelClose}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setActiveMenu(null); }}
+      onKeyDown={event => { if (event.key === "Escape") { const link = header.current?.querySelector<HTMLElement>(`[data-nav-id="${activeMenu}"]`); setActiveMenu(null); if (link && document.activeElement !== link) { restoringFocus.current = true; link.focus(); } } }}>
+      <div className="shell header-inner">
+        <button type="button" className="icon-link mobile-only" aria-label="Open menu" aria-expanded={mobileOpen} aria-controls="storefront-mobile-menu" onClick={() => setMobileOpen(true)}><CjIcon name="menu"/></button>
+        <Logo/>
+        <div className="header-actions">
+          <button type="button" className="icon-link desktop-only" aria-label="Search jewelry" aria-haspopup="dialog" aria-expanded={searchOpen} aria-controls="storefront-search" onClick={() => setSearchOpen(true)}><CjIcon name="search"/></button>
+          <Link className="icon-link account-link desktop-only" href="/account" aria-label="Your account"><CjIcon name="account"/><span>Account</span></Link>
+          <button type="button" className="icon-link cart-trigger" aria-label={`Open cart, ${count} ${count === 1 ? "item" : "items"}`} aria-haspopup="dialog" onClick={() => setOpen(true)}><CjIcon name="bag"/><span className="cart-badge">{count}</span></button>
+        </div>
+      </div>
+      <div className="cj-nav-strip">
+        <nav className="shell desktop-nav" aria-label="Main navigation">
+          {navigation.map(item => <Link key={item.id} href={item.href} className={`cj-nav-link${activeMenu === item.id ? " is-open" : ""}`} data-nav-id={item.id}
+            aria-expanded={activeMenu === item.id} aria-controls={activeMenu === item.id ? `mega-${item.id}` : undefined}
+            onMouseEnter={() => showMenu(item.id)} onFocus={() => { if (restoringFocus.current) restoringFocus.current = false; else showMenu(item.id); }}
+            onClick={() => setActiveMenu(null)}
+            onKeyDown={event => { if (event.key === "ArrowDown") { event.preventDefault(); showMenu(item.id); requestAnimationFrame(() => header.current?.querySelector<HTMLElement>(`#mega-${item.id} a`)?.focus()); } }}>
+            {item.label}{item.chevron ? <CjIcon className="cj-nav-chevron" name="chevron" size={10}/> : null}
+          </Link>)}
+        </nav>
+        {activeItem ? <CjMegaMenu item={activeItem} featured={featured} onNavigate={() => setActiveMenu(null)}/> : null}
+      </div>
+    </header>
+    <MobileMenu open={mobileOpen} navigation={navigation} onClose={closeMobile}/>
+    <CartDrawer/>
+    {searchOpen ? <div className="modal-backdrop" onMouseDown={() => setSearchOpen(false)}>
+      <div ref={searchPanel} id="storefront-search" className="modal cj-search-dialog" role="dialog" aria-modal="true" aria-labelledby="search-title" onMouseDown={event => event.stopPropagation()}>
+        <div className="drawer-head"><h2 id="search-title">Find your forever piece</h2><button type="button" className="icon-link" aria-label="Close search" onClick={() => setSearchOpen(false)}><CjIcon name="close"/></button></div>
+        <form action="/collections/all" className="cj-search-form"><label htmlFor="jewelry-search">Search jewelry, shapes and settings</label><input id="jewelry-search" name="q" type="search" placeholder="Try oval, halo or yellow gold" data-autofocus required/><CjButton type="submit">Search<CjIcon name="search" size={18}/></CjButton></form>
+      </div>
+    </div> : null}
+    <div id="storefront-content" tabIndex={-1}/>
+  </>;
 }

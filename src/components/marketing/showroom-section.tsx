@@ -1,6 +1,14 @@
-"use client";
-import Image from "next/image";
-import Link from "next/link";
-import { useEffect, useState } from "react";
-const cities = ["Los Angeles", "Houston", "San Diego", "Austin", "San Francisco"];
-export function ShowroomSection() { const [locations, setLocations] = useState(cities); const [city, setCity] = useState(cities[0]); useEffect(() => { fetch("/api/storefront/settings").then(response => response.ok ? response.json() : null).then(data => { if (data?.cities?.length) { setLocations(data.cities); setCity(data.cities[0]); } }).catch(() => undefined); }, []); return <section className="section section-forest showroom-home"><div className="shell showroom-grid"><div><p className="eyebrow eyebrow-light">A closer look</p><h2>Visit our showroom</h2><p style={{ color: "rgba(255,255,255,.72)", marginTop: 16 }}>Take your time with every proportion, in a private appointment shaped around your questions.</p><div className="city-pills">{locations.map(item => <button className={city === item ? "active" : ""} onClick={() => setCity(item)} key={item}>{item}</button>)}</div><Link href="/showroom" className="button button-white">Book an appointment</Link></div><div className="showroom-photo"><Image src="https://images.unsplash.com/photo-1506630448388-4e683c67ddb0?auto=format&fit=crop&w=1300&q=85" alt={`Placeholder interior photography for our ${city} showroom`} width={1000} height={650}/></div></div></section>; }
+import { adminRepository } from "@/lib/admin-repository";
+import { CjSection } from "@/components/cj/cj-section";
+import { CjButton } from "@/components/cj/cj-button";
+import { CjImage } from "@/components/cj/cj-image";
+import { editorialImages } from "@/components/cj/media";
+
+export function ShowroomSection() {
+  const cities = adminRepository.getSettings().cities;
+  const cityList = cities.length > 1 ? `${cities.slice(0, -1).join(", ")} & ${cities.at(-1)}` : cities[0];
+  return <CjSection data-cj-section="showrooms" aria-labelledby="home-showroom-title"><div className="cj-showroom-panel">
+    <div className="cj-showroom-frame"><div className="cj-showroom-image"><CjImage src={editorialImages.showroom} alt="A closer look at the details of fine jewelry" sizes="(max-width: 719px) 100vw, 45vw"/></div></div>
+    <div className="cj-split-copy"><p className="brand-headline">Visit a showroom</p><h2 className="cj-h2" id="home-showroom-title">Our showrooms, across India</h2><p className="body-m">{cityList ? `Open now in ${cityList}.` : "Discover your nearest GEMOIRE showroom."} Try on your favourites, compare diamonds and make space for a little magic.</p><CjButton href="/showroom">Book an appointment</CjButton></div>
+  </div></CjSection>;
+}

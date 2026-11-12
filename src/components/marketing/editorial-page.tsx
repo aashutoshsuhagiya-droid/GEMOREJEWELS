@@ -1,0 +1,16 @@
+import Link from "next/link";
+import { CjSection } from "@/components/cj/cj-section";
+import { CjButton } from "@/components/cj/cj-button";
+import { CjImage } from "@/components/cj/cj-image";
+import { editorialImages } from "@/components/cj/media";
+
+export const editorialStories = {
+  promise: { eyebrow: "Our promise", title: "A brilliant beginning, thoughtfully made", image: editorialImages.ring, intro: "A real diamond. A meaningful choice. A piece that will belong to your story for a lifetime.", paragraphs: ["Lab-grown diamonds have the same physical, chemical and optical properties as mined diamonds. They are grown in a controlled environment, then cut and polished to bring their character to life.", "Independent certification brings clarity to the details. Your diamond's available IGI certificate number appears on its product page, so you can make your choice with confidence."] },
+  difference: { eyebrow: "The GEMOIRE difference", title: "Care that continues beyond the moment", image: editorialImages.jewellery, intro: "The right ring comes with more than sparkle. It comes with people who care about the details as much as you do.", paragraphs: ["Explore certified lab-grown diamonds, considered settings and precious metals in your own time. Our specialists can help you compare shapes and proportions, online or in a private showroom appointment.", "Our lifetime manufacturing warranty and ongoing ring care are part of the story. Ask our team about resizing and care for your particular setting, so it continues to feel as good as the first day."] },
+  makers: { eyebrow: "Craft, not factory", title: "Made with intention. Finished with care.", image: editorialImages.gold, intro: "Behind a forever piece is a series of small, thoughtful decisions — and the people who make them.", paragraphs: ["From the curve of a band to the way a setting holds the light, every detail has a purpose. Our design consultations make room for your ideas, your proportions and the way you want to wear your jewelry.", "Your order's craft tracker follows its journey through design, crafting, inspection and delivery. We keep the details close, so you can look forward to the moment it becomes yours."] },
+};
+
+export function EditorialPage({ story }: { story: keyof typeof editorialStories }) {
+  const content = editorialStories[story];
+  return <main><CjSection><nav className="breadcrumb" aria-label="Breadcrumb"><Link href="/">Home</Link> / {content.eyebrow}</nav><div className="cj-editorial-grid"><div className="cj-editorial-copy"><p className="brand-headline">{content.eyebrow}</p><h1>{content.title}</h1><p className="body-l">{content.intro}</p>{content.paragraphs.map(paragraph => <p key={paragraph}>{paragraph}</p>)}<CjButton href="/showroom">Meet us in a showroom</CjButton></div><div className="cj-editorial-image"><CjImage src={content.image} alt="The details of fine jewelry" sizes="(max-width: 719px) 100vw, 50vw"/></div></div></CjSection><CjSection background="warm"><div className="section-heading center"><h2 className="cj-h2">Find a piece that feels like you</h2><p className="lede">The next chapter begins with a little inspiration.</p><CjButton href="/collections/engagement">Explore engagement rings</CjButton></div></CjSection></main>;
+}

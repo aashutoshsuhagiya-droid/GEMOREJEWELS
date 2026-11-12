@@ -6,42 +6,28 @@ export default {
     extend: {
       colors: {
         cullen: {
-          linen: "#FDFBF7",         // Cullen primary warm neutral background
-          oatmeal: "#F7F5F0",       // Secondary section fill & card image background
-          card: "#FFFFFF",
-          charcoal: "#1C1917",      // Deep stone primary ink
-          muted: "#6B7280",         // Secondary descriptive text
-          forest: "#1B382B",        // Cullen signature deep emerald/forest CTA
-          forestHover: "#13291F",
-          gold: "#C5A880",          // Champagne gold for rating stars, badges & lines
-          goldLight: "#F7F3EB",
-          border: "#E7E3DA",       // Hairline editorial divider
-          borderDark: "#D6D1C6",
-          red: "#D9383A",           // Wishlist active heart
+          linen: "var(--cullen-linen)", oatmeal: "var(--cullen-oatmeal)", card: "#FFFFFF",
+          cream: "var(--cullen-cream)", charcoal: "var(--cullen-charcoal)", muted: "var(--cullen-muted)",
+          navy: "var(--cullen-navy)", navyDark: "var(--cullen-navy-dark)", navyHover: "var(--cullen-navy-hover)",
+          gold: "var(--cullen-gold)", goldLight: "var(--cullen-gold-light)", border: "var(--cullen-border)",
+          borderDark: "var(--cullen-border-dark)", red: "var(--cullen-red)",
         },
-        metal: {
-          yellow: "#E6CA65",
-          rose: "#E5A894",
-          white: "#E2E2E2",
-          platinum: "#CDD1D6",
+        cj: {
+          navy: { 50: "var(--cj-navy-50)", 100: "var(--cj-navy-100)", 200: "var(--cj-navy-200)", 400: "var(--cj-navy-400)", 500: "var(--cj-navy-500)", 600: "var(--cj-navy-600)", 900: "var(--cj-navy-900)" },
+          warm: "var(--cj-back-marketing)", ink: "var(--cj-neutral-900)", line: "var(--cj-neutral-500)",
         },
+        metal: { yellow: "#E6CA65", rose: "#E5A894", white: "#E2E2E2", platinum: "#CDD1D6" },
       },
-      fontFamily: {
-        serif: ["var(--font-editorial)", "Georgia", "serif"],
-        sans: ["var(--font-ui)", "Arial", "sans-serif"],
-      },
+      fontFamily: { serif: ["var(--display)"], sans: ["var(--sans)"] },
       boxShadow: {
-        'cullen-sm': '0 2px 8px rgba(28, 25, 23, 0.04)',
-        'cullen-md': '0 6px 20px rgba(28, 25, 23, 0.07)',
-        'cullen-lg': '0 16px 40px rgba(28, 25, 23, 0.09)',
-        'cullen-button': '0 4px 14px rgba(27, 56, 43, 0.16)',
-        'cullen-button-hover': '0 6px 20px rgba(27, 56, 43, 0.24)',
+        "cullen-sm": "0 2px 8px rgba(28, 25, 23, 0.04)",
+        "cullen-md": "0 6px 20px rgba(28, 25, 23, 0.07)",
+        "cullen-lg": "0 16px 40px rgba(28, 25, 23, 0.09)",
+        "cullen-button": "0 4px 14px rgba(31, 46, 68, 0.16)",
+        "cullen-button-hover": "0 6px 20px rgba(31, 46, 68, 0.24)",
       },
-      letterSpacing: {
-        widest: '0.22em',
-        luxury: '0.14em',
-      }
-    }
+      letterSpacing: { widest: "0.22em", luxury: "0.14em" },
+    },
   },
-  plugins: []
+  plugins: [],
 } satisfies Config;

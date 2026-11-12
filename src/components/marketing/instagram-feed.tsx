@@ -1,9 +1,16 @@
-import Link from "next/link";
 import { adminRepository } from "@/lib/admin-repository";
+import { CjCarousel } from "@/components/cj/cj-carousel";
+import { CjIconCard } from "@/components/cj/cj-icon-card";
+import { CjSection } from "@/components/cj/cj-section";
 
 export function InstagramFeed() {
   const settings = adminRepository.getSettings();
+  const handle = (settings.instagramHandle || "@GEMOIREJEWELSLLP").replace(/^@/, "");
+  const href = `https://www.instagram.com/${encodeURIComponent(handle)}/`;
   const products = new Map(adminRepository.listProducts().map(product => [product.id, product]));
   const items = adminRepository.list("instagram").filter(item => !item.underReview).sort((a, b) => a.position - b.position).slice(0, 12);
-  return <section className="section"><div className="shell"><div className="section-heading"><p className="eyebrow">In your words</p><h2>{settings.instagramHandle || "@GEMOIREJEWELSLLP"}</h2></div>{items.length ? <div className="instagram-strip">{items.map((item, index) => { const product = item.productId ? products.get(item.productId) : undefined; return <Link className="instagram-card" href={product ? `/products/${product.slug}` : "#top"} key={item.id}><img src={item.src} alt={product ? `${product.name} from ${settings.instagramHandle}` : `Community jewellery image ${index + 1}`} width={600} height={600}/><span aria-label={`View story ${index + 1}`}>▷</span></Link>; })}</div> : <p className="lede">Our next community edit is under review.</p>}</div></section>;
+  return <CjSection data-cj-section="instagram" aria-labelledby="instagram-title">
+    <div className="section-heading center"><h2 className="cj-h2" id="instagram-title">Instagram</h2><p className="lede">Little moments. Lasting sparkle. Follow <a href={href} target="_blank" rel="noopener noreferrer">@{handle}</a>.</p></div>
+    {items.length ? <CjCarousel label="Instagram photos">{items.map((item, index) => <CjIconCard key={item.id} image={item.src} title={`Visit @${handle} on Instagram`} alt={products.get(item.productId || "")?.name || `Jewelry from the GEMOIRE community, photo ${index + 1}`} href={href} external withContent={false} aspect="square"/>)}</CjCarousel> : <p className="text-center">A new collection of moments is on its way.</p>}
+  </CjSection>;
 }

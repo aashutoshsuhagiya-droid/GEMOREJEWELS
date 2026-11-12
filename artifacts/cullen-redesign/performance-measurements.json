@@ -1,0 +1,135 @@
+{
+  "method": "A single local Chromium navigation measured with PerformanceObserver and CDP throttling. This is not a Lighthouse score or field CWV.",
+  "timestamp": "2026-11-12T06:36:45.022Z",
+  "origin": "http://localhost:3001",
+  "viewport": "412x823 @1.75x",
+  "conditions": {
+    "latencyMs": 150,
+    "downloadMbps": 1.6384,
+    "cpuSlowdown": 4,
+    "browserCacheDisabled": true
+  },
+  "firstContentfulPaintMs": 2884,
+  "largestContentfulPaintMs": 2884,
+  "cumulativeLayoutShift": 0,
+  "observedStartupBlockingMs": 121,
+  "observationWindowMs": 5890,
+  "documentResponseMs": 73,
+  "resources": [
+    {
+      "path": "/_next/image",
+      "transferBytes": 12582,
+      "durationMs": 460
+    },
+    {
+      "path": "/_next/static/css/d52927da7a5295d9.css",
+      "transferBytes": 15348,
+      "durationMs": 534
+    },
+    {
+      "path": "/_next/static/css/023eed993de12e9e.css",
+      "transferBytes": 7610,
+      "durationMs": 369
+    },
+    {
+      "path": "/_next/static/chunks/webpack-d3f06ae56ffc5356.js",
+      "transferBytes": 2084,
+      "durationMs": 243
+    },
+    {
+      "path": "/_next/static/chunks/4bd1b696-100b9d70ed4e49c1.js",
+      "transferBytes": 54664,
+      "durationMs": 1288
+    },
+    {
+      "path": "/_next/static/chunks/1255-d8a1861c775d9bcc.js",
+      "transferBytes": 46709,
+      "durationMs": 1146
+    },
+    {
+      "path": "/_next/static/chunks/main-app-052b0d1346637765.js",
+      "transferBytes": 872,
+      "durationMs": 431
+    },
+    {
+      "path": "/_next/static/chunks/2619-04bc32f026a0d946.js",
+      "transferBytes": 3706,
+      "durationMs": 596
+    },
+    {
+      "path": "/_next/static/chunks/5239-f59aa9c7e65a23ce.js",
+      "transferBytes": 5654,
+      "durationMs": 697
+    },
+    {
+      "path": "/_next/static/chunks/app/layout-22ac4475fce36b4f.js",
+      "transferBytes": 9248,
+      "durationMs": 827
+    },
+    {
+      "path": "/_next/static/chunks/3803-03ece6ea865b2e30.js",
+      "transferBytes": 40130,
+      "durationMs": 1425
+    },
+    {
+      "path": "/_next/static/chunks/app/page-5397c8dbec993adc.js",
+      "transferBytes": 5431,
+      "durationMs": 879
+    },
+    {
+      "path": "/_next/static/media/9dd75fadc5b3df29-s.p.woff2",
+      "transferBytes": 26888,
+      "durationMs": 629
+    },
+    {
+      "path": "/_next/static/media/7b89a4fd5e90ede0-s.p.woff2",
+      "transferBytes": 38076,
+      "durationMs": 687
+    },
+    {
+      "path": "/_next/image",
+      "transferBytes": 31138,
+      "durationMs": 518
+    },
+    {
+      "path": "/_next/image",
+      "transferBytes": 13344,
+      "durationMs": 362
+    },
+    {
+      "path": "/_next/image",
+      "transferBytes": 24730,
+      "durationMs": 485
+    },
+    {
+      "path": "/faq",
+      "transferBytes": 425,
+      "durationMs": 171
+    },
+    {
+      "path": "/account",
+      "transferBytes": 432,
+      "durationMs": 168
+    },
+    {
+      "path": "/showroom",
+      "transferBytes": 447,
+      "durationMs": 181
+    },
+    {
+      "path": "/collections/engagement",
+      "transferBytes": 454,
+      "durationMs": 179
+    },
+    {
+      "path": "/cart",
+      "transferBytes": 443,
+      "durationMs": 190
+    },
+    {
+      "path": "/collections/ready-to-ship",
+      "transferBytes": 457,
+      "durationMs": 179
+    }
+  ]
+}

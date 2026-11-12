@@ -1,1 +1,1 @@
-export { MegaMenu } from "./header";
+export { CjMegaMenu as MegaMenu } from "@/components/cj/cj-mega-menu";

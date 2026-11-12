@@ -1,5 +1,25 @@
 import Link from "next/link";
 import { adminRepository } from "@/lib/admin-repository";
+import { Logo } from "./logo";
+import { CjIcon } from "@/components/cj/cj-icon";
+import { CjPaymentIcons } from "@/components/cj/cj-payment-icons";
 
-const groups = [{ title: "Shop", links: ["Engagement rings", "Wedding rings", "Fine jewellery", "Ready-to-ship"] }, { title: "About us", links: ["Our story", "Diamond origins", "Our ateliers", "Journal"] }, { title: "Client care", links: ["Shipping & returns", "Lifetime warranty", "Ring sizing", "FAQs"] }, { title: "Contact", links: ["+61 2 8015 8340", "Mon–Fri, 9am–6pm AEST", "Private appointments", "hello@gemoirejewels.com"] }];
-export function Footer() { const locations = adminRepository.getSettings().cities; return <footer className="footer"><div className="shell"><div className="footer-grid"><div><div className="logo"><span className="logo-main">GEMOIRE</span><span className="logo-sub">JEWELS LLP</span></div><p>Fine jewellery with a considered point of view, made for the moments you carry forward.</p><div className="socials">{["IG", "TT", "FB", "YT", "P", "in"].map(s => <a href="#top" key={s} aria-label={s}>{s}</a>)}</div></div>{groups.map(group => <div key={group.title}><h4>{group.title}</h4><div className="footer-links">{group.links.map(link => <Link href={link.includes("Journal") ? "/blog" : link.includes("FAQ") ? "/faq" : link.includes("appointment") ? "/showroom" : "/collections/engagement"} key={link}>{link}</Link>)}</div></div>)}<div><h4>Our locations</h4><div className="footer-links">{locations.map(city => <span key={city}>{city}</span>)}</div></div></div><div className="footer-bottom"><span>Visa · Mastercard · Amex · G Pay · PayPal</span><span>Secure checkout · SSL encrypted</span><span>Australia (AUD)</span><span>Privacy · Terms</span><span>© 2026 GEMOIREJEWELSLLP</span></div></div></footer>; }
+const groups = [
+  { title: "Quick Links", links: [["Engagement rings", "/collections/engagement"], ["Wedding rings", "/collections/wedding"], ["Fine jewelry", "/collections/fine-jewelry"], ["Ready-to-Ship", "/collections/ready-to-ship"], ["Custom design", "/custom-design"], ["Gifts", "/gifts"]] },
+  { title: "About Us", links: [["Our promise", "/our-promise"], ["The GEMOIRE difference", "/our-difference"], ["Our makers", "/our-makers"], ["The journal", "/blog"], ["Find your setting", "/custom-design#find-your-setting"]] },
+  { title: "Client Care", links: [["Shipping & returns", "/faq"], ["Lifetime warranty", "/our-difference"], ["Ring sizing", "/faq"], ["Frequently asked questions", "/faq"], ["Your account", "/account"], ["Book an appointment", "/showroom"]] },
+];
+
+export function Footer() {
+  const settings = adminRepository.getSettings();
+  const instagram = `https://www.instagram.com/${encodeURIComponent((settings.instagramHandle || "@GEMOIREJEWELSLLP").replace(/^@/, ""))}/`;
+  return <footer className="footer"><div className="shell">
+    <div className="footer-brand"><Logo/><div className="socials"><a href={instagram} target="_blank" rel="noopener noreferrer" aria-label="GEMOIRE on Instagram (opens in a new tab)"><CjIcon name="instagram" size={18}/></a><a href="mailto:hello@gemoirejewels.com" aria-label="Email GEMOIRE"><CjIcon name="mail" size={18}/></a></div></div>
+    <div className="footer-grid">
+      {groups.map(group => <div key={group.title}><h2>{group.title}</h2><nav className="footer-links" aria-label={group.title}>{group.links.map(([label, href]) => <Link href={href} key={label}>{label}</Link>)}</nav></div>)}
+      <div><h2>Contact Us</h2><div className="footer-links"><a href="mailto:hello@gemoirejewels.com">hello@gemoirejewels.com</a><span>Private consultations by appointment</span><Link href="/showroom">Speak with a jewelry specialist</Link></div><div className="footer-service-areas"><h3>Service Areas</h3><nav className="footer-links" aria-label="Showroom cities">{settings.cities.map(city => <Link href={`/showroom?${new URLSearchParams({ city })}`} key={city}>{city}</Link>)}</nav></div></div>
+    </div>
+    <div className="footer-payments"><CjPaymentIcons/><p>All payments are 256-bit SSL secure and encrypted.</p></div>
+    <div className="footer-bottom"><span>© 2026 GEMOIREJEWELSLLP</span><nav aria-label="Legal"><Link href="/policies/terms">T&amp;C</Link><Link href="/policies/privacy">Privacy</Link></nav><span>AUD / USD</span></div>
+  </div></footer>;
+}

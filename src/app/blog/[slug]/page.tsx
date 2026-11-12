@@ -5,6 +5,7 @@ import { getAdminSession } from "@/lib/admin-auth";
 import { adminRepository } from "@/lib/admin-repository";
 import { metadataForPath } from "@/lib/seo";
 import { StorefrontStructuredData } from "@/components/seo/storefront-structured-data";
+import { CjImage } from "@/components/cj/cj-image";
 
 export const dynamic = "force-dynamic";
 
@@ -75,23 +76,23 @@ export default async function BlogPostPage({ params, searchParams }: BlogRoutePr
     <main>
       <article>
         <section className="page-top">
-          <div className="shell max-w-4xl">
+          <div className="shell journal-article">
             <p className="breadcrumb"><Link href="/blog">Journal</Link> / {post.category}</p>
             <p className="eyebrow">{post.category} · {date}</p>
-            {isPreview ? <p className="mb-3 inline-flex rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Draft preview</p> : null}
+            {isPreview ? <p className="mb-3 inline-flex rounded-full bg-cullen-goldLight px-3 py-1 text-xs font-semibold text-cullen-navy">Draft preview</p> : null}
             <h1>{post.title}</h1>
             <p className="lede">{post.excerpt}</p>
           </div>
         </section>
-        <section className="section pt-0">
-          <div className="shell max-w-4xl">
-            <img src={post.cover} alt="" className="aspect-video w-full rounded-md object-cover" />
-            <div className="mx-auto mt-10 max-w-3xl space-y-5 text-[17px] leading-8 text-cullen-muted">
+        <section className="section journal-post-section">
+          <div className="shell journal-article">
+            <div className="journal-image"><CjImage src={post.cover} alt={post.title} sizes="(max-width: 719px) 100vw, 960px"/></div>
+            <div className="journal-body">
               {post.body.split(/\n{2,}/).filter(Boolean).map((block, index) => (
                 <div key={index} dangerouslySetInnerHTML={{ __html: sanitizeLimitedMarkup(block) }} />
               ))}
             </div>
-            <Link href="/blog" className="mt-10 inline-block text-sm text-cullen-forest underline">Back to the journal</Link>
+            <Link href="/blog" className="mt-10 inline-block text-sm text-cullen-navy underline">Back to the journal</Link>
           </div>
         </section>
       </article>

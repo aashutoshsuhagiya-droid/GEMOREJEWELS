@@ -1,4 +1,16 @@
-import Image from "next/image";
-import Link from "next/link";
-import { Reveal } from "./reveal";
-export function Hero() { return <section className="hero"><div className="shell hero-inner"><div className="hero-copy"><Reveal><p className="eyebrow">New arrivals</p></Reveal><Reveal delay={.08}><h1>Find the ring you&apos;ll love forever.</h1></Reveal><Reveal delay={.16}><p className="lede">Lab-grown diamonds deliver identical sparkle at a more considered price.</p></Reveal><Reveal delay={.24}><div className="hero-actions"><Link href="/collections/engagement" className="button">Build your ring</Link><Link href="/collections/ready-to-ship" className="button button-outline">View ready-to-ship</Link></div></Reveal><Reveal delay={.32}><p className="deadline">□&nbsp; Order by Nov 11 with express crafting for Dec 24 delivery</p></Reveal></div><div className="hero-visual"><Image src="https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1600&q=88" alt="Placeholder lifestyle photography of hands holding a ring" width={1300} height={1300} priority/><span className="placeholder-note">Replace with GEMOIREJEWELSLLP lifestyle photography</span></div></div></section>; }
+import { CjButton } from "@/components/cj/cj-button";
+import { CjImage } from "@/components/cj/cj-image";
+import { CjSection } from "@/components/cj/cj-section";
+import { editorialImages, jewelleryBlur } from "@/components/cj/media";
+
+export function Hero() {
+  return <CjSection contained={false} className="cj-hero" data-cj-section="hero" aria-labelledby="hero-title">
+    <CjImage src={editorialImages.hero} alt="A diamond ring catching the light" sizes="100vw" priority placeholder="blur" blurDataURL={jewelleryBlur}/>
+    <div className="cj-hero-copy">
+      <p className="brand-headline">Engagement Rings</p>
+      <h1 className="cj-hero-h1" id="hero-title">Find the ring you&apos;ll love forever</h1>
+      <p className="body-l">Exceptional lab-grown diamonds. Thoughtfully crafted in precious metal, for a love that is entirely your own.</p>
+      <div className="hero-actions"><CjButton href="/collections/engagement" variant="inverted">Shop Engagement Rings</CjButton><CjButton href="/collections/ready-to-ship" variant="ghost">Shop Ready-to-Ship</CjButton></div>
+    </div>
+  </CjSection>;
+}

@@ -1,20 +1,47 @@
-import Image from "next/image";
-import Link from "next/link";
-import { adminRepository, toStorefrontProduct } from "@/lib/admin-repository";
+import { adminRepository } from "@/lib/admin-repository";
 import { StorefrontStructuredData } from "@/components/seo/storefront-structured-data";
 import { Hero } from "@/components/marketing/hero";
 import { StyleGrid } from "@/components/marketing/style-grid";
-import { QuizBand } from "@/components/marketing/quiz-band";
-import { GoldDivider } from "@/components/marketing/gold-divider";
 import { ValueStrip } from "@/components/marketing/value-strip";
 import { ShowroomSection } from "@/components/marketing/showroom-section";
-import { OriginsJourney } from "@/components/marketing/origins-journey";
 import { Testimonials } from "@/components/marketing/testimonials";
 import { FAQAccordion } from "@/components/marketing/faq-accordion";
 import { InstagramFeed } from "@/components/marketing/instagram-feed";
 import { NewsletterBand } from "@/components/marketing/newsletter-band";
-import { ProductCard } from "@/components/commerce/product-card";
-import { ShapeSelector } from "@/components/commerce/shape-selector";
+import { CjSection } from "@/components/cj/cj-section";
+import { CjButton } from "@/components/cj/cj-button";
+import { CjImage } from "@/components/cj/cj-image";
+import { CjCarousel } from "@/components/cj/cj-carousel";
+import { CjIconCard } from "@/components/cj/cj-icon-card";
+import { editorialImages } from "@/components/cj/media";
 
 export const dynamic = "force-dynamic";
-export default function Home() { const products = adminRepository.listProducts().filter(product => product.status === "active").map(toStorefrontProduct); const reviews = adminRepository.list("reviews").filter(review => review.status === "published").map(review => ({ id: review.id, name: review.customerName, city: review.city, quote: review.quote, rating: review.rating })); return <main id="top"><Hero/><section className="section section-oatmeal"><div className="shell"><div className="section-heading center"><p className="eyebrow">Find your silhouette</p><h2>Shop by diamond shape</h2><p className="lede">Discover the shape that feels like you.</p></div><ShapeSelector/></div></section><StyleGrid/><QuizBand/><section className="section section-oatmeal"><div className="shell ready-grid"><div><p className="eyebrow">Ready when you are</p><h2>Shipped this week, not next year</h2><p className="lede" style={{ marginTop: 16 }}>A small edit of quietly exceptional pieces, already crafted and waiting for their next chapter.</p><Link href="/collections/ready-to-ship" className="button">View ready-to-ship</Link></div><div className="postcard-stack"><Image src="https://images.unsplash.com/photo-1506630448388-4e683c67ddb0?auto=format&fit=crop&w=800&q=80" alt="Placeholder showroom photography" width={560} height={440}/><Image src="https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?auto=format&fit=crop&w=800&q=80" alt="Placeholder jewellery photography" width={560} height={440}/></div></div></section><GoldDivider/><ValueStrip/><ShowroomSection/><OriginsJourney/><section className="section"><div className="shell"><div className="section-heading center"><p className="eyebrow">New in the atelier</p><h2>Made to become yours</h2></div><div className="product-grid">{products.slice(0, 4).map(product => <ProductCard key={product.slug} product={product}/>)}</div></div></section><Testimonials reviews={reviews}/><FAQAccordion/><InstagramFeed/><NewsletterBand/><StorefrontStructuredData pathname="/"/></main>; }
+
+export default function Home() {
+  const reviews = adminRepository.list("reviews").filter(review => review.status === "published")
+    .sort((a, b) => b.rating - a.rating || b.createdAt.localeCompare(a.createdAt)).slice(0, 6)
+    .map(review => ({ id: review.id, name: review.customerName, city: review.city, quote: review.quote, rating: review.rating }));
+  return <main id="top">
+    <Hero/>
+    <StyleGrid/>
+    <CjSection background="warm" data-cj-section="ready-to-ship" aria-labelledby="ready-title"><div className="cj-split">
+      <div className="cj-split-copy"><p className="brand-headline">Ready-To-Ship</p><h2 className="cj-h2" id="ready-title">Ready when you are</h2><p className="body-m">Some moments simply cannot wait. Discover lab-grown diamond rings that have already been crafted with care, ready for your next chapter.</p><CjButton href="/collections/ready-to-ship">Shop Ready-to-Ship Rings</CjButton></div>
+      <div className="cj-split-image"><CjImage src={editorialImages.showroom} alt="Fine jewelry, ready to discover in person" sizes="(max-width: 719px) 100vw, 50vw"/></div>
+    </div></CjSection>
+    <ShowroomSection/>
+    <Testimonials reviews={reviews}/>
+    <FAQAccordion limit={8}/>
+    <CjSection background="warm" className="cj-beyond" data-cj-section="beyond" aria-labelledby="beyond-title">
+      <div className="section-heading center"><h2 className="cj-h2" id="beyond-title">Beyond the jewelry</h2><p className="lede">The care, people and principles behind every GEMOIRE piece.</p></div>
+      <CjCarousel label="Our story" perView={1}>
+        <CjIconCard title="Our promise" body="Real diamonds. Independent certification. A more considered beginning." image={editorialImages.ring} href="/our-promise" aspect="wide" action="Learn more"/>
+        <CjIconCard title="The GEMOIRE difference" body="IGI-certified diamonds and lifetime care, for all the chapters ahead." image={editorialImages.jewellery} href="/our-difference" aspect="wide" action="Learn more"/>
+        <CjIconCard title="Craft, not factory" body="Meet the thought, precision and human touch behind your forever piece." image={editorialImages.gold} href="/our-makers" aspect="wide" action="Learn more"/>
+      </CjCarousel>
+    </CjSection>
+    <InstagramFeed/>
+    <ValueStrip/>
+    <NewsletterBand/>
+    <StorefrontStructuredData pathname="/"/>
+  </main>;
+}
