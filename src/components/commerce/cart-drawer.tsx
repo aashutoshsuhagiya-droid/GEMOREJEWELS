@@ -48,17 +48,17 @@ export function CartDrawer() {
         {items.length === 0 ? (
           <p className="empty-state">Your bag is ready for a lifetime moment.</p>
         ) : items.map(item => (
-          <div className="cart-line" key={item.slug}>
+          <div className="cart-line" key={item.key}>
             <Image src={item.image} alt={item.name} width={170} height={170} />
             <div>
               <h3>{item.name}</h3>
               <p>{item.carat} · {item.metal}</p>
               <strong>{formatMoney(item.usdPrice)}</strong>
               <div className="qty-row">
-                <button onClick={() => updateQuantity(item.slug, item.quantity - 1)} aria-label="Decrease quantity">&minus;</button>
+                <button onClick={() => updateQuantity(item.key, item.quantity - 1)} aria-label="Decrease quantity">&minus;</button>
                 <span>{item.quantity}</span>
-                <button onClick={() => updateQuantity(item.slug, item.quantity + 1)} aria-label="Increase quantity">+</button>
-                <button className="remove-button" onClick={() => removeItem(item.slug)}>Remove</button>
+                <button onClick={() => updateQuantity(item.key, item.quantity + 1)} aria-label="Increase quantity">+</button>
+                <button className="remove-button" onClick={() => removeItem(item.key)}>Remove</button>
               </div>
             </div>
           </div>

@@ -1,6 +1,7 @@
 import { STATIC_USD_RATES } from "@/lib/currency";
 import { inferJewelryType } from "@/lib/jewelry-type";
 import type { AdminProduct } from "@/shared/admin-types";
+import type { DiamondSizeChoice } from "@/lib/diamond-sizes";
 
 export type Metal = "Platinum" | "18ct Yellow Gold" | "18ct Rose Gold" | "18ct White Gold";
 export type StorefrontProductImage = { src: string; alt: string; isPrimary?: boolean };
@@ -28,6 +29,8 @@ export type Product = {
   details?: string;
   igeCertNo?: string;
   color?: string;
+  // Set when the admin offers diamond sizes for this product: every size the page lists, smallest first.
+  diamondSizes?: DiamondSizeChoice[];
 };
 
 const placeholderImages = [

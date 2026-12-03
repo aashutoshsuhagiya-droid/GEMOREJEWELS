@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { Metal, Product, StorefrontProductImage } from "@/data/products";
 import { sanitizeLimitedRichText } from "@/lib/safe-rich-text";
 import { useCart } from "./cart-store";
@@ -22,6 +22,7 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
   const { formatMoney } = useCurrency();
   const [metal, setMetal] = useState<Metal>(initialMetal ?? product.metal);
   const [carat, setCarat] = useState(product.carat);
+  const sizeSelectId = useId();
   const [setting, setSetting] = useState(product.setting);
   const [image, setImage] = useState(0);
   const [saved, setSaved] = useState(false);
@@ -55,7 +56,7 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
         <p className="pdp-rating"><span className="stars">★★★★★</span> {product.rating} out of 5 · <a href="#reviews">{product.reviewCount} reviews</a></p>
         <div className="spec-quick"><span>Metal<strong>{metal.replace("18ct ", "")}</strong></span><span>Carat<strong>{carat}</strong></span><span>Clarity<strong>{product.clarity}</strong></span><span>Colour<strong>{product.color || "E"}</strong></span><span>Shape<strong>{product.shape}</strong></span></div>
         <div className="variant-block"><span>Metal — <span aria-live="polite">{metal}</span></span><MetalSwatches value={metal} onChange={setMetal} label="Choose precious metal"/></div>
-        <div className="variant-block"><span>Diamond</span><div className="variant-choices">{[...new Set([product.carat, "1.50ct", "2.00ct"])].map(option => <button type="button" className={`variant-choice ${carat === option ? "active" : ""}`} onClick={() => setCarat(option)} key={option}>{option} · {option === "2.00ct" ? "VVS1" : product.clarity}</button>)}</div></div>
+        {product.diamondSizes ? <div className="variant-block"><label htmlFor={sizeSelectId}>Diamond size</label><select id={sizeSelectId} className="diamond-size-select" value={carat} onChange={event => setCarat(event.target.value)}>{product.diamondSizes.map(size => <option value={size.carat} key={size.carat}>{size.carat}</option>)}</select></div> : <div className="variant-block"><span>Diamond</span><div className="variant-choices">{[...new Set([product.carat, "1.50ct", "2.00ct"])].map(option => <button type="button" className={`variant-choice ${carat === option ? "active" : ""}`} onClick={() => setCarat(option)} key={option}>{option} · {option === "2.00ct" ? "VVS1" : product.clarity}</button>)}</div></div>}
         <div className="variant-block"><span>Setting</span><div className="variant-choices">{[product.setting, "Solitaire", "Bezel"].filter((item, index, all) => all.indexOf(item) === index).map(option => <button type="button" className={`variant-choice ${setting === option ? "active" : ""}`} onClick={() => setSetting(option)} key={option}>{option}</button>)}</div></div>
         <div className="pdp-buttons"><button type="button" className="button" onClick={() => addItem({ ...product, usdPrice: adjusted, metal, carat, setting })}>Add to cart</button><button type="button" className={`heart-large ${saved ? "saved" : ""}`} aria-label={saved ? `Remove ${product.name} from saved items` : `Save ${product.name} for later`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}>{saved ? "♥" : "♡"}</button></div>        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
         <div className="detail-accordions">

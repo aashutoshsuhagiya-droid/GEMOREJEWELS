@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import Database from "better-sqlite3";
-import { diamondShapes, metalOptions, parseMetal, parseShape, productHref, productPrice } from "../src/lib/product-options.ts";
+import { cartLineKey, diamondShapes, metalOptions, metalSurcharge, parseMetal, parseShape, productHref, productPrice } from "../src/lib/product-options.ts";
+import { DIAMOND_SIZES, caratValue, diamondSizeChoices, diamondSizeError } from "../src/lib/diamond-sizes.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
 import { PRODUCTS_PER_PAGE, clampPage, pageCount, paginationItems, parsePage } from "../src/lib/pagination.ts";
@@ -636,4 +637,71 @@ test("collection URLs carry the filters, the shape and the sort, and read old qu
   const back = new URLSearchParams(collectionSearch("", view));
   assert.deepEqual(readFilters(back), view.filters, "filters round-trip");
   assert.deepEqual([back.get("shape"), parseSort(back.get("sort")), back.get("page")], ["Pear", "rating", "4"]);
+});
+test("diamond sizes run from 0.50ct to 5.00ct and a product offers only the sizes the admin priced", () => {
+  assert.deepEqual([...DIAMOND_SIZES], ["0.50ct", "0.75ct", "1.00ct", "1.50ct", "2.00ct", "2.50ct", "3.00ct", "3.50ct", "4.00ct", "4.50ct", "5.00ct"]);
+  const prices = { "0.50ct": 1500, "1.00ct": 2500, "2.00ct": 4800 };
+  assert.equal(diamondSizeChoices({ carat: "1.70ct", priceUsd: 3999, diamondSizePrices: prices }), undefined, "older records have no switch and offer no sizes");
+  assert.equal(diamondSizeChoices({ carat: "1.70ct", priceUsd: 3999, diamondSizeOptions: false, diamondSizePrices: prices }), undefined);
+  assert.equal(diamondSizeChoices({ carat: "1.70ct", priceUsd: 3999, diamondSizeOptions: true }), undefined, "the product's own carat alone is not a choice");
+  assert.deepEqual(diamondSizeChoices({ carat: "1.70ct", priceUsd: 3999, diamondSizeOptions: true, diamondSizePrices: prices }), [
+    { carat: "0.50ct", usdPrice: 1500 }, { carat: "1.00ct", usdPrice: 2500 }, { carat: "1.70ct", usdPrice: 3999 }, { carat: "2.00ct", usdPrice: 4800 },
+  ], "the product's own carat is listed in size order at the product price");
+  assert.deepEqual(diamondSizeChoices({ carat: "1ct", priceUsd: 2400, diamondSizeOptions: true, diamondSizePrices: prices }), [
+    { carat: "0.50ct", usdPrice: 1500 }, { carat: "1ct", usdPrice: 2400 }, { carat: "2.00ct", usdPrice: 4800 },
+  ], "a standard size equal to the product's own carat is replaced by it");
+  assert.equal(caratValue("1.00ct"), 1);
+  assert.ok(Number.isNaN(caratValue("ct")));
+});
+
+test("the admin cannot save diamond size settings that would charge the wrong amount", () => {
+  const valid = { carat: "1.00ct", priceUsd: 2400, diamondSizeOptions: true, diamondSizePrices: { "0.50ct": 1500, "2.00ct": 4800 } };
+  assert.equal(diamondSizeError(valid), null);
+  assert.equal(diamondSizeError({ carat: "1.00ct", priceUsd: 2400 }), null, "older records without the fields still save");
+  assert.equal(diamondSizeError({ ...valid, diamondSizeOptions: false, diamondSizePrices: { "0.50ct": 9999 } }), null, "prices are kept while the switch is off");
+  for (const [change, message] of [
+    [{ diamondSizeOptions: "yes" }, /on or off/],
+    [{ diamondSizePrices: [] }, /list of sizes/],
+    [{ diamondSizePrices: { "6.00ct": 9000 } }, /6\.00ct is not one of the diamond sizes/],
+    [{ diamondSizePrices: { "2.00ct": 0 } }, /above 0/],
+    [{ diamondSizePrices: { "2.00ct": -1 } }, /above 0/],
+    [{ diamondSizePrices: { "2.00ct": "4800" } }, /above 0/],
+    [{ diamondSizePrices: { "2.00ct": 2_000_000 } }, /1,000,000/],
+    [{ diamondSizePrices: {} }, /at least one diamond size/],
+    [{ carat: "" }, /Set Carat/],
+    [{ priceUsd: 0 }, /product price/],
+    [{ diamondSizePrices: { "0.50ct": 2400, "2.00ct": 4800 } }, /1\.00ct price must be higher than the 0\.50ct price/],
+    [{ diamondSizePrices: { "0.50ct": 1500, "2.00ct": 2000 } }, /2\.00ct price must be higher than the 1\.00ct price/],
+  ]) {
+    assert.match(diamondSizeError({ ...valid, ...change }) ?? "", message, JSON.stringify(change));
+  }
+  assert.match(read("src/app/api/admin/[resource]/route.ts"), /const sizeError = diamondSizeError\(value\);/, "the admin API must run the same check as the editor");
+});
+
+test("a sized product charges its size price plus the metal surcharge, everywhere it is priced", () => {
+  const product = { usdPrice: 2400, diamondSizes: [{ carat: "0.50ct", usdPrice: 1500 }, { carat: "1.00ct", usdPrice: 2400 }, { carat: "2.00ct", usdPrice: 4800 }] };
+  assert.equal(productPrice(product, "18ct Yellow Gold", "1.00ct"), 2400);
+  assert.equal(productPrice(product, "18ct Yellow Gold", "0.50ct"), 1500, "a smaller size costs less than the product price");
+  assert.equal(productPrice(product, "Platinum", "2.00ct"), 4982, "2.00ct is the admin's price plus the platinum surcharge, without the old 813");
+  assert.equal(productPrice(product, "18ct Rose Gold", "2.00ct"), 4859);
+  assert.equal(metalSurcharge("18ct White Gold"), 0);
+  assert.match(repository, /const sizes = diamondSizeChoices\(product\);\s*if \(sizes\) return \{ product, quantity, price: sizedPrice\(product, sizes, item\), variant \};/, "checkout must price a sized product on the server");
+  assert.match(repository, /diamondSizes: diamondSizeChoices\(product\)/, "the product page must receive the sizes");
+});
+
+test("the bag keeps one line per product, metal and diamond size, and stock is counted per product", () => {
+  const line = { slug: "aaria-cathedral-oval", metal: "Platinum", carat: "1.00ct" };
+  assert.equal(cartLineKey(line), cartLineKey({ ...line }));
+  assert.notEqual(cartLineKey(line), cartLineKey({ ...line, carat: "2.00ct" }));
+  assert.notEqual(cartLineKey(line), cartLineKey({ ...line, metal: "18ct Rose Gold" }));
+  assert.notEqual(cartLineKey({ slug: "a|b", metal: "c", carat: "d" }), cartLineKey({ slug: "a", metal: "b|c", carat: "d" }));
+  const cart = read("src/components/commerce/cart-store.tsx");
+  assert.match(cart, /const key = cartLineKey\(product\);/);
+  for (const file of ["src/components/commerce/cart-drawer.tsx", "src/app/cart/page.tsx"]) {
+    const source = read(file);
+    assert.doesNotMatch(source, /(updateQuantity|removeItem)\(item\.slug/, `${file} must change bag lines by key`);
+    assert.match(source, /key=\{item\.key\}/, `${file} must key bag lines by product, metal and size`);
+  }
+  assert.doesNotMatch(repository, /products\.forEach\(item => put\(db, "products"/, "two lines of one product must not overwrite each other's stock");
+  assert.match(repository, /sold\.forEach\(\(\{ product, quantity \}\) => put\(db, "products", \{ \.\.\.product, stock: product\.stock - quantity \}\)\)/);
 });

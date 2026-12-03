@@ -12,6 +12,8 @@ import { siteUrl } from "@/shared/site-config";
 import { sqliteDatabasePath } from "@/lib/sqlite-storage";
 import { STATIC_USD_RATES } from "@/lib/currency";
 import { inferJewelryType, migrateProductJewelryTypes } from "@/lib/jewelry-type";
+import { diamondSizeChoices, type DiamondSizeChoice } from "@/lib/diamond-sizes";
+import { metalSurcharge, parseMetal } from "@/lib/product-options";
 
 type Sqlite = Database.Database;
 declare global { var __gemoireDb: Sqlite | undefined; }
@@ -370,15 +372,31 @@ type StorefrontLineInput = { slug: string; quantity: number; usdPrice?: number; 
 type StorefrontSelection = { product: AdminProduct; quantity: number; price: number; variant: string };
 
 function selectStorefrontProducts(items: StorefrontLineInput[]): StorefrontSelection[] {
-  return items.map(item => {
+  const selections = items.map(item => {
     const product = entityList("products").find(candidate => candidate.slug === item.slug && candidate.status === "active");
     if (!product) throw new Error("One of the selected pieces is no longer available.");
     const quantity = Math.max(1, Math.min(9, Math.floor(Number(item.quantity) || 1)));
-    if (product.stock < quantity) throw new Error(`${product.name} no longer has enough stock available.`);
+    const variant = [item.carat ?? product.carat, item.metal ?? product.metal[0], item.setting ?? product.setting].filter(Boolean).join(" · ");
+    // A product with diamond sizes is priced here, from the size and the metal, never from the browser's price.
+    const sizes = diamondSizeChoices(product);
+    if (sizes) return { product, quantity, price: sizedPrice(product, sizes, item), variant };
     const requestedPrice = Number(item.usdPrice);
     const price = Number.isFinite(requestedPrice) && requestedPrice >= product.priceUsd && requestedPrice <= product.priceUsd * 2 ? Math.round(requestedPrice) : product.priceUsd;
-    return { product, quantity, price, variant: [item.carat ?? product.carat, item.metal ?? product.metal[0], item.setting ?? product.setting].filter(Boolean).join(" · ") };
+    return { product, quantity, price, variant };
   });
+  // The same piece can be on several lines (one per metal and size), so stock is counted per product.
+  for (const { product } of selections) {
+    const ordered = selections.reduce((sum, line) => line.product.id === product.id ? sum + line.quantity : sum, 0);
+    if (product.stock < ordered) throw new Error(`${product.name} no longer has enough stock available.`);
+  }
+  return selections;
+}
+
+function sizedPrice(product: AdminProduct, sizes: DiamondSizeChoice[], item: StorefrontLineInput) {
+  const size = sizes.find(choice => choice.carat === (item.carat ?? product.carat));
+  const metal = parseMetal(item.metal ?? product.metal[0]);
+  if (!size || !metal) throw new Error(`The size or metal chosen for ${product.name} is no longer available. Remove it from your bag and choose it again.`);
+  return size.usdPrice + metalSurcharge(metal);
 }
 
 function discountForSelections(code: string | undefined, selections: StorefrontSelection[]) {
@@ -489,7 +507,10 @@ export const adminRepository = {
       const order: Order = { id: `order-${crypto.randomUUID()}`, code: `GM-2026-${String(orderNumber).padStart(4, "0")}`, customerId: customer.id, items: products.map(item => ({ productId: item.product.id, variant: item.variant, qty: item.quantity, lineTotal: item.price * item.quantity, hsnCode: hsnForProduct(item.product, settings) })), subtotal, gstRate: settings.billing.gstRate, gstAmount, shipping, totalAud, totalUsd, status: paymentCaptured ? "Processing" : "Pending", paymentStatus: paymentCaptured ? "Paid" : "Pending", paymentMethod: paymentCaptured ? "Mock card" : "Awaiting manual payment", createdAt, timeline: paymentCaptured ? [{ stage: "Order created", at: createdAt }, { stage: "Payment received", at: createdAt }] : [{ stage: "Order created", at: createdAt }], craftStage: 0, discountCode: discountQuote?.discount.code, discountAmount: discountAmount || undefined, baseCurrency: "USD" };
       const invoice: Invoice | undefined = paymentCaptured ? { id: `invoice-${crypto.randomUUID()}`, number: `${settings.billing.prefix}2026-${String(invoiceNumber).padStart(4, "0")}`, orderId: order.id, customerId: customer.id, issuedAt: createdAt, dueAt: createdAt, lines: order.items.map((item, index) => ({ desc: `${products[index].product.name} · ${item.variant}`, hsn: item.hsnCode, qty: item.qty, rate: Math.round(item.lineTotal / item.qty), amount: item.lineTotal })), subtotal, cgst: settings.billing.splitGst ? Math.floor(gstAmount / 2) : gstAmount, sgst: settings.billing.splitGst ? gstAmount - Math.floor(gstAmount / 2) : 0, shipping, totalAud, totalUsd: order.totalUsd, status: "paid", stampDate: createdAt, method: order.paymentMethod, discountCode: order.discountCode, discountAmount: order.discountAmount, billingSnapshot: invoiceBillingSnapshot(settings), baseCurrency: "USD" } : undefined;
       put(db, "customers", customer); put(db, "orders", order); if (invoice) put(db, "invoices", invoice);
-      products.forEach(item => put(db, "products", { ...item.product, stock: item.product.stock - item.quantity }));
+      // One write per product: two lines of the same piece both carry the same starting stock.
+      const sold = new Map<string, { product: AdminProduct; quantity: number }>();
+      products.forEach(item => sold.set(item.product.id, { product: item.product, quantity: (sold.get(item.product.id)?.quantity ?? 0) + item.quantity }));
+      sold.forEach(({ product, quantity }) => put(db, "products", { ...product, stock: product.stock - quantity }));
       put(db, "craft", { id: order.id, orderId: order.id, stage: 0, dates: [createdAt], expectedDates: [createdAt, isoDaysAgo(-14), isoDaysAgo(-28), isoDaysAgo(-42)], blocked: false });
       if (discountQuote) put(db, "discounts", { ...discountQuote.discount, usageCount: discountQuote.discount.usageCount + 1 });
       return { order, invoice };
@@ -584,6 +605,7 @@ export type StorefrontProduct = {
   audPrice: number; usdPrice: number; rating: number; reviewCount: number; tag?: "New" | "Bestseller";
   image: string; imageAlt: string; images: AdminProduct["images"]; hoverImage?: string;
   description: string; details: string; igeCertNo: string; id: string; stock: number; readyToShip: boolean;
+  diamondSizes?: DiamondSizeChoice[];
 };
 
 export function toStorefrontProduct(product: AdminProduct): StorefrontProduct {
@@ -618,6 +640,7 @@ export function toStorefrontProduct(product: AdminProduct): StorefrontProduct {
     details: product.details ?? "",
     igeCertNo: product.igeCertNo,
     stock: product.stock,
-    readyToShip: product.readyToShip
+    readyToShip: product.readyToShip,
+    diamondSizes: diamondSizeChoices(product)
   };
 }

@@ -7,6 +7,7 @@ import type { AdminProduct, Collection, ProductImage, SeoPage } from "@/shared/a
 import { siteUrl } from "@/shared/site-config";
 import { STATIC_USD_RATES } from "@/lib/currency";
 import { jewelryTypeOptions } from "@/lib/jewelry-type";
+import { DIAMOND_SIZES, caratValue, diamondSizeError, isDiamondSizePrice, type DiamondSize, type DiamondSizePrices } from "@/lib/diamond-sizes";
 
 const placeholder = "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85";
 const slugify = (text: string) => text.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
@@ -101,6 +102,8 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const [clarity, setClarity] = useState(initial?.clarity ?? "VVS2");
   const [color, setColor] = useState(initial?.color ?? "E");
   const [metal, setMetal] = useState(initial?.metal ?? ["18ct Yellow Gold"]);
+  const [sizesOn, setSizesOn] = useState(initial?.diamondSizeOptions ?? false);
+  const [sizePrices, setSizePrices] = useState(() => Object.fromEntries(DIAMOND_SIZES.map(size => [size, String(initial?.diamondSizePrices?.[size] ?? "")])) as Record<DiamondSize, string>);
   const [badges, setBadges] = useState(initial?.badges ?? []);
   const [readyToShip, setReadyToShip] = useState(initial?.readyToShip ?? false);
   const [featured, setFeatured] = useState(initial?.featured ?? false);
@@ -142,7 +145,13 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
 
   const primaryImage = images.find((image) => image.isPrimary) ?? images[0];
   const primaryCollection = selectedCollectionIds[0] ?? "aaria";
-  const valid = Boolean(name.trim() && slug.trim() && Number(priceUsd) > 0 && primaryImage?.src.trim() && selectedCollectionIds.length && metal.length);
+  // The size equal to the product's own carat is priced by the main price field, so it is never sent.
+  // Prices stay saved while the switch is off, minus any that would not pass, so turning it back on restores them.
+  const enteredSizePrices: DiamondSizePrices = Object.fromEntries(DIAMOND_SIZES.flatMap(size => sizePrices[size].trim() && caratValue(size) !== caratValue(carat) ? [[size, Number(sizePrices[size])]] : []));
+  const diamondSizePrices: DiamondSizePrices = sizesOn ? enteredSizePrices : Object.fromEntries(Object.entries(enteredSizePrices).filter(([, price]) => isDiamondSizePrice(price)));
+  const sizeError = diamondSizeError({ carat, priceUsd: Number(priceUsd), diamondSizeOptions: sizesOn, diamondSizePrices });
+  const detailsValid = Boolean(name.trim() && slug.trim() && Number(priceUsd) > 0 && primaryImage?.src.trim() && selectedCollectionIds.length && metal.length);
+  const valid = detailsValid && !sizeError;
   const preview = useMemo(() => ({
     slug: slug || "preview",
     name: name || "Untitled product",
@@ -282,7 +291,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   async function save(status: "draft" | "active", event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     if (!valid) {
-      setNotice("Add a name, slug, price, primary image, metal and at least one collection before saving.");
+      setNotice(detailsValid && sizeError ? sizeError : "Add a name, slug, price, primary image, metal and at least one collection before saving.");
       return;
     }
     setSaving(true);
@@ -329,7 +338,9 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
         createdAt: initial?.createdAt ?? new Date().toISOString(),
         rating: initial?.rating ?? 0,
         reviewCount: initial?.reviewCount ?? 0,
-        baseCurrency: "USD"
+        baseCurrency: "USD",
+        diamondSizeOptions: sizesOn,
+        diamondSizePrices
       };
       await requestJson<AdminProduct>("/api/admin/products", {
         method: "POST",
@@ -427,6 +438,15 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
             <legend className="text-xs font-medium">Metal swatches *</legend>
             <div className="mt-2 flex flex-wrap gap-2">{["Platinum", "18ct Yellow Gold", "18ct Rose Gold", "18ct White Gold"].map((value) => <button type="button" key={value} aria-pressed={metal.includes(value)} onClick={() => toggle(metal, value, setMetal)} className={`rounded-full border px-3 py-2 text-xs ${metal.includes(value) ? "border-[#236339] bg-[#eef5ef] text-[#236339]" : "border-[#d4d0cc]"}`}>{value}</button>)}</div>
           </fieldset>
+          <fieldset className="mt-5 rounded-md border border-[#e3e0dc] p-4">
+            <legend className="px-1 text-xs font-medium">Diamond size options</legend>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={sizesOn} onChange={(event) => setSizesOn(event.target.checked)} /> Offer diamond sizes from 0.50ct to 5.00ct on the product page</label>
+            <p className="mt-1 text-[11px] text-[#737373]">For solitaires and other single-stone pieces. Enter the USD price of the whole piece at each size. Platinum and rose gold add the same surcharge as they do to the product price. Leave a size empty to leave it out. The product&apos;s own carat ({carat || "not set"}) is always offered, at the product price.</p>
+            {sizesOn ? <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">{DIAMOND_SIZES.map((size) => caratValue(size) === caratValue(carat)
+              ? <label key={size} className="text-xs font-medium">{size} · product price<input value={priceUsd} readOnly className={`${fieldClass} bg-[#faf6ef]`} /></label>
+              : <label key={size} className="text-xs font-medium">{size} price USD<input type="number" min="0" step="0.01" value={sizePrices[size]} onChange={(event) => setSizePrices((current) => ({ ...current, [size]: event.target.value }))} placeholder="Not offered" className={fieldClass} /></label>)}</div> : null}
+            {sizesOn && sizeError ? <p className="mt-3 text-xs text-red-700">{sizeError}</p> : null}
+          </fieldset>
         </section>
 
         <section className="rounded-md border border-[#e3e0dc] bg-white p-5">
@@ -499,7 +519,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
       </div>
 
       <footer className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#d4d0cc] bg-white/95 p-3 shadow-lg backdrop-blur">
-        <span role="status" aria-live="polite" className="text-xs text-[#737373]">{notice || (valid ? "Ready to save" : "Required: name, slug, price, image, metal and collection")}</span>
+        <span role="status" aria-live="polite" className="text-xs text-[#737373]">{notice || (valid ? "Ready to save" : detailsValid && sizeError ? sizeError : "Required: name, slug, price, image, metal and collection")}</span>
         <div className="flex gap-2">
           <button type="button" onClick={() => void save("draft")} disabled={saving || !valid} className={secondaryButtonClass}>Save draft</button>
           <button type="submit" disabled={!valid || saving} title={!valid ? "Complete all required product fields first" : undefined} className="rounded-full bg-[#236339] px-4 py-2 text-xs text-white disabled:cursor-not-allowed disabled:opacity-35">{saving ? "Saving…" : "Publish"}</button>

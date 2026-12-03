@@ -42,8 +42,22 @@ export function parseShape(value: string | string[] | undefined): DiamondShape |
 }
 
 // USD is canonical; adjustments preserve the approximate value of the former AUD configurator increments.
-export function productPrice(product: Pick<Product, "usdPrice">, metal: Metal, carat: string): number {
-  return product.usdPrice + (metal === "Platinum" ? 182 : metal === "18ct Rose Gold" ? 59 : 0) + (carat === "2.00ct" ? 813 : 0);
+export function metalSurcharge(metal: Metal): number {
+  return metal === "Platinum" ? 182 : metal === "18ct Rose Gold" ? 59 : 0;
+}
+
+// A product with diamond sizes charges the admin's price for the chosen size. Any other product keeps
+// the old configurator rule, where only 2.00ct adds to the price.
+export function productPrice(product: Pick<Product, "usdPrice" | "diamondSizes">, metal: Metal, carat: string): number {
+  const base = product.diamondSizes
+    ? product.diamondSizes.find(size => size.carat === carat)?.usdPrice ?? product.usdPrice
+    : product.usdPrice + (carat === "2.00ct" ? 813 : 0);
+  return base + metalSurcharge(metal);
+}
+
+// One bag line per product, metal and diamond size, so the same piece in two sizes is two lines.
+export function cartLineKey(line: { slug: string; metal: string; carat: string }): string {
+  return JSON.stringify([line.slug, line.metal, line.carat]);
 }
 
 export function productHref(slug: string, metal: Metal): string {
