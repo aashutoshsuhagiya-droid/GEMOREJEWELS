@@ -8,8 +8,13 @@ import { siteUrl } from "@/shared/site-config";
 import { STATIC_USD_RATES } from "@/lib/currency";
 import { jewelryTypeOptions } from "@/lib/jewelry-type";
 import { DIAMOND_SIZES, caratValue, diamondSizeError, isDiamondSizePrice, type DiamondSize, type DiamondSizePrices } from "@/lib/diamond-sizes";
+import { metalChoices, metalError, metalOptions, type MetalChoice, type MetalPrices } from "@/lib/product-options";
+import type { Metal } from "@/data/products";
 
 const placeholder = "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85";
+// The metal the product opens on first, then the others in the order of metalOptions.
+const orderMetals = (first: Metal, metals: Metal[]) => [first, ...metalOptions.map((option) => option.name).filter((name) => name !== first && metals.includes(name))];
+const startingMetals = (initial?: AdminProduct): MetalChoice[] => initial ? metalChoices(initial) : [{ name: "18K Yellow Gold", usdAdjustment: 0 }];
 const slugify = (text: string) => text.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 const fieldClass = "mt-1 w-full rounded-md border border-[#d4d0cc] bg-white px-3 py-2 text-sm outline-none focus:border-[#236339] focus:ring-2 focus:ring-[#236339]/20";
 const secondaryButtonClass = "rounded-full border border-[#d4d0cc] bg-white px-3 py-2 text-xs font-medium text-[#253e2b] hover:border-[#236339] disabled:cursor-not-allowed disabled:opacity-35";
@@ -101,7 +106,9 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const [carat, setCarat] = useState(initial?.carat ?? "1.20ct");
   const [clarity, setClarity] = useState(initial?.clarity ?? "VVS2");
   const [color, setColor] = useState(initial?.color ?? "E");
-  const [metal, setMetal] = useState(initial?.metal ?? ["18ct Yellow Gold"]);
+  // An older product (no metalPrices) opens with the four metals the storefront already offers, at their usual differences.
+  const [metal, setMetal] = useState<Metal[]>(() => startingMetals(initial).map((choice) => choice.name));
+  const [metalAmounts, setMetalAmounts] = useState(() => Object.fromEntries(startingMetals(initial).map((choice) => [choice.name, String(choice.usdAdjustment)])) as Partial<Record<Metal, string>>);
   const [sizesOn, setSizesOn] = useState(initial?.diamondSizeOptions ?? false);
   const [sizePrices, setSizePrices] = useState(() => Object.fromEntries(DIAMOND_SIZES.map(size => [size, String(initial?.diamondSizePrices?.[size] ?? "")])) as Record<DiamondSize, string>);
   const [badges, setBadges] = useState(initial?.badges ?? []);
@@ -151,7 +158,11 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const diamondSizePrices: DiamondSizePrices = sizesOn ? enteredSizePrices : Object.fromEntries(Object.entries(enteredSizePrices).filter(([, price]) => isDiamondSizePrice(price)));
   const sizeError = diamondSizeError({ carat, priceUsd: Number(priceUsd), diamondSizeOptions: sizesOn, diamondSizePrices });
   const detailsValid = Boolean(name.trim() && slug.trim() && Number(priceUsd) > 0 && primaryImage?.src.trim() && selectedCollectionIds.length && metal.length);
-  const valid = detailsValid && !sizeError;
+  // Only the ticked metals are sent. An empty box is missing, not 0.
+  const metalPrices: MetalPrices = Object.fromEntries(metal.flatMap((name) => metalAmounts[name]?.trim() ? [[name, Number(metalAmounts[name])]] : []));
+  const metalsError = metalError({ metal, metalPrices, priceUsd: Number(priceUsd), diamondSizeOptions: sizesOn, diamondSizePrices });
+  const optionError = sizeError ?? metalsError;
+  const valid = detailsValid && !optionError;
   const preview = useMemo(() => ({
     slug: slug || "preview",
     name: name || "Untitled product",
@@ -162,7 +173,8 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
     shape,
     carat,
     clarity,
-    metal: (metal[0] as "Platinum" | "18ct Yellow Gold" | "18ct Rose Gold" | "18ct White Gold") || "18ct Yellow Gold",
+    metal: metal[0] ?? "18K Yellow Gold",
+    metals: metal.map((name) => ({ name, usdAdjustment: Number(metalAmounts[name]) || 0 })),
     audPrice: Math.round((Number(priceUsd) || 0) * STATIC_USD_RATES.AUD),
     usdPrice: Number(priceUsd) || 0,
     rating: initial?.rating ?? 4.9,
@@ -176,7 +188,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
     details,
     igeCertNo,
     color
-  }), [badges, carat, clarity, color, description, details, hoverImage, igeCertNo, images, initial, jewelryType, metal, name, priceUsd, primaryCollection, primaryImage, setting, shape, slug]);
+  }), [badges, carat, clarity, color, description, details, hoverImage, igeCertNo, images, initial, jewelryType, metal, metalAmounts, name, priceUsd, primaryCollection, primaryImage, setting, shape, slug]);
 
   function toggle(list: string[], value: string, set: (items: string[]) => void) {
     set(list.includes(value) ? list.filter((item) => item !== value) : [...list, value]);
@@ -291,7 +303,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   async function save(status: "draft" | "active", event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     if (!valid) {
-      setNotice(detailsValid && sizeError ? sizeError : "Add a name, slug, price, primary image, metal and at least one collection before saving.");
+      setNotice(detailsValid && optionError ? optionError : "Add a name, slug, price, primary image, metal and at least one collection before saving.");
       return;
     }
     setSaving(true);
@@ -340,7 +352,8 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
         reviewCount: initial?.reviewCount ?? 0,
         baseCurrency: "USD",
         diamondSizeOptions: sizesOn,
-        diamondSizePrices
+        diamondSizePrices,
+        metalPrices
       };
       await requestJson<AdminProduct>("/api/admin/products", {
         method: "POST",
@@ -405,7 +418,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
             <button type="button" aria-pressed={view === "detail"} onClick={() => setView("detail")} className={`rounded-full px-3 py-1 text-[11px] ${view === "detail" ? "bg-[#236339] text-white" : ""}`}>Detail</button>
           </div>
         </div>
-        {view === "card" ? <ProductCard product={preview} /> : <div className="overflow-hidden rounded-md bg-white">
+        {view === "card" ? <ProductCard key={preview.metal} product={preview} /> : <div className="overflow-hidden rounded-md bg-white">
           <img src={preview.image} alt={preview.imageAlt} className="aspect-square w-full object-cover" />
           <div className="p-4">
             <p className="text-[10px] uppercase tracking-[.12em] text-[#c9a962]">The {preview.collection} Collection</p>
@@ -435,13 +448,19 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
             <label className="text-xs font-medium">Clarity<input value={clarity} onChange={(event) => setClarity(event.target.value)} className={fieldClass} /></label>
           </div>
           <fieldset className="mt-4">
-            <legend className="text-xs font-medium">Metal swatches *</legend>
-            <div className="mt-2 flex flex-wrap gap-2">{["Platinum", "18ct Yellow Gold", "18ct Rose Gold", "18ct White Gold"].map((value) => <button type="button" key={value} aria-pressed={metal.includes(value)} onClick={() => toggle(metal, value, setMetal)} className={`rounded-full border px-3 py-2 text-xs ${metal.includes(value) ? "border-[#236339] bg-[#eef5ef] text-[#236339]" : "border-[#d4d0cc]"}`}>{value}</button>)}</div>
+            <legend className="text-xs font-medium">Metals *</legend>
+            <p className="mt-1 text-[11px] text-[#737373]">Tick every metal this piece is made in. For each one, enter what it adds to the product price in USD, or a minus amount if it costs less. Use 0 for the same price. Diamond size prices get the same difference.</p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-3">{metalOptions.map((option) => { const on = metal.includes(option.name); return <div key={option.name} className={`rounded-md border p-3 ${on ? "border-[#236339] bg-[#eef5ef]" : "border-[#d4d0cc]"}`}>
+              <label className="flex items-center gap-2 text-xs font-medium"><input type="checkbox" checked={on} onChange={() => setMetal((current) => on ? current.filter((name) => name !== option.name) : current.length ? orderMetals(current[0], [...current, option.name]) : [option.name])} /> {option.name}</label>
+              {on ? <label className="mt-2 block text-[11px] text-[#737373]">Price difference USD<input type="number" step="0.01" value={metalAmounts[option.name] ?? ""} onChange={(event) => setMetalAmounts((current) => ({ ...current, [option.name]: event.target.value }))} className={fieldClass} /></label> : null}
+            </div>; })}</div>
+            {metal.length > 1 ? <label className="mt-3 block text-xs font-medium">The card and product page open on<select value={metal[0]} onChange={(event) => setMetal((current) => orderMetals(event.target.value as Metal, current))} className={fieldClass}>{metalOptions.filter((option) => metal.includes(option.name)).map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}</select></label> : null}
+            {metalsError ? <p className="mt-3 text-xs text-red-700">{metalsError}</p> : null}
           </fieldset>
           <fieldset className="mt-5 rounded-md border border-[#e3e0dc] p-4">
             <legend className="px-1 text-xs font-medium">Diamond size options</legend>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={sizesOn} onChange={(event) => setSizesOn(event.target.checked)} /> Offer diamond sizes from 0.50ct to 5.00ct on the product page</label>
-            <p className="mt-1 text-[11px] text-[#737373]">For solitaires and other single-stone pieces. Enter the USD price of the whole piece at each size. Platinum and rose gold add the same surcharge as they do to the product price. Leave a size empty to leave it out. The product&apos;s own carat ({carat || "not set"}) is always offered, at the product price.</p>
+            <p className="mt-1 text-[11px] text-[#737373]">For solitaires and other single-stone pieces. Enter the USD price of the whole piece at each size. The metal&apos;s price difference under Metals is added on top. Leave a size empty to leave it out. The product&apos;s own carat ({carat || "not set"}) is always offered, at the product price.</p>
             {sizesOn ? <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">{DIAMOND_SIZES.map((size) => caratValue(size) === caratValue(carat)
               ? <label key={size} className="text-xs font-medium">{size} · product price<input value={priceUsd} readOnly className={`${fieldClass} bg-[#faf6ef]`} /></label>
               : <label key={size} className="text-xs font-medium">{size} price USD<input type="number" min="0" step="0.01" value={sizePrices[size]} onChange={(event) => setSizePrices((current) => ({ ...current, [size]: event.target.value }))} placeholder="Not offered" className={fieldClass} /></label>)}</div> : null}
@@ -519,7 +538,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
       </div>
 
       <footer className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#d4d0cc] bg-white/95 p-3 shadow-lg backdrop-blur">
-        <span role="status" aria-live="polite" className="text-xs text-[#737373]">{notice || (valid ? "Ready to save" : detailsValid && sizeError ? sizeError : "Required: name, slug, price, image, metal and collection")}</span>
+        <span role="status" aria-live="polite" className="text-xs text-[#737373]">{notice || (valid ? "Ready to save" : detailsValid && optionError ? optionError : "Required: name, slug, price, image, metal and collection")}</span>
         <div className="flex gap-2">
           <button type="button" onClick={() => void save("draft")} disabled={saving || !valid} className={secondaryButtonClass}>Save draft</button>
           <button type="submit" disabled={!valid || saving} title={!valid ? "Complete all required product fields first" : undefined} className="rounded-full bg-[#236339] px-4 py-2 text-xs text-white disabled:cursor-not-allowed disabled:opacity-35">{saving ? "Saving…" : "Publish"}</button>

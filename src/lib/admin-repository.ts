@@ -13,7 +13,8 @@ import { sqliteDatabasePath } from "@/lib/sqlite-storage";
 import { STATIC_USD_RATES } from "@/lib/currency";
 import { inferJewelryType, migrateProductJewelryTypes } from "@/lib/jewelry-type";
 import { diamondSizeChoices, type DiamondSizeChoice } from "@/lib/diamond-sizes";
-import { metalSurcharge, parseMetal } from "@/lib/product-options";
+import { caratChoices, metalChoices, parseMetal, productPrice, type MetalChoice } from "@/lib/product-options";
+import type { Metal } from "@/data/products";
 
 type Sqlite = Database.Database;
 declare global { var __gemoireDb: Sqlite | undefined; }
@@ -376,13 +377,13 @@ function selectStorefrontProducts(items: StorefrontLineInput[]): StorefrontSelec
     const product = entityList("products").find(candidate => candidate.slug === item.slug && candidate.status === "active");
     if (!product) throw new Error("One of the selected pieces is no longer available.");
     const quantity = Math.max(1, Math.min(9, Math.floor(Number(item.quantity) || 1)));
-    const variant = [item.carat ?? product.carat, item.metal ?? product.metal[0], item.setting ?? product.setting].filter(Boolean).join(" · ");
-    // A product with diamond sizes is priced here, from the size and the metal, never from the browser's price.
-    const sizes = diamondSizeChoices(product);
-    if (sizes) return { product, quantity, price: sizedPrice(product, sizes, item), variant };
-    const requestedPrice = Number(item.usdPrice);
-    const price = Number.isFinite(requestedPrice) && requestedPrice >= product.priceUsd && requestedPrice <= product.priceUsd * 2 ? Math.round(requestedPrice) : product.priceUsd;
-    return { product, quantity, price, variant };
+    // Every line is priced here, from the metal and the carat the product offers, never from the browser's price.
+    const offer = toStorefrontProduct(product);
+    const metal = parseMetal(item.metal ?? offer.metal);
+    const carat = item.carat ?? product.carat;
+    if (!metal || !offer.metals.some(choice => choice.name === metal) || !caratChoices(offer).includes(carat)) throw new Error(`The size or metal chosen for ${product.name} is no longer available. Remove it from your bag and choose it again.`);
+    const variant = [carat, metal, item.setting ?? product.setting].filter(Boolean).join(" · ");
+    return { product, quantity, price: productPrice(offer, metal, carat), variant };
   });
   // The same piece can be on several lines (one per metal and size), so stock is counted per product.
   for (const { product } of selections) {
@@ -390,13 +391,6 @@ function selectStorefrontProducts(items: StorefrontLineInput[]): StorefrontSelec
     if (product.stock < ordered) throw new Error(`${product.name} no longer has enough stock available.`);
   }
   return selections;
-}
-
-function sizedPrice(product: AdminProduct, sizes: DiamondSizeChoice[], item: StorefrontLineInput) {
-  const size = sizes.find(choice => choice.carat === (item.carat ?? product.carat));
-  const metal = parseMetal(item.metal ?? product.metal[0]);
-  if (!size || !metal) throw new Error(`The size or metal chosen for ${product.name} is no longer available. Remove it from your bag and choose it again.`);
-  return size.usdPrice + metalSurcharge(metal);
 }
 
 function discountForSelections(code: string | undefined, selections: StorefrontSelection[]) {
@@ -601,7 +595,7 @@ export type StorefrontProduct = {
   jewelryType: AdminProduct["jewelryType"];
   slug: string; name: string; collection: "Aaria" | "Kavya" | "Mira"; category: "engagement" | "wedding" | "fine-jewelry" | "loose-stones";
   setting: string; shape: string; carat: string; clarity: string; color: string;
-  metal: "Platinum" | "18ct Yellow Gold" | "18ct Rose Gold" | "18ct White Gold";
+  metal: Metal; metals: MetalChoice[];
   audPrice: number; usdPrice: number; rating: number; reviewCount: number; tag?: "New" | "Bestseller";
   image: string; imageAlt: string; images: AdminProduct["images"]; hoverImage?: string;
   description: string; details: string; igeCertNo: string; id: string; stock: number; readyToShip: boolean;
@@ -614,6 +608,7 @@ export function toStorefrontProduct(product: AdminProduct): StorefrontProduct {
   const availableImages = product.images.filter(item => item.src.trim()).slice(0, 8);
   const selectedPrimary = availableImages.find(item => item.isPrimary) ?? availableImages[0] ?? { src: imagePool[0], alt: `Placeholder product photography for ${product.name}`, isPrimary: true };
   const images = [selectedPrimary, ...availableImages.filter(item => item !== selectedPrimary)].map((item, index) => ({ ...item, isPrimary: index === 0 }));
+  const metals = metalChoices(product);
   return {
     id: product.id,
     slug: product.slug,
@@ -626,7 +621,8 @@ export function toStorefrontProduct(product: AdminProduct): StorefrontProduct {
     carat: product.carat,
     clarity: product.clarity,
     color: product.color,
-    metal: (product.metal[0] as StorefrontProduct["metal"]) ?? "18ct Yellow Gold",
+    metal: metals[0].name,
+    metals,
     audPrice: product.priceAud,
     usdPrice: product.priceUsd,
     rating: product.rating,

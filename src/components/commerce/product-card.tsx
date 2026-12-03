@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { Metal, Product } from "@/data/products";
 import { useCurrency } from "./currency-store";
-import { productHref, productPrice } from "@/lib/product-options";
+import { cardMetalOptions, productHref, productPrice } from "@/lib/product-options";
 import { MetalSwatches } from "./metal-swatches";
 
 const needsUnoptimizedImage = (src: string) => src.startsWith("data:") || src.startsWith("blob:") || !src.startsWith("https://images.unsplash.com/");
@@ -32,7 +32,7 @@ export function ProductCard({ product }: { product: Product }) {
       <h3><Link href={href}>{product.name}</Link></h3>
       <span className="card-rating"><span className="stars" aria-hidden="true">★<span className="stars-extra">★★★★</span></span> <span className="text-cullen-muted">{product.rating} ({product.reviewCount})</span></span>
       <div className="price-pair"><span>{formatMoney(price)}</span></div>
-      <MetalSwatches value={metal} onChange={setMetal} label={`Choose metal for ${product.name}`}/>
+      <MetalSwatches options={cardMetalOptions(product.metals)} value={metal} onChange={setMetal} label={`Choose metal for ${product.name}`}/>
     </div>
   </article>;
 }

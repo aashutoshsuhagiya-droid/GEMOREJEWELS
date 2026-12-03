@@ -7,7 +7,7 @@ import { sanitizeLimitedRichText } from "@/lib/safe-rich-text";
 import { useCart } from "./cart-store";
 import { CraftTracker } from "./craft-tracker";
 import { MetalSwatches } from "./metal-swatches";
-import { productPrice } from "@/lib/product-options";
+import { caratChoices, metalOption, metalOptions, productPrice, purityLabels, type MetalPurity } from "@/lib/product-options";
 import { useCurrency } from "./currency-store";
 
 const needsUnoptimizedImage = (src: string) => src.startsWith("data:") || src.startsWith("blob:") || !src.startsWith("https://images.unsplash.com/");
@@ -20,7 +20,9 @@ function RichProductCopy({ value }: { value: string }) {
 export function ProductDetail({ product, initialMetal }: { product: Product; initialMetal?: Metal }) {
   const { addItem } = useCart();
   const { formatMoney } = useCurrency();
-  const [metal, setMetal] = useState<Metal>(initialMetal ?? product.metal);
+  const [metal, setMetal] = useState<Metal>(initialMetal && product.metals.some(choice => choice.name === initialMetal) ? initialMetal : product.metal);
+  // The gold tone last chosen, kept while silver or platinum is selected.
+  const [tone, setTone] = useState(() => metalOption(metal).tone ?? "Yellow");
   const [carat, setCarat] = useState(product.carat);
   const sizeSelectId = useId();
   const [setting, setSetting] = useState(product.setting);
@@ -39,6 +41,13 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
 
   const activeImage = gallery[image] ?? gallery[0];
   const adjusted = productPrice(product, metal, carat);
+  // Purity buttons, and tone swatches for gold, from the metals this product is offered in.
+  const offered = metalOptions.filter(option => product.metals.some(choice => choice.name === option.name));
+  const current = metalOption(metal);
+  const purities = [...new Set(offered.map(option => option.purity))];
+  const tones = offered.filter(option => option.tone && option.purity === current.purity);
+  const chooseMetal = (name: Metal) => { setMetal(name); const chosen = metalOption(name).tone; if (chosen) setTone(chosen); };
+  const choosePurity = (purity: MetalPurity) => { const same = offered.filter(option => option.purity === purity); chooseMetal((same.find(option => option.tone === tone) ?? same[0]).name); };
 
   return <>
     <main className="shell pdp-grid">
@@ -54,9 +63,10 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
         <h1>{product.name}</h1>
         <div className="pdp-price shimmer">from {formatMoney(adjusted)}</div>
         <p className="pdp-rating"><span className="stars">★★★★★</span> {product.rating} out of 5 · <a href="#reviews">{product.reviewCount} reviews</a></p>
-        <div className="spec-quick"><span>Metal<strong>{metal.replace("18ct ", "")}</strong></span><span>Carat<strong>{carat}</strong></span><span>Clarity<strong>{product.clarity}</strong></span><span>Colour<strong>{product.color || "E"}</strong></span><span>Shape<strong>{product.shape}</strong></span></div>
-        <div className="variant-block"><span>Metal — <span aria-live="polite">{metal}</span></span><MetalSwatches value={metal} onChange={setMetal} label="Choose precious metal"/></div>
-        {product.diamondSizes ? <div className="variant-block"><label htmlFor={sizeSelectId}>Diamond size</label><select id={sizeSelectId} className="diamond-size-select" value={carat} onChange={event => setCarat(event.target.value)}>{product.diamondSizes.map(size => <option value={size.carat} key={size.carat}>{size.carat}</option>)}</select></div> : <div className="variant-block"><span>Diamond</span><div className="variant-choices">{[...new Set([product.carat, "1.50ct", "2.00ct"])].map(option => <button type="button" className={`variant-choice ${carat === option ? "active" : ""}`} onClick={() => setCarat(option)} key={option}>{option} · {option === "2.00ct" ? "VVS1" : product.clarity}</button>)}</div></div>}
+        <div className="spec-quick"><span>Metal<strong>{current.tone ? `${current.purity} ${current.tone}` : current.purity}</strong></span><span>Carat<strong>{carat}</strong></span><span>Clarity<strong>{product.clarity}</strong></span><span>Colour<strong>{product.color || "E"}</strong></span><span>Shape<strong>{product.shape}</strong></span></div>
+        <div className="variant-block"><span>Metal — <span aria-live="polite">{purityLabels[current.purity]}</span></span><div className="variant-choices" role="group" aria-label="Choose metal">{purities.map(purity => <button type="button" className={`variant-choice ${current.purity === purity ? "active" : ""}`} aria-pressed={current.purity === purity} onClick={() => choosePurity(purity)} key={purity}>{purityLabels[purity]}</button>)}</div></div>
+        {tones.length ? <div className="variant-block"><span>Metal tone — <span aria-live="polite">{current.tone} Gold</span></span><MetalSwatches options={tones} value={metal} onChange={chooseMetal} label="Choose metal tone"/></div> : null}
+        {product.diamondSizes ? <div className="variant-block"><label htmlFor={sizeSelectId}>Diamond size</label><select id={sizeSelectId} className="diamond-size-select" value={carat} onChange={event => setCarat(event.target.value)}>{product.diamondSizes.map(size => <option value={size.carat} key={size.carat}>{size.carat}</option>)}</select></div> : <div className="variant-block"><span>Diamond</span><div className="variant-choices">{caratChoices(product).map(option => <button type="button" className={`variant-choice ${carat === option ? "active" : ""}`} onClick={() => setCarat(option)} key={option}>{option} · {option === "2.00ct" ? "VVS1" : product.clarity}</button>)}</div></div>}
         <div className="variant-block"><span>Setting</span><div className="variant-choices">{[product.setting, "Solitaire", "Bezel"].filter((item, index, all) => all.indexOf(item) === index).map(option => <button type="button" className={`variant-choice ${setting === option ? "active" : ""}`} onClick={() => setSetting(option)} key={option}>{option}</button>)}</div></div>
         <div className="pdp-buttons"><button type="button" className="button" onClick={() => addItem({ ...product, usdPrice: adjusted, metal, carat, setting })}>Add to cart</button><button type="button" className={`heart-large ${saved ? "saved" : ""}`} aria-label={saved ? `Remove ${product.name} from saved items` : `Save ${product.name} for later`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}>{saved ? "♥" : "♡"}</button></div>        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
         <div className="detail-accordions">

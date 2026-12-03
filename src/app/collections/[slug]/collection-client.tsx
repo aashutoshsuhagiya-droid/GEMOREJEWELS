@@ -45,7 +45,7 @@ export function CollectionClient({ products, defaultSort = "featured", hasStrip 
   const jumpToResults = useRef(false);
   const toggle = (filter: string) => change({ filters: active.includes(filter) ? active.filter(item => item !== filter) : [...active, filter] });
   const filtered = useMemo(() => {
-    let result = products.filter(product => (!shape || product.shape === shape) && (active.length === 0 || active.some(filter => `${product.metal} ${product.carat} ${product.shape} ${product.setting} ${product.clarity}`.includes(filter.replace("Yellow Gold", "18ct Yellow Gold").replace("Rose Gold", "18ct Rose Gold").replace("White Gold", "18ct White Gold")))));
+    let result = products.filter(product => (!shape || product.shape === shape) && (active.length === 0 || active.some(filter => `${product.metal} ${product.carat} ${product.shape} ${product.setting} ${product.clarity}`.includes(filter))));
     if (sort === "low") result = [...result].sort((a, b) => a.usdPrice - b.usdPrice);
     if (sort === "high") result = [...result].sort((a, b) => b.usdPrice - a.usdPrice);
     if (sort === "rating") result = [...result].sort((a, b) => b.rating - a.rating);

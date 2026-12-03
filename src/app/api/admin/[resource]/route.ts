@@ -3,6 +3,7 @@ import { getAdminSession } from "@/lib/admin-auth";
 import { adminRepository } from "@/lib/admin-repository";
 import { isJewelryType } from "@/lib/jewelry-type";
 import { diamondSizeError } from "@/lib/diamond-sizes";
+import { metalError } from "@/lib/product-options";
 import type { EntityName, RedirectRule } from "@/shared/admin-types";
 
 const entities = new Set<EntityName>([
@@ -50,6 +51,8 @@ function mutationError(resource: EntityName, value: Record<string, unknown>) {
     if (typeof value.priceUsd !== "number" || value.priceUsd <= 0) return "Products require a positive USD price.";
     const sizeError = diamondSizeError(value);
     if (sizeError) return sizeError;
+    const metalsError = metalError(value);
+    if (metalsError) return metalsError;
   }
   if (resource === "discounts" && (typeof value.usageCap !== "number" || value.usageCap < 1)) return "Discount usage cap must be at least 1.";
   if (resource === "seoPages" && !String(value.slug).startsWith("/")) return "SEO page slugs must start with /.";

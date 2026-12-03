@@ -471,6 +471,23 @@ button:disabled {
   outline-offset: calc(2px - var(--swatch-pad));
 }
 
+/* The `:focus:not(:focus-visible) { outline: none }` reset in globals.css also
+   removed the chosen swatch's ring after a mouse click, so nothing showed which
+   metal or tone was chosen until focus moved on. */
+.metal-swatch.active:focus:not(:focus-visible) {
+  outline: 1.5px solid var(--cullen-charcoal);
+}
+
+/* A card can show five swatches (yellow, rose and white gold, silver, platinum).
+   On the two-up phone grid five 28px boxes do not fit a card narrower than about
+   400px, and the fifth wraps onto a second row. */
+@media (min-width: 360px) and (max-width: 480px) {
+  .product-card .metal-swatches:has(> :nth-child(5)) {
+    --swatch-box: 24px; /* 18px dot */
+    --swatch-pad: 3px;
+  }
+}
+
 /* Compact "Shop by diamond shape" band */
 .shape-section {
   padding-block: 48px;

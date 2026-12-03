@@ -1,4 +1,5 @@
 import type { DiamondSizePrices } from "@/lib/diamond-sizes";
+import type { MetalPrices } from "@/lib/product-options";
 
 export type RecordStatus = "active" | "draft" | "archived";
 export type OrderStatus = "Pending" | "Processing" | "Crafting" | "Shipped" | "Delivered" | "Cancelled";
@@ -15,6 +16,9 @@ export type AdminProduct = {
   readyToShip: boolean; featured: boolean; status: RecordStatus; createdAt: string; rating: number; reviewCount: number; baseCurrency?: "USD";
   // Diamond size dropdown on the product page (src/lib/diamond-sizes.ts). Absent on older records, which means off.
   diamondSizeOptions?: boolean; diamondSizePrices?: DiamondSizePrices;
+  // metal lists the metals the product is offered in, the one it opens on first. metalPrices holds what each adds
+  // to the price (src/lib/product-options.ts). Older records have no metalPrices and offer the four original metals.
+  metalPrices?: MetalPrices;
 };
 export type OrderItem = { productId: string; variant: string; qty: number; lineTotal: number; hsnCode: string };
 export type OrderTimelineEntry = { stage: string; at: string };
