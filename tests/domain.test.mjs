@@ -594,6 +594,31 @@ test("saved SEO redirects resolve on real storefront paths", () => {
   assert.match(redirectPage, /notFound\(\)/);
 });
 
+test("the product page opens on the product description, then the specifications", () => {
+  const productDetail = read("src/components/commerce/product-detail.tsx");
+  assert.doesNotMatch(productDetail, /The Details/, "the client renamed The Details to Product Specifications");
+  const description = productDetail.indexOf("<summary>Product Description</summary>");
+  const specifications = productDetail.indexOf("<summary>Product Specifications</summary>");
+  assert.ok(description > -1 && specifications > description, "Product Description must come first");
+  assert.match(productDetail, /<details open><summary>Product Description<\/summary><RichProductCopy value=\{product\.description\}\/><\/details>/, "the description is the section that opens");
+  assert.match(productDetail, /<details><summary>Product Specifications<\/summary><div className="details-table">/, "the specifications start closed, under the description");
+  assert.equal(productDetail.match(/value=\{product\.description\}/g)?.length, 1, "the description is shown once");
+});
+
+test("rich product copy keeps bold, italic and links inside their sentence", async () => {
+  const { richTextToPlainText, sanitizeLimitedRichText } = await import("../src/lib/safe-rich-text.ts");
+  assert.equal(
+    sanitizeLimitedRichText("<h3>The design</h3>\nA <strong>slim</strong> band.\r\n\r\nSee our <a href=\"/ring-sizing\">sizes</a>.\n\n<h3>Care</h3>\nPolish <em>gently</em>."),
+    "<h3>The design</h3>A <strong>slim</strong> band.<br /><br />See our <a href=\"/ring-sizing\" rel=\"noreferrer\">sizes</a>.<h3>Care</h3>Polish <em>gently</em>.",
+  );
+  assert.equal(sanitizeLimitedRichText("&lt;h3&gt;\n<script>x</script>"), "&amp;lt;h3&amp;gt;<br />&lt;script&gt;x&lt;/script&gt;", "only real headings lose their line breaks");
+  assert.equal(richTextToPlainText("<h3>The design</h3>A <strong>slim</strong> band, <em>IGI certified</em>. See <a href=\"/ring-sizing\">sizes</a>.\n<abbr>IGI</abbr>"), "The design A slim band, IGI certified. See sizes. IGI", "Google's copy of the description has no space before a full stop");
+  assert.doesNotMatch(read("src/lib/safe-rich-text.ts"), /\(\?<[=!]/, "safe-rich-text.ts runs in the browser too, and Safari before 16.4 cannot parse a regex lookbehind");
+  const rule = storefrontCss.replace(/\/\*[\s\S]*?\*\//g, "").match(/(?:^|\n)\.product-rich-copy\s*\{([^}]*)\}/);
+  assert.ok(rule, ".product-rich-copy must keep its own rule");
+  assert.doesNotMatch(rule[1], /display:\s*(?:grid|flex)/, "a grid or flex container puts every bold word and link on a row of its own");
+});
+
 test("payment, shipping and refund mutations keep linked records in sync", () => {
   const adminRoute = read("src/app/api/admin/[resource]/route.ts");
   assert.match(repository, /markOrderPaid/, "paid-order mutation is missing");

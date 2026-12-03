@@ -3990,11 +3990,12 @@ button.video-play-badge:hover {
   }
 }
 
+/* Normal text flow, not a grid. In a grid every <strong>, <em> and <a> became a
+   row of its own and broke the sentence it sat in. A line break typed in the
+   admin is a <br />, so a blank line leaves a blank line between paragraphs. */
 .product-rich-copy {
   color: var(--cullen-muted);
-  display: grid;
   font-size: 13px;
-  gap: 8px;
   line-height: 1.7;
   margin-top: 12px;
 }
@@ -4003,7 +4004,7 @@ button.video-play-badge:hover {
   color: var(--cullen-forest);
   font-family: var(--display);
   font-size: 20px;
-  margin: 4px 0 0;
+  margin: 16px 0 4px;
 }
 
 .product-rich-copy a {

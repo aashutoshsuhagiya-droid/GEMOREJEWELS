@@ -27,9 +27,15 @@ export function sanitizeLimitedRichText(value: string) {
     }
 
     return escapeHtml(token);
-  }).join("").replace(/\r?\n/g, "<br />");
+  }).join("")
+    // A heading is a block of its own, so the line breaks typed around it would only add empty lines.
+    // No lookbehind: this runs in the browser too, and Safari before 16.4 cannot parse one.
+    .replace(/\s+(?=<h3>)/g, "")
+    .replace(/(<\/h3>)\s+/g, "$1")
+    .replace(/\r?\n/g, "<br />");
 }
 
+// Bold, italic and link tags sit inside a sentence, so they leave no space behind. Any other tag ends a block.
 export function richTextToPlainText(value: string) {
-  return value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  return value.replace(/<\/?(?:strong|em|a)(?:\s[^>]*)?>/gi, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }

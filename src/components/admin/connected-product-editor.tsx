@@ -424,7 +424,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
             <p className="text-[10px] uppercase tracking-[.12em] text-[#c9a962]">The {preview.collection} Collection</p>
             <h3 className="mt-1 text-xl">{preview.name}</h3>
             <p className="mt-2 font-serif text-2xl">USD ${preview.usdPrice.toLocaleString("en-US")}</p>
-            <p className="mt-2 text-sm text-[#737373]">{preview.description}</p>
+            <p className="mt-2 line-clamp-4 text-sm text-[#737373]">{preview.description}</p>
           </div>
         </div>}
       </aside>
@@ -516,8 +516,9 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
 
         <section className="rounded-md border border-[#e3e0dc] bg-white p-5">
           <h2 className="font-serif text-2xl text-[#253e2b]">Description & details</h2>
+          <p className="mt-1 text-[11px] text-[#737373]">The product description is shown first on the product page, under &ldquo;Product Description&rdquo;, and Google reads it. Write the full product copy there. A blank line starts a new paragraph. The meta description under Search &amp; social is the short text Google shows in its results.</p>
           <div className="mt-4 grid gap-5">
-            <RichTextField id="product-description" label="Product description" value={description} onChange={setDescription} rows={6} />
+            <RichTextField id="product-description" label="Product description" value={description} onChange={setDescription} rows={12} />
             <RichTextField id="product-details" label="Product details, care and provenance" value={details} onChange={setDetails} rows={5} />
           </div>
         </section>
