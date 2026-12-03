@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { diamondShapes, metalOptions, parseMetal, parseShape, productHref, productPrice } from "../src/lib/product-options.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
+import { collectionContent } from "../src/data/collection-content.ts";
 import { PRODUCTS_PER_PAGE, clampPage, pageCount, paginationItems, parsePage } from "../src/lib/pagination.ts";
 import { sqliteDatabasePath } from "../src/lib/sqlite-storage.ts";
 import { DEFAULT_CURRENCY, STATIC_USD_RATES, STATIC_RATES_UPDATED_AT, currencyAmount, currencyOptions, currencySymbol, formatCurrencyAmount, isCurrencyCode } from "../src/lib/currency.ts";
@@ -570,4 +571,44 @@ test("collection pagination reads the page parameter, counts pages and lists at 
       numbers.forEach((number, index) => { if (index > 0) assert.ok(number > numbers[index - 1], `${label}: pages ascend without repeats`); });
     }
   }
+});
+
+test("collection descriptions and FAQs are plain text, belong to a real collection page and never repeat", () => {
+  // The built-in collection pages are the keys of `copy` in the page file. Aaria, Kavya and Mira are the seeded admin collections.
+  const page = read("src/app/collections/[slug]/page.tsx");
+  const builtIn = [...page.matchAll(/^ {2}"?([a-z0-9-]+)"?: \{ title: "/gm)].map(match => match[1]);
+  assert.ok(builtIn.length >= 16 && builtIn.includes("engagement") && builtIn.includes("fine-jewelry"), "could not read the collection slugs from the page file");
+  const slugs = new Set([...builtIn, "aaria", "kavya", "mira"]);
+
+  const plain = (text, label) => {
+    assert.equal(typeof text, "string", `${label}: must be a string`);
+    assert.ok(text.length > 0 && text === text.trim(), `${label}: no empty text and no space at either end`);
+    assert.ok(!/[\r\n\t]/.test(text), `${label}: no line breaks or tabs (a new paragraph is a new string)`);
+    assert.ok(!/<\/?[a-z!]/i.test(text), `${label}: HTML is shown on the page as typed, so write plain text`);
+    assert.ok(!/\]\(/.test(text), `${label}: a Markdown link is shown on the page as typed, so write plain text`);
+  };
+
+  const entries = Object.entries(collectionContent);
+  assert.ok(entries.length > 0, "at least one collection has copy");
+  for (const [slug, content] of entries) {
+    assert.ok(slugs.has(slug), `"${slug}" is not a collection page: the key must be the last part of /collections/<slug> (for a new admin collection, add its slug to this test)`);
+    assert.deepEqual(Object.keys(content).filter(key => !["heading", "description", "faqs"].includes(key)), [], `${slug}: only heading, description and faqs are read`);
+    const description = content.description ?? [];
+    const faqs = content.faqs ?? [];
+    assert.ok(description.length + faqs.length > 0, `${slug}: an entry needs a description or FAQs`);
+    if (content.heading !== undefined) {
+      plain(content.heading, `${slug} heading`);
+      assert.ok(description.length > 0, `${slug}: the heading belongs to the description, and there is none`);
+    }
+    description.forEach((paragraph, index) => plain(paragraph, `${slug} paragraph ${index + 1}`));
+    faqs.forEach((faq, index) => {
+      assert.deepEqual(Object.keys(faq).sort(), ["answer", "question"], `${slug} FAQ ${index + 1}: a question and an answer`);
+      plain(faq.question, `${slug} FAQ ${index + 1} question`);
+      plain(faq.answer, `${slug} FAQ ${index + 1} answer`);
+    });
+    const questions = faqs.map(faq => faq.question.toLowerCase());
+    assert.equal(new Set(questions).size, questions.length, `${slug}: every question must be different`);
+  }
+  const pairs = entries.flatMap(([, content]) => (content.faqs ?? []).map(faq => `${faq.question}\n${faq.answer}`.toLowerCase()));
+  assert.equal(new Set(pairs).size, pairs.length, "the same question and answer may be marked up as FAQ data on one page only");
 });

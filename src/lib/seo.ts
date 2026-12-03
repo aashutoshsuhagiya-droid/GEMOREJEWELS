@@ -55,6 +55,7 @@ function breadcrumbNode(pathname: string, finalLabel?: string): JsonLdNode | nul
 export function jsonLdForPath(
   pathname: string,
   product?: { name: string; description: string; image: string; usdPrice: number; rating: number; reviewCount: number; stock?: number },
+  faqs?: ReadonlyArray<{ question: string; answer: string }>,
 ) {
   const site = adminRepository.getSeoSite();
   const page = adminRepository.findSeoPage(pathname);
@@ -96,6 +97,18 @@ export function jsonLdForPath(
     nodes.push({
       "@type": "FAQPage",
       mainEntity: adminRepository.list("faqs").filter(faq => faq.published).map(faq => ({
+        "@type": "Question",
+        name: faq.question,
+        acceptedAnswer: { "@type": "Answer", text: faq.answer },
+      })),
+    });
+  }
+
+  // Questions a page shows itself (the FAQ list at the bottom of a collection page). /faq, above, reads its own list.
+  if (faqs?.length && site.structuredData.faq) {
+    nodes.push({
+      "@type": "FAQPage",
+      mainEntity: faqs.map(faq => ({
         "@type": "Question",
         name: faq.question,
         acceptedAnswer: { "@type": "Answer", text: faq.answer },
