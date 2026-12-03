@@ -8,6 +8,7 @@ import { diamondShapes, metalOptions, parseMetal, parseShape, productHref, produ
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
 import { PRODUCTS_PER_PAGE, clampPage, pageCount, paginationItems, parsePage } from "../src/lib/pagination.ts";
+import { collectionSearch, parseSort, readFilters } from "../src/lib/collection-url.ts";
 import { sqliteDatabasePath } from "../src/lib/sqlite-storage.ts";
 import { DEFAULT_CURRENCY, STATIC_USD_RATES, STATIC_RATES_UPDATED_AT, currencyAmount, currencyOptions, currencySymbol, formatCurrencyAmount, isCurrencyCode } from "../src/lib/currency.ts";
 import { inferJewelryType, isJewelryType, migrateProductJewelryTypes } from "../src/lib/jewelry-type.ts";
@@ -611,4 +612,28 @@ test("collection descriptions and FAQs are plain text, belong to a real collecti
   }
   const pairs = entries.flatMap(([, content]) => (content.faqs ?? []).map(faq => `${faq.question}\n${faq.answer}`.toLowerCase()));
   assert.equal(new Set(pairs).size, pairs.length, "the same question and answer may be marked up as FAQ data on one page only");
+});
+
+test("collection URLs carry the filters, the shape and the sort, and read old quiz links", () => {
+  const read = query => readFilters(new URLSearchParams(query));
+  assert.deepEqual(read(""), []);
+  assert.deepEqual(read("filter=Rose+Gold&filter=White%20Gold"), ["Rose Gold", "White Gold"], "repeated keys, in the order chosen");
+  assert.deepEqual(read("setting=Halo"), ["Halo"], "the homepage quiz link still filters");
+  assert.deepEqual(read("filter=Platinum&setting=Halo"), ["Platinum", "Halo"]);
+  assert.deepEqual(read("filter=Halo&setting=Halo&filter=Halo"), ["Halo"], "repeats are dropped");
+  assert.deepEqual(read("filter=&filter=%20&setting="), [], "blank values are dropped");
+  assert.deepEqual(read("filter=1%E2%80%931.5ct&filter=%243%2C000%E2%80%93%245%2C000&filter=2ct%2B"), ["1–1.5ct", "$3,000–$5,000", "2ct+"], "labels with dashes, $, commas and + survive");
+
+  for (const sort of ["featured", "low", "high", "rating"]) assert.equal(parseSort(sort), sort);
+  for (const value of [null, undefined, "", "LOW", "price", "low "]) assert.equal(parseSort(value), undefined, `parseSort(${JSON.stringify(value)})`);
+
+  assert.equal(collectionSearch("", { filters: [] }), "");
+  assert.equal(collectionSearch("page=3&shape=Oval&sort=high&setting=Halo", { filters: [] }), "", "every key the page owns is rewritten");
+  assert.equal(collectionSearch("", { filters: ["Rose Gold", "2ct+"], shape: "Oval", sort: "high", page: 2 }), "?filter=Rose+Gold&filter=2ct%2B&shape=Oval&sort=high&page=2", "fixed order: filter, shape, sort, page");
+  assert.equal(collectionSearch("", { filters: ["Halo"], page: 1 }), "?filter=Halo", "page 1 is left out");
+  assert.equal(collectionSearch("utm_source=mail&setting=Halo", { filters: ["Halo"], page: 2 }), "?utm_source=mail&filter=Halo&page=2", "other parameters stay; setting becomes a filter");
+  const view = { filters: ["Rose Gold", "$3,000–$5,000", "VS"], shape: "Pear", sort: "rating", page: 4 };
+  const back = new URLSearchParams(collectionSearch("", view));
+  assert.deepEqual(readFilters(back), view.filters, "filters round-trip");
+  assert.deepEqual([back.get("shape"), parseSort(back.get("sort")), back.get("page")], ["Pear", "rating", "4"]);
 });
