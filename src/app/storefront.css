@@ -3749,22 +3749,6 @@ button.video-play-badge:hover {
   width: 52px;
 }
 
-.ar-button {
-  background: var(--cullen-gold-light);
-  border: 0;
-  color: var(--cullen-forest);
-  font-size: 12px;
-  margin: 13px 0;
-  padding: 13px;
-  text-align: left;
-  width: 100%;
-}
-
-.ar-button:disabled {
-  cursor: not-allowed;
-  opacity: .55;
-}
-
 .delivery-estimator {
   background: var(--cullen-oatmeal);
   display: grid;
@@ -3899,52 +3883,6 @@ button.video-play-badge:hover {
 .tracker-step.current .tracker-dot {
   background: var(--cullen-gold);
   border-color: var(--cullen-gold);
-}
-
-/* ===== MODAL ===== */
-.modal-backdrop {
-  align-items: center;
-  background: rgba(28, 25, 23, .48);
-  display: flex;
-  inset: 0;
-  justify-content: center;
-  padding: 24px;
-  position: fixed;
-  z-index: 90;
-}
-
-.modal {
-  background: white;
-  max-width: 480px;
-  padding: 30px;
-  width: 100%;
-}
-
-.modal h2 {
-  margin-bottom: 13px;
-}
-
-.modal p {
-  color: var(--cullen-muted);
-}
-
-.modal input {
-  border: 1px solid var(--cullen-border);
-  padding: 12px;
-  width: 100%;
-}
-
-@media (max-width: 767px) {
-  .modal-backdrop {
-    align-items: flex-end;
-    padding: 12px;
-  }
-
-  .modal {
-    max-height: calc(100svh - 24px);
-    overflow-y: auto;
-    padding: 24px 20px max(24px, env(safe-area-inset-bottom));
-  }
 }
 
 .drawer-head {

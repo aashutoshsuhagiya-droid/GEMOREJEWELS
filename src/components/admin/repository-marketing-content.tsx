@@ -17,7 +17,7 @@ import { downloadAdminCsv } from "./data-table";
 import { useAdminToast } from "./toast";
 
 type ResourceName = "subscribers" | "instagram" | "products" | "blog" | "storefront-config";
-type StorefrontConfig = { quizPublished: boolean; instagramHandle: string; arEnabled: boolean; arNote: string };
+type StorefrontConfig = { quizPublished: boolean; instagramHandle: string };
 
 async function responseError(response: Response, fallback: string) {
   const payload = await response.json().catch(() => null) as { error?: string } | null;

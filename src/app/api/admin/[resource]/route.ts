@@ -103,8 +103,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ res
     return NextResponse.json(adminRepository.getSettings());
   }
   if (resource === "storefront-config") {
-    const { quizPublished, instagramHandle, arEnabled, arNote } = adminRepository.getSettings();
-    return NextResponse.json({ quizPublished, instagramHandle, arEnabled, arNote });
+    const { quizPublished, instagramHandle } = adminRepository.getSettings();
+    return NextResponse.json({ quizPublished, instagramHandle });
   }
   if (resource === "seo-site") return NextResponse.json(adminRepository.getSeoSite());
   if (resource === "seo-analytics") return NextResponse.json(adminRepository.getSeoAnalytics());
@@ -124,8 +124,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
       const patch = {
         quizPublished: typeof body.value.quizPublished === "boolean" ? body.value.quizPublished : current.quizPublished,
         instagramHandle: typeof body.value.instagramHandle === "string" ? body.value.instagramHandle : current.instagramHandle,
-        arEnabled: typeof body.value.arEnabled === "boolean" ? body.value.arEnabled : current.arEnabled,
-        arNote: typeof body.value.arNote === "string" ? body.value.arNote : current.arNote,
       };
       return NextResponse.json(adminRepository.updateSettings(patch));
     }

@@ -13,7 +13,7 @@ export const adminNavGroups: AdminNavGroup[] = [
   { label: "Catalog", items: [{ label: "Products", href: "/admin/products", icon: "gem" }, { label: "Collections", href: "/admin/collections", icon: "stack" }, { label: "Inventory", href: "/admin/inventory", icon: "box" }] },
   { label: "Marketing", items: [{ label: "Discounts", href: "/admin/discounts", icon: "tag" }, { label: "Newsletter", href: "/admin/newsletter", icon: "mail" }, { label: "Instagram feed", href: "/admin/instagram", icon: "image" }, { label: "SEO & Analytics", href: "/admin/seo", icon: "chart" }] },
   { label: "Content", items: [{ label: "FAQs", href: "/admin/faqs", icon: "help" }, { label: "Blog", href: "/admin/blog", icon: "pen" }, { label: "Review responses", href: "/admin/reviews", icon: "star" }] },
-  { label: "Gemoire extras", items: [{ label: "Craft Tracker", href: "/admin/craft-tracker", icon: "spark" }, { label: "Quiz Builder", href: "/admin/quiz-builder", icon: "quiz" }, { label: "Showroom bookings", href: "/admin/bookings", icon: "calendar" }, { label: "AR try-on", href: "/admin/ar-try-on", icon: "eye" }] },
+  { label: "Gemoire extras", items: [{ label: "Craft Tracker", href: "/admin/craft-tracker", icon: "spark" }, { label: "Quiz Builder", href: "/admin/quiz-builder", icon: "quiz" }, { label: "Showroom bookings", href: "/admin/bookings", icon: "calendar" }] },
   { label: "System", items: [{ label: "Reports", href: "/admin/reports", icon: "report" }, { label: "Settings", href: "/admin/settings", icon: "settings" }] }
 ];
 
@@ -59,7 +59,6 @@ export function AdminIcon({ name, className = "" }: { name: string; className?: 
     spark: <path d="m12 2 1.6 6.4L20 10l-6.4 1.6L12 18l-1.6-6.4L4 10l6.4-1.6zM19 17l.6 2.4L22 20l-2.4.6L19 23l-.6-2.4L16 20l2.4-.6z"/>,
     quiz: <><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 8h8M8 12h5M8 16h7"/></>,
     calendar: <><rect x="3" y="5" width="18" height="16" rx="1"/><path d="M7 3v4M17 3v4M3 10h18"/></>,
-    eye: <><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></>,
     report: <><path d="M5 20V10M10 20V4M15 20v-7M20 20V7"/></>,
     settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-2.2 2.2-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5v.2h-3.1v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1-2.2-2.2.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H5.2v-3.1h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1 2.2-2.2.1.1a1.6 1.6 0 0 0 1.8.3 1.6 1.6 0 0 0 1-1.5v-.2h3.1v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1 2.2 2.2-.1.1a1.6 1.6 0 0 0-.3 1.8 1.6 1.6 0 0 0 1.5 1h.2v3.1h-.2a1.6 1.6 0 0 0-1.5 1Z"/></>
   };

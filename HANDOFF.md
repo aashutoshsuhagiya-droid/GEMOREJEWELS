@@ -29,9 +29,8 @@
 | Extras | `/admin/craft-tracker` | Four-stage pipeline, dates/expected dates, blocked notes, stage advance, and account tracker sync. | Carrier/manufacturing events are manual demo updates. |
 | Extras | `/admin/quiz-builder` | Three editable questions/options, 3×3 outcome matrix, preview, and live/offline publishing. | Recommendations are deterministic repository rules. |
 | Extras | `/admin/bookings` | Requests, status filters, calendar-style confirmation/no-show actions, and public submission. | No external calendar sync; confirmations are stored in SQLite. |
-| Extras | `/admin/ar-try-on` | Shared PDP toggle/note plus simulation state. | Computer vision/AR recognition is not integrated. |
 | System | `/admin/reports` | 7/30/90/YTD/custom periods, revenue/orders/AOV/GST/conversion/returns, product/collection/review/newsletter charts, and per-chart CSV. | Pagespeed, broken-image, conversion, and traffic values are demo analytics where no telemetry exists. |
-| System | `/admin/settings` | Store, shipping zones/rates/threshold, payment mode, bank display, billing/HSN/GST, cities, AR, IGI, Instagram, JSON export, and typed reset confirmation. | IGI/Instagram/payment gateway connections are simulated. |
+| System | `/admin/settings` | Store, shipping zones/rates/threshold, payment mode, bank display, billing/HSN/GST, cities, IGI, Instagram, JSON export, and typed reset confirmation. | IGI/Instagram/payment gateway connections are simulated. |
 
 ## Storefront sync proof points
 
@@ -40,14 +39,14 @@
 - With the mock gateway enabled, checkout creates a paid order and invoice. With it disabled, checkout creates a pending order without an invoice; admin payment creates the invoice and paid spend exactly once.
 - New invoices snapshot store/billing/bank settings so later Settings edits do not rewrite historical documents.
 - A signed browser access cookie limits account and invoice routes to that browser's orders; an authenticated admin can use the explicit customer preview.
-- Settings drive the cart free-shipping threshold, checkout payment state/bank display, showroom cities, invoice defaults, AR, quiz publishing, and Instagram handle/feed.
+- Settings drive the cart free-shipping threshold, checkout payment state/bank display, showroom cities, invoice defaults, quiz publishing, and Instagram handle/feed.
 - SEO records drive route metadata, Product/FAQ/Event/WebSite/Breadcrumb JSON-LD, redirects, `/sitemap.xml`, and `/robots.txt`; the admin source viewer reads the same rendering helpers.
 
 ## Production caveats
 
 - The login is intentionally demo auth: shared password, user-selected role, and a development fallback signing secret. Set `GEMOIRE_SESSION_SECRET` and replace this flow before production.
 - The SQLite file is local process storage. A persistent volume or managed database is required for multi-instance/serverless deployment.
-- Payment capture, transactional email, carrier tracking, Instagram, IGI, AR, search telemetry, and calendar integration are safe mocks.
+- Payment capture, transactional email, carrier tracking, Instagram, IGI, search telemetry, and calendar integration are safe mocks.
 - Replace demo imagery, registration/contact/bank placeholders, and data-URL uploads before launch.
 - Set `NEXT_PUBLIC_SITE_URL` to the production origin; the reserved `.example` address is only the local fallback for canonical, sitemap, robots, and JSON-LD URLs.
 - Saved redirect rules resolve legacy or otherwise unmatched storefront paths. Replacing an already-defined App Router route requires a deployment-level redirect or middleware rule.

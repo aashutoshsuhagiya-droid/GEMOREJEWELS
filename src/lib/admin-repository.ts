@@ -33,7 +33,7 @@ const settingsSeed: StoreSettings = {
   ],
   paymentEnabled: true,
   bankDetails: { accountName: "GEMOIREJEWELSLLP", bankName: "GEMOIRE Demo Bank", accountNumber: "0000 2026 0041", bic: "GEMOAU2S" },
-  cities: ["Los Angeles", "Houston", "San Diego", "Austin", "San Francisco"], arEnabled: true, arNote: "AR try-on is coming to the GEMOIREJEWELSLLP app.",
+  cities: ["Los Angeles", "Houston", "San Diego", "Austin", "San Francisco"],
   quizPublished: true, instagramHandle: "@GEMOIREJEWELSLLP",
   instagramConnected: false,
   igi: { issuer: "International Gemological Institute", certificateUrl: "https://www.igi.org/verify-your-report" },

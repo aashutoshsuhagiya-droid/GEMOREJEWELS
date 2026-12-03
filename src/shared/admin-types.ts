@@ -57,8 +57,6 @@ export type StoreSettings = {
   billing: { prefix: string; gstin: string; cin: string; gstRate: number; splitGst: boolean; ringHsn: string; earringHsn: string; braceletHsn: string; autoEmail: boolean; footer: string };
   igi: { issuer: string; certificateUrl: string };
   instagramConnected: boolean;
-  arEnabled: boolean;
-  arNote: string;
   quizPublished: boolean;
   instagramHandle: string;
 };

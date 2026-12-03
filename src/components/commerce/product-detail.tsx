@@ -1,10 +1,9 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import type { Metal, Product, StorefrontProductImage } from "@/data/products";
 import { sanitizeLimitedRichText } from "@/lib/safe-rich-text";
-import { useDialogFocus } from "@/components/admin/use-dialog-focus";
 import { useCart } from "./cart-store";
 import { CraftTracker } from "./craft-tracker";
 import { MetalSwatches } from "./metal-swatches";
@@ -26,14 +25,7 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
   const [setting, setSetting] = useState(product.setting);
   const [image, setImage] = useState(0);
   const [saved, setSaved] = useState(false);
-  const [arOpen, setArOpen] = useState(false);
-  const arPanelRef = useRef<HTMLDivElement>(null);
   const [postcode, setPostcode] = useState("");
-  const [ar, setAr] = useState({ enabled: true, note: "AR try-on is coming to the GEMOIREJEWELSLLP app." });
-
-  useDialogFocus(arPanelRef, () => setArOpen(false), arOpen);
-
-  useEffect(() => { fetch("/api/storefront/settings").then(response => response.ok ? response.json() : null).then(data => { if (data) setAr({ enabled: Boolean(data.arEnabled), note: String(data.arNote || "AR try-on is coming to the GEMOIREJEWELSLLP app.") }); }).catch(() => undefined); }, []);
 
   const gallery = useMemo(() => {
     const source = (product.images ?? []).filter((item) => item.src.trim());
@@ -65,9 +57,7 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
         <div className="variant-block"><span>Metal — <span aria-live="polite">{metal}</span></span><MetalSwatches value={metal} onChange={setMetal} label="Choose precious metal"/></div>
         <div className="variant-block"><span>Diamond</span><div className="variant-choices">{[...new Set([product.carat, "1.50ct", "2.00ct"])].map(option => <button type="button" className={`variant-choice ${carat === option ? "active" : ""}`} onClick={() => setCarat(option)} key={option}>{option} · {option === "2.00ct" ? "VVS1" : product.clarity}</button>)}</div></div>
         <div className="variant-block"><span>Setting</span><div className="variant-choices">{[product.setting, "Solitaire", "Bezel"].filter((item, index, all) => all.indexOf(item) === index).map(option => <button type="button" className={`variant-choice ${setting === option ? "active" : ""}`} onClick={() => setSetting(option)} key={option}>{option}</button>)}</div></div>
-        <div className="pdp-buttons"><button type="button" className="button" onClick={() => addItem({ ...product, usdPrice: adjusted, metal, carat, setting })}>Add to cart</button><button type="button" className={`heart-large ${saved ? "saved" : ""}`} aria-label={saved ? `Remove ${product.name} from saved items` : `Save ${product.name} for later`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}>{saved ? "♥" : "♡"}</button></div>
-        <button type="button" className="ar-button" disabled={!ar.enabled} onClick={() => setArOpen(true)} aria-haspopup="dialog" aria-expanded={arOpen} aria-controls="pdp-ar-dialog">⌁ &nbsp; View on your hand <span style={{ float: "right" }}>{ar.enabled ? "AR try-on" : "Coming soon"}</span></button>
-        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
+        <div className="pdp-buttons"><button type="button" className="button" onClick={() => addItem({ ...product, usdPrice: adjusted, metal, carat, setting })}>Add to cart</button><button type="button" className={`heart-large ${saved ? "saved" : ""}`} aria-label={saved ? `Remove ${product.name} from saved items` : `Save ${product.name} for later`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}>{saved ? "♥" : "♡"}</button></div>        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
         <div className="detail-accordions">
           <details open><summary>The Details</summary><RichProductCopy value={product.description}/><div className="details-table"><span>Setting</span><b>{setting}</b><span>Diamond</span><b>{carat} {product.shape}</b><span>Clarity / colour</span><b>{product.clarity} / {product.color || "E"}</b><span>Metal</span><b>{metal}</b></div></details>
           {product.details?.trim() ? <details><summary>Care & provenance</summary><RichProductCopy value={product.details}/></details> : null}
@@ -78,6 +68,5 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
         <CraftTracker current={1}/>
       </section>
     </main>
-    {arOpen && <div className="modal-backdrop" role="presentation" onMouseDown={() => setArOpen(false)}><div ref={arPanelRef} id="pdp-ar-dialog" className="modal" role="dialog" aria-modal="true" aria-labelledby="pdp-ar-title" aria-describedby="pdp-ar-description" onMouseDown={event => event.stopPropagation()}><h2 id="pdp-ar-title">Try it on, soon</h2><p id="pdp-ar-description">{ar.note} Until then, upload a hand photo and our specialists will prepare a considered scale preview.</p><input data-autofocus type="file" accept="image/*" aria-label="Upload a hand photo"/><button type="button" className="button" style={{ marginTop: 16 }} onClick={() => setArOpen(false)}>Continue</button></div></div>}
   </>;
 }

@@ -461,7 +461,6 @@ test("all requested admin destinations are implemented as App Router pages", () 
     "admin/craft-tracker/page.tsx",
     "admin/quiz-builder/page.tsx",
     "admin/bookings/page.tsx",
-    "admin/ar-try-on/page.tsx",
     "admin/reports/page.tsx",
     "admin/settings/page.tsx",
   ];
@@ -499,8 +498,7 @@ test("storefront integration routes cover checkout, navigation, settings and con
   const adminTopbar = read("src/components/admin/topbar.tsx");
   assert.match(siteConfig, /NEXT_PUBLIC_SITE_URL/, "canonical routes need a production-configurable origin");
   assert.match(structuredData, /jsonLdForPath/, "public routes need repository-backed structured data");
-  assert.match(productDetail, /useDialogFocus\(arPanelRef/, "the AR dialog must trap and restore focus");
-  assert.match(productDetail, /aria-controls="pdp-ar-dialog"/, "the AR trigger must expose its dialog relationship");
+  assert.doesNotMatch(productDetail, /\bar-button\b|pdp-ar-dialog|View on your hand/, "the AR try-on was removed from product pages");
   assert.match(adminSidebar, /useDialogFocus\(panelRef, onClose, open\)/, "mobile navigation must trap and restore focus");
   assert.match(adminTopbar, /aria-expanded=\{menuOpen\}/, "mobile navigation must expose open state");
   assert.equal(existsSync(resolve(root, "src/app/api/admin/seo-source/route.ts")), true, "rendered SEO source route is missing");

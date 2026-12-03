@@ -9,7 +9,7 @@ import { AdminDrawer, EmptyAdminState, PageHeading } from "./orders";
 import { useAdminToast } from "./toast";
 import { useDialogFocus } from "./use-dialog-focus";
 
-type StorefrontConfig = { quizPublished: boolean; instagramHandle: string; arEnabled: boolean; arNote: string };
+type StorefrontConfig = { quizPublished: boolean; instagramHandle: string };
 
 async function readResource<T>(resource: string): Promise<T> {
   const response = await fetch(`/api/admin/${resource}`, { credentials: "same-origin" });
@@ -295,23 +295,4 @@ export function RepositoryQuizBuilderScreen() {
     </div>
     {preview ? <div className="fixed inset-0 z-[80] overflow-y-auto bg-black/40 p-4" role="presentation" onMouseDown={() => setPreview(false)}><div ref={previewRef} role="dialog" aria-modal="true" aria-label="Storefront quiz preview" onMouseDown={(event) => event.stopPropagation()} className="mx-auto mt-[6vh] max-w-4xl rounded-md bg-white shadow-2xl"><div className="flex items-center justify-between border-b px-5 py-3"><strong className="text-sm text-[#253e2b]">Actual storefront quiz</strong><button data-autofocus type="button" onClick={() => setPreview(false)} className="rounded px-3 py-2 text-xs text-[#236339]">Close</button></div><QuizBand preview/></div></div> : null}
   </section>;
-}
-
-export function RepositoryArTryOnScreen() {
-  const { notify } = useAdminToast();
-  const [settings, setSettings] = useState<StorefrontConfig | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [simulating, setSimulating] = useState(false);
-  useEffect(() => { void readResource<StorefrontConfig>("storefront-config").then(setSettings).catch((error) => notify(error instanceof Error ? error.message : "AR settings could not load.", "error")); }, [notify]);
-
-  async function persist() {
-    if (!settings) return;
-    setSaving(true);
-    try { setSettings(await saveResource<StorefrontConfig>("storefront-config", settings)); notify("AR try-on state and waitlist note are live on product pages."); }
-    catch (error) { notify(error instanceof Error ? error.message : "AR settings could not save.", "error"); }
-    finally { setSaving(false); }
-  }
-
-  if (!settings) return <section className="mx-auto max-w-[980px]"><PageHeading eyebrow="GEMOIRE extras" title="AR try-on"/><div className="h-64 animate-pulse rounded-md border bg-[#f4efe9]"/></section>;
-  return <section className="mx-auto max-w-[980px]"><PageHeading eyebrow="GEMOIRE extras" title="AR try-on" description="This toggle and message are read by the storefront product-page modal."/><div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]"><AdminCard className="p-5"><label className="flex items-center justify-between rounded-md bg-[#faf6ef] p-4 text-sm"><span><strong className="block text-[#253e2b]">Enable AR try-on</strong><small className="text-[#737373]">Show “View on your hand” on product pages.</small></span><input type="checkbox" checked={settings.arEnabled} onChange={(event) => setSettings({ ...settings, arEnabled: event.target.checked })} className="h-5 w-5 accent-[#236339]"/></label><div className="mt-5"><AdminField label="Waitlist / modal note" value={settings.arNote} onChange={(arNote) => setSettings({ ...settings, arNote })} textarea/></div><AdminButton className="mt-5" disabled={saving || !settings.arNote.trim()} onClick={() => void persist()}>{saving ? "Saving…" : "Save AR settings"}</AdminButton></AdminCard><AdminCard className="overflow-hidden"><div className="grid aspect-square place-items-center bg-[#253e2b] p-6 text-center text-white"><div><span className="inline-grid h-14 w-14 place-items-center rounded-full border border-white/50 text-2xl">✧</span><p className="mt-4 font-serif text-3xl">Hand preview</p><p className="mt-2 text-sm text-white/70">{settings.arEnabled ? "Preview mode available" : "AR is currently off"}</p>{simulating ? <div className="mt-5 rounded-full bg-white/15 px-4 py-2 text-xs">Simulated ring position: 82% confidence</div> : null}</div></div><div className="p-4"><AdminButton tone="secondary" disabled={!settings.arEnabled} onClick={() => { setSimulating((value) => !value); notify(simulating ? "AR simulation closed." : "AR simulation started.", "info"); }} className="w-full">{simulating ? "Stop simulation" : "Simulate test mode"}</AdminButton></div></AdminCard></div></section>;
 }
