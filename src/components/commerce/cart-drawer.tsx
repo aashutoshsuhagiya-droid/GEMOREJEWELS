@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDialogFocus } from "@/components/admin/use-dialog-focus";
 import { useCart } from "./cart-store";
 import { useCurrency } from "./currency-store";
+import { ringSizeText } from "@/lib/ring-sizes";
 
 export function CartDrawer() {
   const { items, isOpen, setOpen, updateQuantity, removeItem, subtotal } = useCart();
@@ -52,7 +53,7 @@ export function CartDrawer() {
             <Image src={item.image} alt={item.name} width={170} height={170} />
             <div>
               <h3>{item.name}</h3>
-              <p>{item.carat} · {item.metal}</p>
+              <p>{item.carat} · {item.metal}{item.ringSize ? ` · ${ringSizeText(item.ringSize)}` : null}</p>
               <strong>{formatMoney(item.usdPrice)}</strong>
               <div className="qty-row">
                 <button onClick={() => updateQuantity(item.key, item.quantity - 1)} aria-label="Decrease quantity">&minus;</button>

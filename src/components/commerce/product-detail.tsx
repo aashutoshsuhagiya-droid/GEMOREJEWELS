@@ -1,8 +1,10 @@
 "use client";
 
 import Image from "next/image";
-import { useId, useMemo, useState } from "react";
+import Link from "next/link";
+import { useId, useMemo, useRef, useState } from "react";
 import type { Metal, Product, StorefrontProductImage } from "@/data/products";
+import { RING_SIZES, type RingSize } from "@/lib/ring-sizes";
 import { sanitizeLimitedRichText } from "@/lib/safe-rich-text";
 import { useCart } from "./cart-store";
 import { CraftTracker } from "./craft-tracker";
@@ -25,7 +27,12 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
   const [tone, setTone] = useState(() => metalOption(metal).tone ?? "Yellow");
   const [carat, setCarat] = useState(product.carat);
   const sizeSelectId = useId();
-  const [setting, setSetting] = useState(product.setting);
+  // Rings have no ring size until the shopper picks one, so nobody orders a size they never chose.
+  const isRing = product.jewelryType === "ring";
+  const [ringSize, setRingSize] = useState<RingSize>();
+  const [ringSizeMissing, setRingSizeMissing] = useState(false);
+  const ringSizeLabelId = useId();
+  const ringSizeGroup = useRef<HTMLDivElement>(null);
   const [image, setImage] = useState(0);
   const [saved, setSaved] = useState(false);
   const [postcode, setPostcode] = useState("");
@@ -49,6 +56,15 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
   const chooseMetal = (name: Metal) => { setMetal(name); const chosen = metalOption(name).tone; if (chosen) setTone(chosen); };
   const choosePurity = (purity: MetalPurity) => { const same = offered.filter(option => option.purity === purity); chooseMetal((same.find(option => option.tone === tone) ?? same[0]).name); };
 
+  function addToBag() {
+    if (isRing && !ringSize) {
+      setRingSizeMissing(true);
+      ringSizeGroup.current?.querySelector("button")?.focus();
+      return;
+    }
+    addItem({ ...product, usdPrice: adjusted, metal, carat, ringSize });
+  }
+
   return <>
     <main className="shell pdp-grid">
       <section className="pdp-gallery" aria-label={`${product.name} image gallery`}>
@@ -67,10 +83,10 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
         <div className="variant-block"><span>Metal — <span aria-live="polite">{purityLabels[current.purity]}</span></span><div className="variant-choices" role="group" aria-label="Choose metal">{purities.map(purity => <button type="button" className={`variant-choice ${current.purity === purity ? "active" : ""}`} aria-pressed={current.purity === purity} onClick={() => choosePurity(purity)} key={purity}>{purityLabels[purity]}</button>)}</div></div>
         {tones.length ? <div className="variant-block"><span>Metal tone — <span aria-live="polite">{current.tone} Gold</span></span><MetalSwatches options={tones} value={metal} onChange={chooseMetal} label="Choose metal tone"/></div> : null}
         {product.diamondSizes ? <div className="variant-block"><label htmlFor={sizeSelectId}>Diamond size</label><select id={sizeSelectId} className="diamond-size-select" value={carat} onChange={event => setCarat(event.target.value)}>{product.diamondSizes.map(size => <option value={size.carat} key={size.carat}>{size.carat}</option>)}</select></div> : <div className="variant-block"><span>Diamond</span><div className="variant-choices">{caratChoices(product).map(option => <button type="button" className={`variant-choice ${carat === option ? "active" : ""}`} onClick={() => setCarat(option)} key={option}>{option} · {option === "2.00ct" ? "VVS1" : product.clarity}</button>)}</div></div>}
-        <div className="variant-block"><span>Setting</span><div className="variant-choices">{[product.setting, "Solitaire", "Bezel"].filter((item, index, all) => all.indexOf(item) === index).map(option => <button type="button" className={`variant-choice ${setting === option ? "active" : ""}`} onClick={() => setSetting(option)} key={option}>{option}</button>)}</div></div>
-        <div className="pdp-buttons"><button type="button" className="button" onClick={() => addItem({ ...product, usdPrice: adjusted, metal, carat, setting })}>Add to cart</button><button type="button" className={`heart-large ${saved ? "saved" : ""}`} aria-label={saved ? `Remove ${product.name} from saved items` : `Save ${product.name} for later`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}>{saved ? "♥" : "♡"}</button></div>        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
+        {isRing ? <div className="variant-block" role="group" aria-labelledby={ringSizeLabelId} ref={ringSizeGroup}><div className="variant-heading"><span id={ringSizeLabelId}>Ring size (India){ringSize ? ` — ${ringSize}` : null}</span><Link href="/ring-sizing">Size guide</Link></div><div className="variant-choices ring-size-choices">{RING_SIZES.map(size => <button type="button" className={`variant-choice ${ringSize === size ? "active" : ""}`} aria-pressed={ringSize === size} onClick={() => { setRingSize(size); setRingSizeMissing(false); }} key={size}>{size}</button>)}</div>{ringSizeMissing ? <p className="ring-size-message" role="alert">Choose a ring size to add this ring to your bag.</p> : null}</div> : null}
+        <div className="pdp-buttons"><button type="button" className="button" onClick={addToBag}>Add to cart</button><button type="button" className={`heart-large ${saved ? "saved" : ""}`} aria-label={saved ? `Remove ${product.name} from saved items` : `Save ${product.name} for later`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}>{saved ? "♥" : "♡"}</button></div>        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
         <div className="detail-accordions">
-          <details open><summary>The Details</summary><RichProductCopy value={product.description}/><div className="details-table"><span>Setting</span><b>{setting}</b><span>Diamond</span><b>{carat} {product.shape}</b><span>Clarity / colour</span><b>{product.clarity} / {product.color || "E"}</b><span>Metal</span><b>{metal}</b></div></details>
+          <details open><summary>The Details</summary><RichProductCopy value={product.description}/><div className="details-table"><span>Setting</span><b>{product.setting}</b><span>Diamond</span><b>{carat} {product.shape}</b><span>Clarity / colour</span><b>{product.clarity} / {product.color || "E"}</b><span>Metal</span><b>{metal}</b></div></details>
           {product.details?.trim() ? <details><summary>Care & provenance</summary><RichProductCopy value={product.details}/></details> : null}
           <details><summary>Certification</summary><p>IGI certificate no. {product.igeCertNo || "pending"} is included with your order. Download becomes available after purchase.</p></details>
           <details><summary>Shipping & Returns</summary><p>Insured delivery is complimentary. You have ten days from arrival to begin a return on unworn ready-to-ship pieces.</p></details>

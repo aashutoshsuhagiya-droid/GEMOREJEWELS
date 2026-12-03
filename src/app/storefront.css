@@ -3765,7 +3765,8 @@ button.video-play-badge:hover {
 }
 
 .variant-block>span,
-.variant-block>label {
+.variant-block>label,
+.variant-heading>span {
   display: block;
   font-size: 11px;
   font-weight: 500;
@@ -3809,6 +3810,43 @@ button.video-play-badge:hover {
   color: var(--cullen-charcoal);
   padding: 11px;
   width: 100%;
+}
+
+/* Ring size buttons, shown for rings where the Setting buttons used to be
+   (src/lib/ring-sizes.ts). The label and the size guide link share one row, and
+   seven sizes to a row keep the thirteen sizes on two rows at every width. */
+.variant-heading {
+  align-items: baseline;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.variant-heading a {
+  color: var(--cullen-charcoal);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.variant-heading a:hover {
+  color: var(--cullen-forest);
+}
+
+.ring-size-choices {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 64px));
+}
+
+.ring-size-choices .variant-choice {
+  padding-inline: 0;
+}
+
+/* Darker than --cullen-red, which is only 4.4:1 on the linen page. */
+.ring-size-message {
+  color: #b42318;
+  font-size: 12px;
+  margin: 10px 0 0;
 }
 
 .swatch {

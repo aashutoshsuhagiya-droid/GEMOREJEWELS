@@ -161,9 +161,9 @@ export function productPrice(product: Pick<Product, "usdPrice" | "diamondSizes">
   return base + (product.metals?.find(choice => choice.name === name)?.usdAdjustment ?? metalSurcharge(metal));
 }
 
-// One bag line per product, metal and diamond size, so the same piece in two sizes is two lines.
-export function cartLineKey(line: { slug: string; metal: string; carat: string }): string {
-  return JSON.stringify([line.slug, line.metal, line.carat]);
+// One bag line per product, metal, diamond size and ring size, so the same piece in two sizes is two lines.
+export function cartLineKey(line: { slug: string; metal: string; carat: string; ringSize?: string }): string {
+  return JSON.stringify([line.slug, line.metal, line.carat, line.ringSize ?? ""]);
 }
 
 export function productHref(slug: string, metal: Metal): string {

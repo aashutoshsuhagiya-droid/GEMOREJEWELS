@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { cardMetalOptions, caratChoices, cartLineKey, diamondShapes, metalChoices, metalError, metalOptions, metalSurcharge, parseMetal, parseShape, productHref, productPrice, purityLabels } from "../src/lib/product-options.ts";
 import { DIAMOND_SIZES, caratValue, diamondSizeChoices, diamondSizeError } from "../src/lib/diamond-sizes.ts";
+import { RING_SIZES, isRingSize, ringSizeText } from "../src/lib/ring-sizes.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
 import { PRODUCTS_PER_PAGE, clampPage, pageCount, paginationItems, parsePage } from "../src/lib/pagination.ts";
@@ -805,4 +806,47 @@ test("a deployed site never signs cookies or admits sign-ins with the demo key a
   }
   assert.match(read("src/lib/admin-auth.ts"), /if \(!expected\) return null;/, "no session verifies without a key");
   assert.match(read("src/app/login/page.tsx"), /\{demoHint && /, "a production build must not show the demo password");
+});
+
+test("rings offer the India sizes of the ring size guide, written the same way everywhere", () => {
+  const guide = read("src/app/ring-sizing/page.tsx");
+  assert.deepEqual([...RING_SIZES], [...guide.matchAll(/\{ india: (\d+),/g)].map(match => match[1]), "the product page and the size guide must list the same India sizes");
+  assert.equal(RING_SIZES.length, 13);
+  assert.ok(isRingSize("12"));
+  for (const value of [12, "12.5", "5", "19", "", " 12", undefined, null]) assert.equal(isRingSize(value), false, JSON.stringify(value));
+  assert.equal(ringSizeText("12"), "Ring size 12 (India)");
+});
+
+test("the product page asks rings for a size where the Setting buttons were, and drops the Setting choice", () => {
+  const page = read("src/components/commerce/product-detail.tsx");
+  assert.doesNotMatch(page, /setSetting|"Solitaire", "Bezel"|<span>Setting<\/span><div className="variant-choices">/, "the Setting buttons must be gone");
+  assert.match(page, /<span>Setting<\/span><b>\{product\.setting\}<\/b>/, "The Details still names the product's own setting");
+  assert.match(page, /const isRing = product\.jewelryType === "ring";/);
+  assert.match(page, /RING_SIZES\.map\(size => <button type="button"[^>]*aria-pressed=\{ringSize === size\}/);
+  assert.match(page, /useState<RingSize>\(\)/, "no ring size is chosen until the shopper picks one");
+  assert.match(page, /if \(isRing && !ringSize\) \{[^}]*setRingSizeMissing\(true\);[^}]*return;/, "a ring without a size must not reach the bag");
+  assert.match(page, /addItem\(\{ \.\.\.product, usdPrice: adjusted, metal, carat, ringSize \}\)/);
+  assert.match(page, /<Link href="\/ring-sizing">Size guide<\/Link>/);
+});
+
+test("the ring size reaches the bag, the discount quote and the order", () => {
+  const line = { slug: "aaria-cathedral-oval", metal: "Platinum", carat: "1.70ct" };
+  assert.equal(cartLineKey(line), cartLineKey({ ...line, ringSize: undefined }), "pieces without a ring size keep their key");
+  assert.notEqual(cartLineKey({ ...line, ringSize: "12" }), cartLineKey({ ...line, ringSize: "13" }));
+  assert.notEqual(cartLineKey({ ...line, ringSize: "12" }), cartLineKey(line));
+  assert.match(read("src/components/commerce/cart-store.tsx"), /carat: product\.carat, ringSize: product\.ringSize, quantity: 1/);
+  for (const file of ["src/components/commerce/cart-drawer.tsx", "src/app/cart/page.tsx"]) {
+    assert.match(read(file), /\{item\.carat\} · \{item\.metal\}\{item\.ringSize \? ` · \$\{ringSizeText\(item\.ringSize\)\}` : null\}/, `${file} must show the ring size`);
+  }
+  assert.match(read("src/app/cart/page.tsx"), /carat: item\.carat, ringSize: item\.ringSize \}\)\)/, "the discount quote must send the ring size");
+  for (const file of ["src/app/api/checkout/route.ts", "src/app/api/discounts/validate/route.ts"]) {
+    const source = read(file);
+    assert.match(source, /carat: item\.carat, ringSize: item\.ringSize \}/, `${file} must pass the ring size on`);
+    assert.doesNotMatch(source, /setting/, `${file} must not take a setting from the browser`);
+  }
+  assert.match(repository, /const ringSize = orderedRingSize\(product, item\);/);
+  assert.match(repository, /const variant = \[[^;]*?(product\.metal\[0\]|metal), product\.setting, ringSize && ringSizeText\(ringSize\)\]/, "the order records the metal, the product's own setting and the ring size");
+  assert.match(repository, /type StorefrontLineInput = \{ slug: string; quantity: number; usdPrice\?: number; metal\?: string; carat\?: string; ringSize\?: string \};/);
+  assert.doesNotMatch(repository, /item\.setting/, "checkout no longer takes a setting from the browser");
+  assert.match(repository, /if \(product\.jewelryType !== "ring"\) return undefined;\s*if \(!isRingSize\(item\.ringSize\)\) throw new Error/, "checkout must refuse a ring without a valid size");
 });
