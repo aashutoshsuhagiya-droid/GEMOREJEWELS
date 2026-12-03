@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useId, useMemo, useRef, useState } from "react";
 import type { Metal, Product, StorefrontProductImage } from "@/data/products";
+import { ENGRAVING_MAX_LENGTH, engravingError, normalizeEngraving } from "@/lib/engraving";
 import { RING_SIZES, type RingSize } from "@/lib/ring-sizes";
 import { sanitizeLimitedRichText } from "@/lib/safe-rich-text";
 import { useCart } from "./cart-store";
@@ -33,6 +34,15 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
   const [ringSizeMissing, setRingSizeMissing] = useState(false);
   const ringSizeLabelId = useId();
   const ringSizeGroup = useRef<HTMLDivElement>(null);
+  // Free engraving, for rings only. The text goes to the bag only while the box is ticked.
+  const [engrave, setEngrave] = useState(false);
+  const [engraving, setEngraving] = useState("");
+  const [engravingTried, setEngravingTried] = useState(false);
+  const engravingId = useId();
+  const engravingInput = useRef<HTMLInputElement>(null);
+  const engravingProblem = isRing && engrave ? engravingError(engraving) : null;
+  // A character that cannot be engraved shows at once, an empty box once the shopper tries to add the ring.
+  const engravingMessage = engravingProblem && (engravingTried || normalizeEngraving(engraving)) ? engravingProblem : null;
   const [image, setImage] = useState(0);
   const [saved, setSaved] = useState(false);
   const [postcode, setPostcode] = useState("");
@@ -62,7 +72,12 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
       ringSizeGroup.current?.querySelector("button")?.focus();
       return;
     }
-    addItem({ ...product, usdPrice: adjusted, metal, carat, ringSize });
+    if (engravingProblem) {
+      setEngravingTried(true);
+      engravingInput.current?.focus();
+      return;
+    }
+    addItem({ ...product, usdPrice: adjusted, metal, carat, ringSize, engraving: isRing && engrave ? normalizeEngraving(engraving) : undefined });
   }
 
   return <>
@@ -84,6 +99,7 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
         {tones.length ? <div className="variant-block"><span>Metal tone — <span aria-live="polite">{current.tone} Gold</span></span><MetalSwatches options={tones} value={metal} onChange={chooseMetal} label="Choose metal tone"/></div> : null}
         {product.diamondSizes ? <div className="variant-block"><label htmlFor={sizeSelectId}>Diamond size</label><select id={sizeSelectId} className="diamond-size-select" value={carat} onChange={event => setCarat(event.target.value)}>{product.diamondSizes.map(size => <option value={size.carat} key={size.carat}>{size.carat}</option>)}</select></div> : <div className="variant-block"><span>Diamond</span><div className="variant-choices">{caratChoices(product).map(option => <button type="button" className={`variant-choice ${carat === option ? "active" : ""}`} onClick={() => setCarat(option)} key={option}>{option} · {option === "2.00ct" ? "VVS1" : product.clarity}</button>)}</div></div>}
         {isRing ? <div className="variant-block" role="group" aria-labelledby={ringSizeLabelId} ref={ringSizeGroup}><div className="variant-heading"><span id={ringSizeLabelId}>Ring size (India){ringSize ? ` — ${ringSize}` : null}</span><Link href="/ring-sizing">Size guide</Link></div><div className="variant-choices ring-size-choices">{RING_SIZES.map(size => <button type="button" className={`variant-choice ${ringSize === size ? "active" : ""}`} aria-pressed={ringSize === size} onClick={() => { setRingSize(size); setRingSizeMissing(false); }} key={size}>{size}</button>)}</div>{ringSizeMissing ? <p className="ring-size-message" role="alert">Choose a ring size to add this ring to your bag.</p> : null}</div> : null}
+        {isRing ? <div className="engraving-option"><label className="engraving-toggle"><input type="checkbox" checked={engrave} onChange={event => { setEngrave(event.target.checked); setEngravingTried(false); }}/>Add engraving (free)</label>{engrave ? <div className="engraving-field"><label className="sr-only" htmlFor={engravingId}>Engraving message</label><input id={engravingId} ref={engravingInput} type="text" value={engraving} maxLength={ENGRAVING_MAX_LENGTH} onChange={event => setEngraving(event.target.value)} placeholder="Enter your engraving message" autoComplete="off" spellCheck={false} aria-invalid={Boolean(engravingMessage)} aria-describedby={engravingMessage ? `${engravingId}-count ${engravingId}-message` : `${engravingId}-count`}/><div className="engraving-meta">{engravingMessage ? <p className="engraving-message" id={`${engravingId}-message`} role="alert">{engravingMessage}</p> : null}<span className="engraving-count" id={`${engravingId}-count`}>{engraving.length} / {ENGRAVING_MAX_LENGTH}</span></div></div> : null}</div> : null}
         <div className="pdp-buttons"><button type="button" className="button" onClick={addToBag}>Add to cart</button><button type="button" className={`heart-large ${saved ? "saved" : ""}`} aria-label={saved ? `Remove ${product.name} from saved items` : `Save ${product.name} for later`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}>{saved ? "♥" : "♡"}</button></div>        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
         <div className="detail-accordions">
           <details open><summary>The Details</summary><RichProductCopy value={product.description}/><div className="details-table"><span>Setting</span><b>{product.setting}</b><span>Diamond</span><b>{carat} {product.shape}</b><span>Clarity / colour</span><b>{product.clarity} / {product.color || "E"}</b><span>Metal</span><b>{metal}</b></div></details>

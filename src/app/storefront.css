@@ -3849,6 +3849,78 @@ button.video-play-badge:hover {
   margin: 10px 0 0;
 }
 
+/* Free engraving, under the ring size buttons (src/lib/engraving.ts): a box with one
+   checkbox that opens a text field with a character count. The row is 44px tall, so
+   the whole label is a comfortable target on phones. */
+.engraving-option {
+  background: white;
+  border: 1px solid var(--cullen-border);
+  border-radius: 10px;
+  margin: 22px 0;
+  padding: 0 14px;
+}
+
+.engraving-toggle {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  font-size: 12px;
+  gap: 10px;
+  min-height: 44px;
+}
+
+.engraving-toggle input {
+  accent-color: var(--cullen-forest);
+  flex: none;
+  height: 16px;
+  margin: 0;
+  width: 16px;
+}
+
+.engraving-field {
+  padding-bottom: 12px;
+}
+
+.engraving-field input {
+  background: white;
+  border: 1px solid var(--cullen-border);
+  border-radius: 10px;
+  color: var(--cullen-charcoal);
+  padding: 11px;
+  width: 100%;
+}
+
+.engraving-field input[aria-invalid="true"] {
+  border-color: #b42318;
+}
+
+.engraving-meta {
+  align-items: baseline;
+  display: flex;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.engraving-message {
+  color: #b42318;
+  font-size: 12px;
+  margin: 0;
+}
+
+.engraving-count {
+  color: var(--cullen-muted);
+  flex: none;
+  font-size: 11px;
+  margin-left: auto;
+}
+
+/* The engraving on a bag line, under its size and metal. */
+.cart-engraving {
+  display: block;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+
 .swatch {
   border-radius: 50%;
   display: inline-block;

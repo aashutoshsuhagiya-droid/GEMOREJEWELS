@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import { cardMetalOptions, caratChoices, cartLineKey, diamondShapes, metalChoices, metalError, metalOptions, metalSurcharge, parseMetal, parseShape, productHref, productPrice, purityLabels } from "../src/lib/product-options.ts";
 import { DIAMOND_SIZES, caratValue, diamondSizeChoices, diamondSizeError } from "../src/lib/diamond-sizes.ts";
 import { RING_SIZES, isRingSize, ringSizeText } from "../src/lib/ring-sizes.ts";
+import { ENGRAVING_MAX_LENGTH, engravingError, engravingText, normalizeEngraving } from "../src/lib/engraving.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
 import { PRODUCTS_PER_PAGE, clampPage, pageCount, paginationItems, parsePage } from "../src/lib/pagination.ts";
@@ -782,6 +783,56 @@ test("the bag keeps one line per product, metal and diamond size, and stock is c
   assert.match(repository, /sold\.forEach\(\(\{ product, quantity \}\) => put\(db, "products", \{ \.\.\.product, stock: product\.stock - quantity \}\)\)/);
 });
 
+test("an engraving takes up to 30 letters, numbers, spaces and simple punctuation, and is written the same way everywhere", () => {
+  assert.equal(ENGRAVING_MAX_LENGTH, 30);
+  for (const value of ["Forever", "A & B 12/05/2026", "Toujours à toi", "Mom's ring!", "Love + light, always?", "AB-CD.EF", "x".repeat(30)]) assert.equal(engravingError(value), null, value);
+  assert.equal(normalizeEngraving("  Mom\u2019s   ring "), "Mom's ring", "curly apostrophes from phone keyboards, extra spaces and the ends are tidied");
+  assert.equal(normalizeEngraving("Zoe\u0308"), "Zo\u00eb", "a decomposed accent is composed");
+  assert.equal(engravingError("Zoe\u0308"), null);
+  assert.equal(engravingError(`   ${"x".repeat(30)}   `), null, "the length is counted after tidying");
+  for (const value of ["", "   "]) assert.match(engravingError(value) ?? "", /^Enter your engraving, or untick Add engraving\.$/, JSON.stringify(value));
+  assert.match(engravingError("x".repeat(31)) ?? "", /^An engraving can be up to 30 characters\.$/);
+  for (const value of ["I ❤ you", "😀", "\"Forever\"", "A · B", "नमस्ते", "永远", "<b>", "50%", "#1", "a=b"]) {
+    assert.match(engravingError(value) ?? "", /^An engraving can use letters, numbers, spaces and \. , ' & - ! \? \/ \+ only\.$/, value);
+  }
+  assert.equal(engravingText("Forever"), "Engraving “Forever”");
+});
+
+test("rings offer a free engraving under the ring size buttons, and an empty or unusable engraving never reaches the bag", () => {
+  const page = read("src/components/commerce/product-detail.tsx");
+  const sizes = page.indexOf("RING_SIZES.map(");
+  const box = page.indexOf('{isRing ? <div className="engraving-option">');
+  const buttons = page.indexOf('<div className="pdp-buttons">');
+  assert.ok(sizes > 0 && sizes < box && box < buttons, "the engraving box sits between the ring size buttons and Add to cart, on rings only");
+  assert.match(page, /const \[engrave, setEngrave\] = useState\(false\);/, "the box starts unticked");
+  assert.match(page, /<input type="checkbox" checked=\{engrave\}.*?\/>Add engraving \(free\)<\/label>/);
+  assert.match(page, /\{engrave \? <div className="engraving-field">/, "the text field shows only while the box is ticked");
+  assert.match(page, /maxLength=\{ENGRAVING_MAX_LENGTH\}/);
+  assert.match(page, /\{engraving\.length\} \/ \{ENGRAVING_MAX_LENGTH\}/, "a character count");
+  assert.match(page, /const engravingProblem = isRing && engrave \? engravingError\(engraving\) : null;/);
+  assert.match(page, /if \(engravingProblem\) \{\s*setEngravingTried\(true\);\s*engravingInput\.current\?\.focus\(\);\s*return;\s*\}/, "an empty or unusable engraving must not reach the bag");
+  assert.match(page, /addItem\(\{ \.\.\.product, usdPrice: adjusted, metal, carat, ringSize, engraving: isRing && engrave \? normalizeEngraving\(engraving\) : undefined \}\)/, "only a ticked box sends the engraving, tidied the way the server stores it, and it does not change the price");
+});
+
+test("the engraving reaches the bag, the discount quote and the order, and checkout checks it again", () => {
+  const line = { slug: "aaria-bezel-light", metal: "18K Rose Gold", carat: "1.10ct", ringSize: "12" };
+  assert.equal(cartLineKey(line), cartLineKey({ ...line, engraving: undefined }), "a line without an engraving keeps its key");
+  assert.notEqual(cartLineKey({ ...line, engraving: "Forever" }), cartLineKey({ ...line, engraving: "Always" }));
+  assert.notEqual(cartLineKey({ ...line, engraving: "Forever" }), cartLineKey(line));
+  assert.match(read("src/components/commerce/cart-store.tsx"), /ringSize: product\.ringSize, engraving: product\.engraving, quantity: 1/);
+  for (const file of ["src/components/commerce/cart-drawer.tsx", "src/app/cart/page.tsx"]) {
+    assert.match(read(file), /\{item\.engraving \? <span className="cart-engraving">\{engravingText\(item\.engraving\)\}<\/span> : null\}<\/p>/, `${file} must show the engraving`);
+  }
+  assert.match(read("src/app/cart/page.tsx"), /ringSize: item\.ringSize, engraving: item\.engraving \}\)\)/, "the discount quote must send the engraving");
+  for (const file of ["src/app/api/checkout/route.ts", "src/app/api/discounts/validate/route.ts"]) {
+    assert.match(read(file), /ringSize: item\.ringSize, engraving: item\.engraving \}/, `${file} must pass the engraving on`);
+  }
+  assert.match(repository, /const engraving = orderedEngraving\(product, item\);/);
+  assert.match(repository, /ringSize && ringSizeText\(ringSize\), engraving && engravingText\(engraving\)\]\.filter\(Boolean\)/, "the order line records the engraving after the ring size");
+  assert.match(repository, /const problem = product\.jewelryType !== "ring" \? "Only rings can be engraved\." : engravingError\(text\);\s*if \(problem\) throw new Error/, "checkout must refuse an engraving on other pieces, and one the product page would refuse");
+  assert.match(repository, /return normalizeEngraving\(text\);/);
+});
+
 test("a deployed site never signs cookies or admits sign-ins with the demo key and password in the repository", () => {
   const strong = "x".repeat(MIN_SESSION_SECRET_LENGTH);
   // Off Vercel (next dev, a local next start) the demo values keep working, and set values win.
@@ -825,7 +876,7 @@ test("the product page asks rings for a size where the Setting buttons were, and
   assert.match(page, /RING_SIZES\.map\(size => <button type="button"[^>]*aria-pressed=\{ringSize === size\}/);
   assert.match(page, /useState<RingSize>\(\)/, "no ring size is chosen until the shopper picks one");
   assert.match(page, /if \(isRing && !ringSize\) \{[^}]*setRingSizeMissing\(true\);[^}]*return;/, "a ring without a size must not reach the bag");
-  assert.match(page, /addItem\(\{ \.\.\.product, usdPrice: adjusted, metal, carat, ringSize \}\)/);
+  assert.match(page, /addItem\(\{ \.\.\.product, usdPrice: adjusted, metal, carat, ringSize[,} ]/);
   assert.match(page, /<Link href="\/ring-sizing">Size guide<\/Link>/);
 });
 
@@ -834,19 +885,19 @@ test("the ring size reaches the bag, the discount quote and the order", () => {
   assert.equal(cartLineKey(line), cartLineKey({ ...line, ringSize: undefined }), "pieces without a ring size keep their key");
   assert.notEqual(cartLineKey({ ...line, ringSize: "12" }), cartLineKey({ ...line, ringSize: "13" }));
   assert.notEqual(cartLineKey({ ...line, ringSize: "12" }), cartLineKey(line));
-  assert.match(read("src/components/commerce/cart-store.tsx"), /carat: product\.carat, ringSize: product\.ringSize, quantity: 1/);
+  assert.match(read("src/components/commerce/cart-store.tsx"), /carat: product\.carat, ringSize: product\.ringSize, /);
   for (const file of ["src/components/commerce/cart-drawer.tsx", "src/app/cart/page.tsx"]) {
     assert.match(read(file), /\{item\.carat\} · \{item\.metal\}\{item\.ringSize \? ` · \$\{ringSizeText\(item\.ringSize\)\}` : null\}/, `${file} must show the ring size`);
   }
-  assert.match(read("src/app/cart/page.tsx"), /carat: item\.carat, ringSize: item\.ringSize \}\)\)/, "the discount quote must send the ring size");
+  assert.match(read("src/app/cart/page.tsx"), /carat: item\.carat, ringSize: item\.ringSize[,} ]/, "the discount quote must send the ring size");
   for (const file of ["src/app/api/checkout/route.ts", "src/app/api/discounts/validate/route.ts"]) {
     const source = read(file);
-    assert.match(source, /carat: item\.carat, ringSize: item\.ringSize \}/, `${file} must pass the ring size on`);
+    assert.match(source, /carat: item\.carat, ringSize: item\.ringSize[,} ]/, `${file} must pass the ring size on`);
     assert.doesNotMatch(source, /setting/, `${file} must not take a setting from the browser`);
   }
   assert.match(repository, /const ringSize = orderedRingSize\(product, item\);/);
-  assert.match(repository, /const variant = \[[^;]*?(product\.metal\[0\]|metal), product\.setting, ringSize && ringSizeText\(ringSize\)\]/, "the order records the metal, the product's own setting and the ring size");
-  assert.match(repository, /type StorefrontLineInput = \{ slug: string; quantity: number; usdPrice\?: number; metal\?: string; carat\?: string; ringSize\?: string \};/);
+  assert.match(repository, /const variant = \[[^;]*?(product\.metal\[0\]|metal), product\.setting, ringSize && ringSizeText\(ringSize\)[,\]]/, "the order records the metal, the product's own setting and the ring size");
+  assert.match(repository, /type StorefrontLineInput = \{ slug: string; quantity: number; usdPrice\?: number; metal\?: string; carat\?: string; ringSize\?: string; engraving\?: string \};/);
   assert.doesNotMatch(repository, /item\.setting/, "checkout no longer takes a setting from the browser");
   assert.match(repository, /if \(product\.jewelryType !== "ring"\) return undefined;\s*if \(!isRingSize\(item\.ringSize\)\) throw new Error/, "checkout must refuse a ring without a valid size");
 });

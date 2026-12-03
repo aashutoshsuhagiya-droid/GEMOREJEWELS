@@ -15,6 +15,7 @@ import { inferJewelryType, migrateProductJewelryTypes } from "@/lib/jewelry-type
 import { diamondSizeChoices, type DiamondSizeChoice } from "@/lib/diamond-sizes";
 import { caratChoices, metalChoices, parseMetal, productPrice, type MetalChoice } from "@/lib/product-options";
 import type { Metal } from "@/data/products";
+import { engravingError, engravingText, normalizeEngraving } from "@/lib/engraving";
 import { isRingSize, ringSizeText } from "@/lib/ring-sizes";
 
 type Sqlite = Database.Database;
@@ -370,7 +371,7 @@ function synchronizeCollection(collection: Collection) {
   } satisfies SeoPage);
 }
 
-type StorefrontLineInput = { slug: string; quantity: number; usdPrice?: number; metal?: string; carat?: string; ringSize?: string };
+type StorefrontLineInput = { slug: string; quantity: number; usdPrice?: number; metal?: string; carat?: string; ringSize?: string; engraving?: string };
 type StorefrontSelection = { product: AdminProduct; quantity: number; price: number; variant: string };
 
 function selectStorefrontProducts(items: StorefrontLineInput[]): StorefrontSelection[] {
@@ -385,7 +386,8 @@ function selectStorefrontProducts(items: StorefrontLineInput[]): StorefrontSelec
     if (!metal || !offer.metals.some(choice => choice.name === metal) || !caratChoices(offer).includes(carat)) throw new Error(`The size or metal chosen for ${product.name} is no longer available. Remove it from your bag and choose it again.`);
     // The setting is no longer a choice on the product page, so an order always records the product's own.
     const ringSize = orderedRingSize(product, item);
-    const variant = [carat, metal, product.setting, ringSize && ringSizeText(ringSize)].filter(Boolean).join(" · ");
+    const engraving = orderedEngraving(product, item);
+    const variant = [carat, metal, product.setting, ringSize && ringSizeText(ringSize), engraving && engravingText(engraving)].filter(Boolean).join(" · ");
     return { product, quantity, price: productPrice(offer, metal, carat), variant };
   });
   // The same piece can be on several lines (one per metal and size), so stock is counted per product.
@@ -401,6 +403,16 @@ function orderedRingSize(product: AdminProduct, item: StorefrontLineInput) {
   if (product.jewelryType !== "ring") return undefined;
   if (!isRingSize(item.ringSize)) throw new Error(`Choose a ring size for ${product.name}. Remove it from your bag and add it again with a size.`);
   return item.ringSize;
+}
+
+// Engraving is free and offered on rings only. The product page's rules are checked again here, because
+// the text comes from the browser and ends up on the order and the invoice.
+function orderedEngraving(product: AdminProduct, item: StorefrontLineInput) {
+  if (item.engraving === undefined || item.engraving === "") return undefined;
+  const text = typeof item.engraving === "string" ? item.engraving : "";
+  const problem = product.jewelryType !== "ring" ? "Only rings can be engraved." : engravingError(text);
+  if (problem) throw new Error(`The engraving for ${product.name} cannot be made. ${problem} Remove it from your bag and add it again.`);
+  return normalizeEngraving(text);
 }
 
 function discountForSelections(code: string | undefined, selections: StorefrontSelection[]) {
