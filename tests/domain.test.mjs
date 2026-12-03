@@ -583,6 +583,65 @@ test("storefront integration routes cover checkout, navigation, settings and con
   assert.equal(existsSync(resolve(root, "src/app/api/admin/seo-source/route.ts")), true, "rendered SEO source route is missing");
 });
 
+test("you may also like offers up to twelve active pieces, from the product's own collection first, then of the same type", async () => {
+  const { RELATED_PRODUCT_LIMIT, relatedProducts } = await import("../src/lib/related-products.ts");
+  assert.equal(RELATED_PRODUCT_LIMIT, 12, "five show at a time and the arrows slide through the rest");
+  const piece = (id, collectionIds, jewelryType = "ring", status = "active") => ({ id, collectionIds, jewelryType, status });
+  const product = piece("this-ring", ["aaria"]);
+  const products = [
+    piece("necklace", [], "necklace"),
+    piece("kavya-ring", ["kavya"]),
+    piece("this-ring", ["aaria"]),
+    piece("aaria-draft", ["aaria"], "ring", "draft"),
+    piece("aaria-earring", ["aaria"], "earring"),
+    piece("loose-ring", []),
+    piece("aaria-ring", ["aaria"]),
+    piece("aaria-archived", ["aaria"], "ring", "archived"),
+  ];
+  assert.deepEqual(relatedProducts(product, products).map(item => item.id), ["aaria-earring", "aaria-ring", "kavya-ring", "loose-ring", "necklace"], "own collection, then the same type, then the rest, each in saved order, never drafts, archived pieces or the product itself");
+  assert.deepEqual(relatedProducts(product, products, 3).map(item => item.id), ["aaria-earring", "aaria-ring", "kavya-ring"]);
+  assert.deepEqual(relatedProducts(piece("stone", [], "loose-stone"), [piece("ring", []), piece("other-stone", ["mira"], "loose-stone")]).map(item => item.id), ["other-stone", "ring"], "two pieces in no collection do not share a collection");
+  assert.equal(relatedProducts(product, Array.from({ length: 20 }, (_, index) => piece(`ring-${index}`, ["aaria"]))).length, 12);
+});
+
+test("you may also like is one sliding row, five cards across on a wide screen, with an arrow on each side", () => {
+  const page = read("src/app/products/[slug]/page.tsx");
+  const carousel = read("src/components/commerce/related-carousel.tsx");
+  assert.match(page, /const related = relatedProducts\(adminProduct, adminRepository\.listProducts\(\)\)\.map\(toStorefrontProduct\);/);
+  assert.match(page, /\{related\.length \? <section className="section section-oatmeal">[^\n]*<h2>You may also like<\/h2><\/div><RelatedCarousel products=\{related\}\/><\/div><\/section> : null\}/);
+  assert.doesNotMatch(page, /product-grid|\.slice\(0, 4\)/, "the pieces are no longer a wrapping grid of four");
+  assert.match(carousel, /\{products\.map\(product => <ProductCard product=\{product\} key=\{product\.slug\}\/>\)\}/, "the cards are the site's own product cards");
+  assert.match(carousel, /className="related-arrow related-arrow-prev" aria-label="Previous products" aria-controls=\{trackId\} disabled=\{!canPrev\} onClick=\{\(\) => slide\(-1\)\}/);
+  assert.match(carousel, /className="related-arrow related-arrow-next" aria-label="Next products" aria-controls=\{trackId\} disabled=\{!canNext\} onClick=\{\(\) => slide\(1\)\}/);
+  assert.match(carousel, /track\.scrollBy\(\{ left: direction \* inView \* step/, "an arrow moves the row by the cards in view");
+  // The rules of one selector, outside any @media block or inside the blocks for one query.
+  const css = storefrontCss.replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = (selector, media = "") => {
+    const scope = media
+      ? css.split(`@media (${media}) {`).slice(1).map(part => part.slice(0, part.search(/\n\}\n/))).join("\n")
+      : css.replace(/@media[^{]+\{(?:[^{}]*\{[^}]*\})*\s*\}/g, "");
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\>]/g, "\\$&");
+    const found = scope.match(new RegExp(`(?:^|\\n)\\s*${escaped} \\{([^}]*)\\}`));
+    assert.ok(found, `missing ${selector}${media ? ` in @media (${media})` : ""}`);
+    return found[1];
+  };
+  assert.match(rule(".related-carousel"), /--per-view: 5;/, "five cards across on a wide screen");
+  assert.match(rule(".related-carousel", "max-width: 1180px"), /--per-view: 4;/);
+  assert.match(rule(".related-carousel", "max-width: 1023px"), /--per-view: 3;/);
+  assert.match(rule(".related-carousel", "max-width: 599px"), /--per-view: 2;/, "a phone card is as wide as in the two-up collection grid");
+  assert.match(rule(".related-carousel", "max-width: 359px"), /--per-view: 1;/);
+  assert.match(rule(".related-carousel", "max-width: 767px"), /--arrow: 36px;/, "a 44px arrow would pass the screen edge where the page has 20px at each side");
+  const track = rule(".related-track");
+  for (const declaration of ["display: flex;", "overflow-x: auto;", "scroll-snap-type: x mandatory;", "scrollbar-width: none;"]) assert.ok(track.includes(declaration), `.related-track needs ${declaration}`);
+  assert.doesNotMatch(track, /flex-wrap: wrap|display: grid/, "one row, never a second line");
+  assert.match(rule(".related-track > .product-card"), /flex: 0 0 var\(--card\);\s*scroll-snap-align: start;/);
+  assert.match(rule(".related-arrow-prev"), /left: 0;/);
+  assert.match(rule(".related-arrow-next"), /left: 100%;/);
+  assert.match(rule(".related-track .product-info h3"), /flex-basis: 100%;/, "five across, the name needs the whole width of the card");
+  assert.match(rule(".related-arrow"), /top: calc\(var\(--card\) \* 2 \/ 3\);[\s\S]*translate: -50% -50%;/, "each arrow is centred on an edge of the row, level with the middle of the images");
+  assert.doesNotMatch(css, /\.related-arrow[^{}]*\{[^}]*display: none/, "the arrows show at every width, phones included");
+});
+
 test("saved SEO redirects resolve on real storefront paths", () => {
   const rootCatchAlls = readdirSync(resolve(root, "src/app"), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && /^\[\.\.\.[^\]]+\]$/.test(entry.name));

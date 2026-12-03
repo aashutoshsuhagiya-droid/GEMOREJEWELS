@@ -2941,6 +2941,159 @@ button.video-play-badge:hover {
   }
 }
 
+/* ===== YOU MAY ALSO LIKE =====
+   One row of product cards at the bottom of the product page that slides sideways
+   (src/components/commerce/related-carousel.tsx). --per-view cards fit across the
+   row: five on a wide screen, then four, three, two and one, so a phone card is as
+   wide as in the collection grid. Arrows sit on the row's left and right edges at
+   every width, level with the middle of the images: an image is 3:4, so its middle
+   is two thirds of a card's width down. The row can also be swiped or scrolled
+   sideways. --card uses container units, so it is only read inside the carousel. */
+.related-carousel {
+  --arrow: 44px;
+  --gap: 16px;
+  --per-view: 5;
+  --card: calc((100cqi - (var(--per-view) - 1) * var(--gap)) / var(--per-view));
+  container-type: inline-size;
+  position: relative;
+}
+
+/* The block padding keeps a card's focus ring inside the scroll box, which would
+   otherwise cut it off; the negative margin keeps the cards where they were. */
+.related-track {
+  display: flex;
+  gap: var(--gap);
+  margin-block: -4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding-block: 4px;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+.related-track::-webkit-scrollbar {
+  display: none;
+}
+
+.related-track > .product-card {
+  flex: 0 0 var(--card);
+  scroll-snap-align: start;
+}
+
+/* Five across, a card is narrower than in a collection grid, so the name gets the
+   whole width and the rating moves beside the price, as on the compact card. */
+.related-track .product-info h3 {
+  flex-basis: 100%;
+}
+
+.related-track .price-pair {
+  flex: 1 1 auto;
+}
+
+.related-track .card-rating {
+  order: 1;
+}
+
+.related-track .product-info .metal-swatches {
+  order: 2;
+}
+
+.related-arrow {
+  background: var(--cullen-white);
+  border: 1px solid var(--cullen-border);
+  border-radius: 50%;
+  box-shadow: 0 4px 14px rgba(28, 25, 23, .1);
+  color: var(--cullen-forest);
+  display: grid;
+  font-size: 24px;
+  height: var(--arrow);
+  line-height: 1;
+  padding: 0;
+  place-items: center;
+  position: absolute;
+  top: calc(var(--card) * 2 / 3);
+  transition: border-color .3s ease, opacity .3s ease, scale .3s ease;
+  translate: -50% -50%;
+  width: var(--arrow);
+  z-index: 2;
+}
+
+/* A 44px touch target round the smaller phone arrow. */
+.related-arrow::after {
+  border-radius: 50%;
+  content: "";
+  inset: calc((var(--arrow) - 44px) / 2);
+  position: absolute;
+}
+
+.related-arrow span {
+  margin-top: -4px;
+}
+
+.related-arrow-prev {
+  left: 0;
+}
+
+.related-arrow-next {
+  left: 100%;
+}
+
+.related-arrow:hover:not(:disabled) {
+  border-color: var(--cullen-forest);
+  scale: 1.06;
+}
+
+.related-arrow:disabled {
+  cursor: default;
+  opacity: .35;
+}
+
+@media (max-width: 1180px) {
+  .related-carousel {
+    --per-view: 4;
+  }
+}
+
+@media (max-width: 1023px) {
+  .related-carousel {
+    --per-view: 3;
+  }
+}
+
+/* Below 768px the page has 20px at each side, so a 44px arrow centred on the
+   edge of the row would pass the edge of the screen. */
+@media (max-width: 767px) {
+  .related-carousel {
+    --arrow: 36px;
+  }
+
+  .related-arrow {
+    font-size: 20px;
+  }
+
+  .related-arrow span {
+    margin-top: -3px;
+  }
+}
+
+@media (max-width: 599px) {
+  .related-carousel {
+    --per-view: 2;
+  }
+}
+
+@media (max-width: 480px) {
+  .related-carousel {
+    --gap: 12px;
+  }
+}
+
+@media (max-width: 359px) {
+  .related-carousel {
+    --per-view: 1;
+  }
+}
+
 /* ===== NEWSLETTER ===== */
 .newsletter-grid {
   align-items: center;
