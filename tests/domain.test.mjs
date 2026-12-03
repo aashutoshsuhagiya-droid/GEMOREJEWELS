@@ -10,6 +10,7 @@ import { collectionSubcategories } from "../src/data/collection-subcategories.ts
 import { collectionContent } from "../src/data/collection-content.ts";
 import { PRODUCTS_PER_PAGE, clampPage, pageCount, paginationItems, parsePage } from "../src/lib/pagination.ts";
 import { collectionSearch, parseSort, readFilters } from "../src/lib/collection-url.ts";
+import { MIN_SESSION_SECRET_LENGTH, adminPassword, sessionSecret, usesDemoPassword } from "../src/lib/auth-config.ts";
 import { sqliteDatabasePath } from "../src/lib/sqlite-storage.ts";
 import { DEFAULT_CURRENCY, STATIC_USD_RATES, STATIC_RATES_UPDATED_AT, currencyAmount, currencyOptions, currencySymbol, formatCurrencyAmount, isCurrencyCode } from "../src/lib/currency.ts";
 import { inferJewelryType, isJewelryType, migrateProductJewelryTypes } from "../src/lib/jewelry-type.ts";
@@ -533,7 +534,8 @@ test("authentication uses a protected httpOnly session cookie", () => {
   const authRoute = read("src/app/api/auth/login/route.ts");
   const middleware = read("middleware.ts");
 
-  assert.match(authRoute, /demo123/);
+  assert.match(authRoute, /adminPasswordMatches\(body\.password\)/, "the password is checked through src/lib/auth-config.ts, not compared with a literal");
+  assert.doesNotMatch(authRoute, /[!=]==\s*["']demo123["']/, "the demo password must not be hard-wired into the sign-in check");
   assert.match(authRoute, /httpOnly:\s*true/);
   assert.match(middleware, /\/admin/);
   assert.match(middleware, /login/);
@@ -704,4 +706,30 @@ test("the bag keeps one line per product, metal and diamond size, and stock is c
   }
   assert.doesNotMatch(repository, /products\.forEach\(item => put\(db, "products"/, "two lines of one product must not overwrite each other's stock");
   assert.match(repository, /sold\.forEach\(\(\{ product, quantity \}\) => put\(db, "products", \{ \.\.\.product, stock: product\.stock - quantity \}\)\)/);
+});
+
+test("a deployed site never signs cookies or admits sign-ins with the demo key and password in the repository", () => {
+  const strong = "x".repeat(MIN_SESSION_SECRET_LENGTH);
+  // Off Vercel (next dev, a local next start) the demo values keep working, and set values win.
+  assert.equal(sessionSecret({}), "gemoire-local-demo-session-secret");
+  assert.equal(adminPassword({}), "demo123");
+  assert.equal(usesDemoPassword({}), true);
+  assert.equal(sessionSecret({ GEMOIRE_SESSION_SECRET: "local" }), "local");
+  assert.equal(adminPassword({ GEMOIRE_ADMIN_PASSWORD: "set-here" }), "set-here");
+  assert.equal(usesDemoPassword({ GEMOIRE_ADMIN_PASSWORD: "set-here" }), false);
+  // On Vercel nothing falls back: a missing or short key, or a missing password, is null and the admin stays locked.
+  assert.equal(sessionSecret({ VERCEL: "1" }), null);
+  assert.equal(sessionSecret({ VERCEL: "1", GEMOIRE_SESSION_SECRET: "too-short" }), null);
+  assert.equal(sessionSecret({ VERCEL: "1", GEMOIRE_SESSION_SECRET: `  ${strong}  ` }), strong);
+  assert.equal(adminPassword({ VERCEL: "1" }), null);
+  assert.equal(adminPassword({ VERCEL: "1", GEMOIRE_ADMIN_PASSWORD: "set-on-vercel" }), "set-on-vercel");
+  assert.equal(usesDemoPassword({ VERCEL: "1" }), false, "a deployed site never names the demo password");
+  // Both cookie signers take their key from auth-config, and nothing else carries a fallback key.
+  for (const file of ["src/lib/admin-auth.ts", "src/lib/storefront-access.ts"]) {
+    const source = read(file);
+    assert.match(source, /sessionSecret\(\)/, `${file} must sign with sessionSecret()`);
+    assert.doesNotMatch(source, /GEMOIRE_SESSION_SECRET\s*\|\|/, `${file} must not fall back to a key of its own`);
+  }
+  assert.match(read("src/lib/admin-auth.ts"), /if \(!expected\) return null;/, "no session verifies without a key");
+  assert.match(read("src/app/login/page.tsx"), /\{demoHint && /, "a production build must not show the demo password");
 });

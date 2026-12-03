@@ -23,7 +23,8 @@ export async function POST(request: NextRequest) {
     });
     const existing = decodeStorefrontAccess(request.cookies.get(storefrontAccessCookie)?.value)?.orderIds ?? [];
     const response = NextResponse.json({ ...result, paymentRequired: result.order.paymentStatus === "Pending" }, { status: 201 });
-    response.cookies.set(storefrontAccessCookie, encodeStorefrontAccess([...existing, result.order.id]), { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 60 * 60 * 24 * 90 });
+    const access = encodeStorefrontAccess([...existing, result.order.id]);
+    if (access) response.cookies.set(storefrontAccessCookie, access, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 60 * 60 * 24 * 90 });
     return response;
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to place this mock order." }, { status: 400 });

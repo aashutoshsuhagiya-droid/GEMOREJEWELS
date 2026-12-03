@@ -2,21 +2,22 @@ import "server-only";
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import { sessionSecret } from "@/lib/auth-config";
 
 export const storefrontAccessCookie = "gemoire_storefront_access";
 type StorefrontAccess = { orderIds: string[]; issuedAt: string };
 
-function secret() {
-  return process.env.GEMOIRE_SESSION_SECRET || "gemoire-local-demo-session-secret";
-}
-
+// Null when this deployment has no signing key (src/lib/auth-config.ts): then no access cookie is
+// written or accepted, and a shopper sees their invoice only through the admin.
 function signature(value: string) {
-  return createHmac("sha256", secret()).update(value).digest("base64url");
+  const secret = sessionSecret();
+  return secret ? createHmac("sha256", secret).update(value).digest("base64url") : null;
 }
 
 export function encodeStorefrontAccess(orderIds: string[]) {
   const payload = Buffer.from(JSON.stringify({ orderIds: [...new Set(orderIds)].slice(-20), issuedAt: new Date().toISOString() } satisfies StorefrontAccess)).toString("base64url");
-  return `${payload}.${signature(payload)}`;
+  const signed = signature(payload);
+  return signed ? `${payload}.${signed}` : null;
 }
 
 export function decodeStorefrontAccess(value?: string): StorefrontAccess | null {
@@ -25,6 +26,7 @@ export function decodeStorefrontAccess(value?: string): StorefrontAccess | null 
     const [payload, supplied] = value.split(".");
     if (!payload || !supplied) return null;
     const expected = signature(payload);
+    if (!expected) return null;
     const suppliedBytes = Buffer.from(supplied);
     const expectedBytes = Buffer.from(expected);
     if (suppliedBytes.length !== expectedBytes.length || !timingSafeEqual(suppliedBytes, expectedBytes)) return null;
