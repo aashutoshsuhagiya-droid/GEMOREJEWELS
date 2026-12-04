@@ -39,6 +39,8 @@ yarn-error.log*
 /data/*.db-journal
 /data/*.db-wal
 /data/*.db-shm
+# Uploaded video files, kept beside the database (src/lib/video-store.ts)
+/data/videos/
 
 
 # Keep OneDrive from reparse-pointing build caches

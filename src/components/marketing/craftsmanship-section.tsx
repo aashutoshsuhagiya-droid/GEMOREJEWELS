@@ -1,14 +1,15 @@
 import Image from "next/image";
 import Link from "next/link";
 import { siteImage } from "@/lib/site-image-store";
+import { siteVideo } from "@/lib/site-video-store";
 import { imageNeedsUnoptimized } from "@/lib/site-images";
+import { CraftsmanshipFilm } from "./craftsmanship-film";
 
-// When the production video is provided, drop its URL or local path (e.g. "/videos/production.mp4") in here.
-// While empty, the section shows the photo "home.craftsmanship" (Admin → Site images) with a "coming soon" play affordance.
-const productionVideoSrc = "";
-
+// The film is the site video "home.craftsmanship" (Admin → Site videos), its cover the site image with the same key
+// (Admin → Site images). Without a film the section shows that photo with a "coming soon" play affordance.
 export function CraftsmanshipSection() {
   const poster = siteImage("home.craftsmanship");
+  const film = siteVideo("home.craftsmanship");
   return (
     <section className="section section-forest showroom-home">
       <div className="shell showroom-grid">
@@ -32,8 +33,8 @@ export function CraftsmanshipSection() {
           </div>
         </div>
         <div className="showroom-photo">
-          {productionVideoSrc ? (
-            <video className="showroom-video" src={productionVideoSrc} muted loop playsInline autoPlay controls />
+          {film ? (
+            <CraftsmanshipFilm src={film} poster={poster.src} alt={poster.alt} />
           ) : (
             <div className="showroom-video-fallback">
               {poster.src ? <Image src={poster.src} alt={poster.alt} width={1000} height={650} unoptimized={imageNeedsUnoptimized(poster.src)} /> : null}

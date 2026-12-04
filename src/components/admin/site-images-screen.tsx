@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { BLOG_COVER_SIZE, PRODUCT_IMAGE_SIZE, siteImageGroups, sizeLabel, sizeVerdict, type SiteImageGroup } from "@/lib/site-images";
 import { IMAGE_ACCEPT, previewSrc, uploadImage } from "./image-upload";
+import { TemporaryStorageNotice } from "./storage-notice";
 import { useAdminToast } from "./toast";
 
 // One slot as /api/admin/site-images describes it.
@@ -72,6 +73,7 @@ export function SiteImagesScreen() {
     <p className="text-[10px] font-semibold uppercase tracking-[.18em] text-[#737373]">Content</p>
     <h1 className="mt-1 font-serif text-3xl text-[#253e2b]">Site images</h1>
     <p className="mt-1 max-w-3xl text-sm leading-6 text-[#737373]">Every picture on the storefront that is not a product photo. Each one shows the size to upload. A new image is live on the site as soon as it is uploaded, and a larger photo is resized and compressed for you.</p>
+    <TemporaryStorageNotice className="mt-4 max-w-3xl"/>
 
     <section className="mt-5 rounded-md border border-[#e3e0dc] bg-[#faf6ef] p-4 text-sm leading-6 text-[#5f5a55]">
       <h2 className="text-xs font-semibold uppercase tracking-[.12em] text-[#253e2b]">Before you upload</h2>

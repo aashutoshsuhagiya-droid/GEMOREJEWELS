@@ -4,25 +4,23 @@ import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { imageNeedsUnoptimized } from "@/lib/site-images";
 
-// Swappable video sources: drop a real mp4/webm URL or local /public path into `src`
-// for each entry (e.g. "/videos/ring.mp4"). While `src` is empty, the tile shows its
-// poster with a muted play badge — no dead click. Each tile's poster is the site image
-// "home.video.<n>" (Admin → Site images), passed in by the page in the order of this list.
+// Each tile's video is the site video "home.video.<n>" (Admin → Site videos) and its poster the site image with the
+// same key (Admin → Site images), both passed in by the page in the order of this list. While a tile has no video,
+// it shows its poster with a muted "Coming soon" badge — no dead click.
 type GalleryVideo = {
   id: string;
-  src?: string;
   title?: string;
 };
 
 const galleryVideos: GalleryVideo[] = [
-  { id: "vg-1", src: "", title: "The engagement ring film" },
-  { id: "vg-2", src: "", title: "Fine jewellery in motion" },
-  { id: "vg-3", src: "", title: "Loose diamonds, up close" },
-  { id: "vg-4", src: "", title: "The atelier" },
-  { id: "vg-5", src: "", title: "In the showroom" }
+  { id: "vg-1", title: "The engagement ring film" },
+  { id: "vg-2", title: "Fine jewellery in motion" },
+  { id: "vg-3", title: "Loose diamonds, up close" },
+  { id: "vg-4", title: "The atelier" },
+  { id: "vg-5", title: "In the showroom" }
 ];
 
-export function VideoGallery({ posters }: { posters: string[] }) {
+export function VideoGallery({ posters, videos }: { posters: string[]; videos: string[] }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [canPrev, setCanPrev] = useState(false);
@@ -82,14 +80,15 @@ export function VideoGallery({ posters }: { posters: string[] }) {
           <div className="video-carousel" ref={trackRef} onScroll={onScroll}>
             {galleryVideos.map((video, index) => {
               const poster = posters[index] ?? "";
+              const src = videos[index] ?? "";
               const active = playingId === video.id;
-              const playable = Boolean(video.src);
+              const playable = Boolean(src);
               return (
                 <article className="video-tile" key={video.id}>
                   <div className="video-tile-media">
-                    {active && video.src ? (
+                    {active && src ? (
                       <video
-                        src={video.src}
+                        src={src}
                         poster={poster || undefined}
                         controls
                         autoPlay
