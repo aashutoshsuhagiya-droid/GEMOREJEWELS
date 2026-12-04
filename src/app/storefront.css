@@ -2732,6 +2732,69 @@ img {
   }
 }
 
+/* Product page reviews. These cards are plain (stars, quote, name, store reply),
+   so the homepage card's fixed height and right-hand stars are set back here. */
+.review-carousel {
+  --cards-per-view: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+@media (max-width: 1023px) {
+  .review-carousel {
+    --cards-per-view: 2;
+  }
+}
+
+@media (max-width: 600px) {
+  .review-carousel {
+    --cards-per-view: 1;
+  }
+}
+
+.review-carousel .review-card {
+  gap: 14px;
+  min-height: 0;
+  padding: 28px;
+}
+
+.review-carousel .review-card .stars {
+  display: block;
+  font-size: 15px;
+  letter-spacing: 3px;
+  line-height: 1;
+  margin-left: 0;
+}
+
+.review-carousel .review-card blockquote {
+  color: var(--cullen-charcoal);
+  font-size: 15px;
+  line-height: 1.65;
+  margin: 0;
+}
+
+.review-carousel .review-card cite {
+  border-top: 1px solid var(--cullen-border);
+  color: var(--cullen-muted);
+  font-size: 12.5px;
+  font-style: normal;
+  letter-spacing: .02em;
+  line-height: 1.5;
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+.review-carousel .review-card .store-reply {
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .review-carousel .review-card {
+    padding: 22px;
+  }
+}
+
 /* ===== FAQ ACCORDION ===== */
 .faq-list {
   border-top: 1px solid var(--cullen-border);

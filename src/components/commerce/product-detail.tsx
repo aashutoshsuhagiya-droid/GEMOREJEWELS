@@ -8,7 +8,6 @@ import { ENGRAVING_MAX_LENGTH, engravingError, normalizeEngraving } from "@/lib/
 import { RING_SIZES, type RingSize } from "@/lib/ring-sizes";
 import { sanitizeLimitedRichText } from "@/lib/safe-rich-text";
 import { useCart } from "./cart-store";
-import { CraftTracker } from "./craft-tracker";
 import { MetalSwatches } from "./metal-swatches";
 import { OptionSelect } from "./option-select";
 import { ShareProduct } from "./share-product";
@@ -112,7 +111,6 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
           <details><summary>Shipping & Returns</summary><p>Insured delivery is complimentary. You have ten days from arrival to begin a return on unworn ready-to-ship pieces.</p></details>
           <details><summary>Our promise</summary><p>Your ring includes our lifetime manufacturing warranty and ongoing care from our client team.</p></details>
         </div>
-        <CraftTracker current={1}/>
       </section>
     </main>
   </>;
