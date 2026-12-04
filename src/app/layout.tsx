@@ -8,6 +8,9 @@ import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
 import { metadataForPath } from "@/lib/seo";
 import { adminRepository } from "@/lib/admin-repository";
+import { WelcomeOffer } from "@/components/marketing/welcome-offer";
+import { siteImage } from "@/lib/site-image-store";
+import { welcomeOfferConfig } from "@/lib/welcome-offer";
 
 const editorial = localFont({
   src: "./fonts/cormorant-garamond-latin-variable.woff2",
@@ -40,5 +43,10 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   const featureId = collectionRecords.find(collection => collection.megaProductId)?.megaProductId;
   const featureProduct = products.find(product => product.id === featureId) ?? products.find(product => product.featured);
   const featured = featureProduct ? { slug: featureProduct.slug, name: featureProduct.name, image: featureProduct.images.find(image => image.isPrimary)?.src ?? featureProduct.images[0]?.src ?? "", priceUsd: featureProduct.priceUsd } : undefined;
-  return <html lang="en" className={`${editorial.variable} ${ui.variable}`}><body><a href="#top" className="skip-link">Skip to main content</a><CurrencyProvider><CartProvider><Header collections={collections} featured={featured}/>{children}<Footer /></CartProvider></CurrencyProvider></body></html>;
+  // The welcome offer popup. It gets what it shows, never the code or the discount's id: client component props are
+  // written into the page's HTML. null while the offer is not live.
+  const welcome = adminRepository.getWelcomeOffer();
+  const welcomeOffer = welcome.live && welcome.discount ? welcomeOfferConfig(welcome.settings, welcome.discount) : null;
+  const welcomePicture = siteImage("welcome.picture").src;
+  return <html lang="en" className={`${editorial.variable} ${ui.variable}`}><body><a href="#top" className="skip-link">Skip to main content</a><CurrencyProvider><CartProvider><Header collections={collections} featured={featured}/>{children}<Footer /><WelcomeOffer config={welcomeOffer} picture={welcomePicture}/></CartProvider></CurrencyProvider></body></html>;
 }

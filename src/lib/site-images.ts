@@ -8,9 +8,9 @@
 //
 // Keep this module free of runtime imports so tests/domain.test.mjs can load it directly.
 
-export type SiteImageGroup = "Homepage" | "Diamond shapes" | "Collection page tiles" | "Ring size guide" | "Ring styles page" | "Showroom page";
+export type SiteImageGroup = "Homepage" | "Diamond shapes" | "Collection page tiles" | "Ring size guide" | "Ring styles page" | "Showroom page" | "Welcome offer popup";
 
-export const siteImageGroups: readonly SiteImageGroup[] = ["Homepage", "Diamond shapes", "Collection page tiles", "Ring size guide", "Ring styles page", "Showroom page"];
+export const siteImageGroups: readonly SiteImageGroup[] = ["Homepage", "Diamond shapes", "Collection page tiles", "Ring size guide", "Ring styles page", "Showroom page", "Welcome offer popup"];
 
 export type SiteImageSlot = {
   key: string;
@@ -114,6 +114,9 @@ export const siteImageSlots: readonly SiteImageSlot[] = [
 
   // ── Showroom page (/showroom) ──
   { key: "showroom.main", group: "Showroom page", label: "Showroom photo", where: "Beside the appointment form on the showroom page", width: 1600, height: 900, fit: "cover", tip: CENTRE_TIP, src: unsplash(SHOWROOM, "auto=format&fit=crop&w=1200&q=85"), alt: "Placeholder GEMOIREJEWELSLLP showroom interior" },
+
+  // ── Welcome offer popup (Admin → Welcome offer). The picture is decorative, so it has no alt text. ──
+  { key: "welcome.picture", group: "Welcome offer popup", label: "Popup picture", where: "The left half of the welcome offer popup on desktop and tablet. Not shown on phones.", width: 1000, height: 1200, fit: "cover", tip: CENTRE_TIP, src: unsplash(RINGS, "auto=format&fit=crop&w=1000&h=1200&q=85") },
 ];
 
 // ── Collection page tiles ──

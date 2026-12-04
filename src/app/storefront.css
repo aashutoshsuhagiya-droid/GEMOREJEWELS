@@ -4422,6 +4422,448 @@ button.video-play-badge:hover {
   }
 }
 
+/* ===== WELCOME OFFER =====
+   The scratch card popup and the tag it leaves behind (src/components/marketing/welcome-offer.tsx).
+   On a phone it is a sheet at the bottom of the screen; from 768px it is a centred panel with a
+   picture on the left. It sits above the bag drawer (80) and the currency list (85). The tag sits
+   above the header (50) and under the menus (60 and up). Every control is at least 44px high. */
+.welcome-offer-backdrop {
+  animation: welcome-offer-fade .25s cubic-bezier(0.16, 1, 0.3, 1);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  background: rgba(16, 14, 13, 0.4);
+  inset: 0;
+  position: fixed;
+  z-index: 95;
+}
+
+.welcome-offer {
+  animation: welcome-offer-sheet .3s cubic-bezier(0.16, 1, 0.3, 1);
+  background: var(--cullen-linen);
+  border-radius: 16px 16px 0 0;
+  bottom: 0;
+  box-shadow: 0 -10px 35px rgba(28, 25, 23, 0.14);
+  color: var(--cullen-charcoal);
+  left: 0;
+  max-height: 92dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  position: fixed;
+  right: 0;
+  z-index: 96;
+}
+
+.welcome-offer-picture {
+  display: none;
+}
+
+/* The popup's picture, fetched before the popup opens. It takes no room and is never seen. */
+.welcome-offer-ahead {
+  height: 1px;
+  left: 0;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  position: fixed;
+  top: 0;
+  width: 1px;
+}
+
+.welcome-offer-body {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  padding: 28px 20px max(24px, env(safe-area-inset-bottom));
+  text-align: center;
+}
+
+.welcome-offer-close {
+  align-items: center;
+  background: none;
+  border: 0;
+  color: var(--cullen-charcoal);
+  display: flex;
+  font-size: 28px;
+  font-weight: 300;
+  height: 44px;
+  justify-content: center;
+  line-height: 1;
+  padding: 0;
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 44px;
+  z-index: 1;
+}
+
+.welcome-offer-body .eyebrow {
+  margin: 0 0 10px;
+}
+
+.welcome-offer-body h2 {
+  font-family: var(--display);
+  font-size: 28px;
+  font-weight: var(--heading-weight);
+  line-height: 1.15;
+  margin: 0 0 12px;
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}
+
+/* The heading takes focus when a step opens, so a screen reader starts at the title. It is not a control. */
+.welcome-offer-body h2:focus {
+  outline: none;
+}
+
+.welcome-offer-text {
+  color: var(--cullen-muted);
+  font-size: 15px;
+  line-height: 1.65;
+  margin: 0 0 22px;
+  max-width: 340px;
+  overflow-wrap: anywhere;
+}
+
+/* The scratch card: the offer underneath, a canvas painted gold on top. */
+.welcome-offer-card {
+  aspect-ratio: 15 / 8;
+  background: var(--cullen-gold-light);
+  border-radius: 12px;
+  overflow: hidden;
+  position: relative;
+  width: min(300px, 100%);
+}
+
+.welcome-offer-prize {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  inset: 0;
+  justify-content: center;
+  padding: 14px;
+  position: absolute;
+}
+
+.welcome-offer-prize::before {
+  border: 1px dashed var(--cullen-gold);
+  border-radius: 6px;
+  content: "";
+  inset: 8px;
+  pointer-events: none;
+  position: absolute;
+}
+
+.welcome-offer-prize strong {
+  color: var(--cullen-forest);
+  font-family: var(--display);
+  font-size: 40px;
+  font-weight: var(--heading-weight);
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+/* A fixed amount in a currency with a long name ("IDR 812,345.00 off") still fits the card. */
+.welcome-offer-card[data-long] .welcome-offer-prize strong {
+  font-size: 26px;
+}
+
+/* Charcoal, not the muted grey: that is only 4.37:1 on this background. */
+.welcome-offer-prize span {
+  color: var(--cullen-charcoal);
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+/* color and font-family are read by the script that paints "SCRATCH HERE". touch-action stops the
+   page scrolling under a finger that is scratching. */
+.welcome-offer-cover {
+  border-radius: inherit;
+  color: var(--cullen-forest);
+  cursor: grab;
+  font-family: var(--sans);
+  height: 100%;
+  inset: 0;
+  position: absolute;
+  touch-action: none;
+  transition: opacity .2s ease;
+  width: 100%;
+}
+
+.welcome-offer-cover:active {
+  cursor: grabbing;
+}
+
+/* Until the canvas is painted it shows the same gold, so the offer is never seen early. */
+.welcome-offer-cover:not([data-painted]) {
+  background: linear-gradient(135deg, #E2CFA9, #C5A880 55%, #B08F60);
+}
+
+.welcome-offer-cover.fading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.welcome-offer-action {
+  margin-top: 18px;
+  width: min(300px, 100%);
+}
+
+/* "Or reveal it for me", "No, thanks" and "Privacy policy": plain text with a full-height touch area. */
+.welcome-offer-link {
+  align-items: center;
+  background: none;
+  border: 0;
+  color: var(--cullen-muted);
+  display: inline-flex;
+  font-size: 13px;
+  justify-content: center;
+  justify-self: center;
+  margin-top: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.welcome-offer-link:hover {
+  color: var(--cullen-charcoal);
+}
+
+/* A field sits above its button, and each is as wide as the card. */
+.welcome-offer-form {
+  display: grid;
+  gap: 12px;
+  width: min(300px, 100%);
+}
+
+.welcome-offer-form .button {
+  width: 100%;
+}
+
+.welcome-offer-form .welcome-offer-link {
+  margin-top: -6px;
+}
+
+.welcome-offer-field {
+  background: transparent;
+  border: 1px solid var(--cullen-charcoal);
+  border-radius: 9999px;
+  color: var(--cullen-charcoal);
+  height: 52px;
+  min-width: 0;
+  padding: 0 18px;
+  width: 100%;
+}
+
+.welcome-offer-field::placeholder {
+  color: var(--cullen-muted);
+}
+
+.welcome-offer-phone {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 112px minmax(0, 1fr);
+}
+
+.welcome-offer-dial {
+  padding: 0 8px 0 14px;
+}
+
+/* The site's focus ring squares the corners of whatever it is on. */
+.welcome-offer .button:focus-visible,
+.welcome-offer-field:focus-visible,
+.welcome-offer-code button:focus-visible {
+  border-radius: 9999px;
+}
+
+/* Darker than --cullen-red, which is 4.44:1 on linen: this is 6.1:1. */
+.welcome-offer-error {
+  color: #B42B2D;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: -4px 0 0;
+}
+
+.welcome-offer-consent {
+  color: var(--cullen-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 2px 0 0;
+}
+
+.welcome-offer-code {
+  align-items: center;
+  background: var(--cullen-gold-light);
+  border: 1px dashed var(--cullen-gold);
+  border-radius: 10px;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 6px 6px 6px 18px;
+}
+
+.welcome-offer-code strong {
+  color: var(--cullen-charcoal);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.welcome-offer-code button {
+  background: transparent;
+  border: 1px solid var(--cullen-forest);
+  border-radius: 9999px;
+  color: var(--cullen-forest);
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  min-height: 44px;
+  min-width: 84px;
+  padding: 0 16px;
+  text-transform: uppercase;
+  transition: background-color .3s ease, color .3s ease;
+}
+
+.welcome-offer-code button:hover {
+  background: var(--cullen-forest);
+  color: var(--cullen-white);
+}
+
+/* The tag a closed popup leaves at the bottom left: a label that opens it again and its own ×. */
+.welcome-offer-tag {
+  align-items: center;
+  background: var(--cullen-forest);
+  border-radius: 9999px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  box-shadow: 0 6px 18px rgba(27, 56, 43, 0.24);
+  display: flex;
+  height: 44px;
+  left: 12px;
+  position: fixed;
+  z-index: 55;
+}
+
+.welcome-offer-tag button {
+  background: none;
+  border: 0;
+  color: var(--cullen-white);
+  height: 44px;
+}
+
+.welcome-offer-tag-open {
+  border-radius: 9999px 0 0 9999px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  padding: 0 4px 0 20px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.welcome-offer-tag-hide {
+  border-radius: 0 9999px 9999px 0;
+  font-size: 20px;
+  line-height: 1;
+  opacity: .8;
+  padding: 0 6px 0 0;
+  width: 44px;
+}
+
+.welcome-offer-tag-hide:hover {
+  opacity: 1;
+}
+
+.welcome-offer-tag button:focus-visible {
+  border-radius: 9999px;
+  outline-color: var(--cullen-white);
+  outline-offset: -4px;
+}
+
+@media (min-width: 768px) {
+  .welcome-offer {
+    animation: welcome-offer-rise .25s cubic-bezier(0.16, 1, 0.3, 1);
+    border-radius: 10px;
+    box-shadow: 0 24px 60px rgba(28, 25, 23, 0.22);
+    display: grid;
+    grid-template-columns: 44% minmax(0, 1fr);
+    height: fit-content;
+    inset: 0;
+    margin: auto;
+    max-height: calc(100dvh - 48px);
+    width: min(880px, calc(100vw - 48px));
+  }
+
+  .welcome-offer-picture {
+    background: var(--cullen-oatmeal);
+    display: block;
+    min-height: 100%;
+    position: relative;
+  }
+
+  .welcome-offer-picture img {
+    object-fit: cover;
+  }
+
+  .welcome-offer-body {
+    justify-content: center;
+    min-height: 480px;
+    padding: 48px 44px;
+  }
+
+  .welcome-offer-body h2 {
+    font-size: 34px;
+  }
+
+  .welcome-offer-tag {
+    bottom: 16px;
+    left: 16px;
+  }
+}
+
+/* A wide but short screen, such as a phone on its side: the panel scrolls instead of being cut off. */
+@media (min-width: 768px) and (max-height: 560px) {
+  .welcome-offer-body {
+    min-height: 0;
+    padding-block: 32px;
+  }
+}
+
+@keyframes welcome-offer-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes welcome-offer-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes welcome-offer-sheet {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-offer,
+  .welcome-offer-backdrop {
+    animation: none;
+  }
+
+  .welcome-offer-cover {
+    transition: none;
+  }
+}
+
 .delivery-estimator {
   background: var(--cullen-oatmeal);
   display: grid;

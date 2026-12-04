@@ -20,7 +20,7 @@ function Icon({ name }: { name: keyof typeof icons }) {
 }
 
 // For a page that is not on https, where the browser gives no clipboard.
-function copyWithSelection(text: string) {
+export function copyWithSelection(text: string) {
   const field = document.createElement("textarea");
   field.value = text;
   field.setAttribute("readonly", "");

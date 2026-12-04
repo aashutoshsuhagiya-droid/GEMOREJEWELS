@@ -427,6 +427,7 @@ test("storefront pages read their pictures from the site image registry", () => 
     showroomClient: read("src/app/showroom/showroom-client.tsx"),
     ringSizing: read("src/app/ring-sizing/page.tsx"),
     ringStyles: read("src/app/ring-styles/page.tsx"),
+    layout: read("src/app/layout.tsx"),
   };
   for (const [name, source] of Object.entries(files)) {
     assert.doesNotMatch(source, /images\.unsplash\.com|src="\/images\//, name + ": a picture written into the page cannot be changed in Admin → Site images. Add a slot to src/lib/site-images.ts and read it");
