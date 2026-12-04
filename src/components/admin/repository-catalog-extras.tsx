@@ -6,6 +6,7 @@ import type { AdminProduct, Collection, QuizOutcome, QuizQuestion } from "@/shar
 import { AdminButton, AdminCard, AdminField, AdminSelect } from "./catalog/admin-ui";
 import { AdminDataTable, AdminPagination, TableSkeleton, downloadAdminCsv, type AdminTableColumn } from "./data-table";
 import { AdminDrawer, EmptyAdminState, PageHeading } from "./orders";
+import { ShareImageUpload } from "./share-image-upload";
 import { useAdminToast } from "./toast";
 import { useDialogFocus } from "./use-dialog-focus";
 
@@ -129,7 +130,7 @@ export function RepositoryCollectionsScreen() {
       <div className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2"><AdminField label="Collection name" value={editing.name} onChange={(name) => setEditing({ ...editing, name })} required/><AdminField label="URL slug" value={editing.slug} onChange={(value) => setEditing({ ...editing, slug: slugify(value) })} required/></div>
         <AdminField label="Description" value={editing.description} onChange={(description) => setEditing({ ...editing, description })} textarea/>
-        <AdminField label="Cover image URL" value={editing.coverImage} onChange={(coverImage) => setEditing({ ...editing, coverImage })}/>
+        <div><AdminField label="Cover image URL" value={editing.coverImage} onChange={(coverImage) => setEditing({ ...editing, coverImage })}/><ShareImageUpload note="Shown on this collection's card here, and when the collection's link is shared." onUploaded={(coverImage) => setEditing((current) => current ? { ...current, coverImage } : current)}/></div>
         {editing.coverImage ? <img src={editing.coverImage} alt="Collection cover preview" className="aspect-[16/9] w-full rounded-md object-cover"/> : null}
         <label className="flex items-center justify-between rounded-md bg-[#faf6ef] p-4 text-sm"><span><strong className="block text-[#253e2b]">Show on homepage</strong><small className="text-[#737373]">Uses the card order from the collection grid.</small></span><input type="checkbox" checked={editing.homepage} onChange={(event) => setEditing({ ...editing, homepage: event.target.checked })} className="h-5 w-5 accent-[#236339]"/></label>
         <AdminSelect label="Featured mega-menu tile" value={editing.megaProductId ?? ""} onChange={(megaProductId) => setEditing({ ...editing, megaProductId: megaProductId || undefined })} options={[{ value: "", label: "No featured tile" }, ...editing.productIds.map((id) => ({ value: id, label: names.get(id) ?? id }))]}/>

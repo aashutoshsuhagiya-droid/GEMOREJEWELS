@@ -39,7 +39,11 @@ async function decode(file: File): Promise<Decoded> {
 
 const toBlob = (canvas: HTMLCanvasElement, type: string, quality?: number) => new Promise<Blob | null>(resolve => canvas.toBlob(resolve, type, quality));
 
-async function prepare(file: File, target: ImageTarget) {
+// "webp" for pictures shown on the site. "jpeg" for share pictures, which other companies' software draws: every
+// link preview reads JPEG.
+export type ImageFormat = "webp" | "jpeg";
+
+async function prepare(file: File, target: ImageTarget, format: ImageFormat) {
   if (!IMAGE_ACCEPT.split(",").includes(file.type)) throw new Error("Choose a JPG, PNG or WebP image.");
   if (file.size > SOURCE_LIMIT_BYTES) throw new Error("That file is over 40 MB. Export a smaller copy and try again.");
 
@@ -53,7 +57,9 @@ async function prepare(file: File, target: ImageTarget) {
     const longest = Math.max(size.width, size.height);
     if (longest > MAX_IMAGE_SIDE) size = { width: Math.max(1, Math.round(size.width * MAX_IMAGE_SIDE / longest)), height: Math.max(1, Math.round(size.height * MAX_IMAGE_SIDE / longest)) };
     const resized = size.width !== original.width || size.height !== original.height;
-    if (!resized && file.size <= KEEP_ORIGINAL_BYTES) return { blob: file as Blob, ...size, original };
+    // A file that may be kept as it is: already in the format asked for (any for WebP, a JPEG for JPEG).
+    const keepable = format === "webp" || file.type === "image/jpeg";
+    if (!resized && keepable && file.size <= KEEP_ORIGINAL_BYTES) return { blob: file as Blob, ...size, original };
 
     const canvas = document.createElement("canvas");
     canvas.width = size.width;
@@ -61,7 +67,21 @@ async function prepare(file: File, target: ImageTarget) {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("This browser could not resize the image.");
     context.imageSmoothingQuality = "high";
+    // JPEG has no transparency: a transparent PNG drawn on an empty canvas would come out black, so it gets white.
+    if (format === "jpeg") { context.fillStyle = "#ffffff"; context.fillRect(0, 0, size.width, size.height); }
     context.drawImage(decoded.source, 0, 0, size.width, size.height);
+
+    if (format === "jpeg") {
+      let jpeg: Blob | null = null;
+      for (const quality of [.88, .8, .7, .6]) {
+        jpeg = await toBlob(canvas, "image/jpeg", quality);
+        if (!jpeg || jpeg.size <= MAX_UPLOAD_BYTES) break;
+      }
+      if (!jpeg) throw new Error("This browser could not resize the image.");
+      if (!resized && keepable && file.size <= jpeg.size) jpeg = file;
+      if (jpeg.size > MAX_UPLOAD_BYTES) throw new Error("That image is still over 4 MB after resizing. Save it as a JPG and try again.");
+      return { blob: jpeg, ...size, original };
+    }
 
     let best: Blob | null = null;
     for (const quality of [.9, .82, .72]) {
@@ -83,8 +103,8 @@ async function prepare(file: File, target: ImageTarget) {
 }
 
 // Resizes the file for a spot of the given size, stores it and answers with its address on the site.
-export async function uploadImage(file: File, target: ImageTarget): Promise<UploadedImage> {
-  const prepared = await prepare(file, target);
+export async function uploadImage(file: File, target: ImageTarget, format: ImageFormat = "webp"): Promise<UploadedImage> {
+  const prepared = await prepare(file, target, format);
   const response = await fetch("/api/admin/media", { method: "POST", credentials: "same-origin", headers: { "Content-Type": prepared.blob.type || "application/octet-stream" }, body: prepared.blob });
   const result = await response.json().catch(() => ({})) as Partial<UploadedImage> & { error?: string };
   if (!response.ok || typeof result.src !== "string") throw new Error(result.error || "The image could not be uploaded.");

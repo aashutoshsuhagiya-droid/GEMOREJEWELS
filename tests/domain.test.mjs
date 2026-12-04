@@ -816,6 +816,25 @@ test("a product may have one video, checked when it is saved and shown as the la
   assert.match(editor, /<TemporaryStorageNotice className="mt-2" \/>|<TemporaryStorageNotice className="mt-2"\/>/);
 });
 
+test("share pictures are uploaded as JPEG at 1200 × 630 from the product, SEO and collection screens", () => {
+  const client = read("src/components/admin/image-upload.ts");
+  const share = read("src/components/admin/share-image-upload.tsx");
+  const editor = read("src/components/admin/connected-product-editor.tsx");
+  const seo = read("src/components/admin/connected-admin-screens.tsx");
+  const collections = read("src/components/admin/repository-catalog-extras.tsx");
+  assert.match(client, /export async function uploadImage\(file: File, target: ImageTarget, format: ImageFormat = "webp"\)/, "the format is an option; every existing call still stores WebP");
+  assert.match(client, /if \(format === "jpeg"\) \{ context\.fillStyle = "#ffffff"; context\.fillRect\(0, 0, size\.width, size\.height\); \}\s*context\.drawImage\(/, "a transparent PNG gets a white background, not black, before it is drawn");
+  assert.match(client, /jpeg = await toBlob\(canvas, "image\/jpeg", quality\);/);
+  assert.match(client, /const keepable = format === "webp" \|\| file\.type === "image\/jpeg";/, "a small file is kept as it is only when it is already a JPEG");
+  assert.match(share, /await uploadImage\(file, SHARE_IMAGE_SIZE, "jpeg"\)/, "share pictures are stored as JPEG at the share size");
+  assert.match(share, /Share picture size: \{SHARE_IMAGE_LABEL\}/, "the size is stated next to the field");
+  assert.match(editor, /<ShareImageUpload onUploaded=\{setOgImage\} \/>/, "product: Open Graph image");
+  assert.match(editor, /uploadImage\(file, PRODUCT_IMAGE_SIZE\)/, "product photos still upload as before");
+  assert.match(seo, /<ShareImageUpload onUploaded=\{src => patchCurrent\(\{ ogImage: src \}\)\}\/>/, "SEO: each page's Open Graph image");
+  assert.match(seo, /<ShareImageUpload onUploaded=\{src => setSite\(currentSite => currentSite \? \{ \.\.\.currentSite, defaultOg: \{ \.\.\.currentSite\.defaultOg, image: src \} \} : currentSite\)\}\/>/, "SEO: the site-wide default");
+  assert.match(collections, /<ShareImageUpload note="Shown on this collection's card here, and when the collection's link is shared\." onUploaded=\{\(coverImage\) => setEditing\(\(current\) => current \? \{ \.\.\.current, coverImage \} : current\)\}\/>/, "collections: the cover image");
+});
+
 test("metal swatches cannot be stretched by a global button min-height", () => {
   // globals.css keeps min-height: 48px on every admin <button>, and the admin editor's Card preview renders the real ProductCard.
   const rules = [...storefrontCss.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)];

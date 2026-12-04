@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { AdminProduct, BlogPost, CraftStage, Discount, Faq, Order, RedirectRule, SeoAnalytics, SeoPage, SeoSite, StoreSettings } from "@/shared/admin-types";
 import { siteUrl } from "@/shared/site-config";
+import { ShareImageUpload } from "./share-image-upload";
 
 function useResource<T>(resource: string) { const [data, setData] = useState<T[]>([]); const [loading, setLoading] = useState(true); const reload = useCallback(async () => { setLoading(true); const response = await fetch(`/api/admin/${resource}`); if (response.ok) setData(await response.json() as T[]); setLoading(false); }, [resource]); useEffect(() => { void reload(); }, [reload]); return { data, setData, loading, reload }; }
 function useSingleResource<T>(resource: string) { const [data, setData] = useState<T | null>(null); const reload = useCallback(async () => { const response = await fetch(`/api/admin/${resource}`); if (response.ok) setData(await response.json() as T); }, [resource]); useEffect(() => { void reload(); }, [reload]); return { data, setData, reload }; }
@@ -175,7 +176,7 @@ export function ConnectedSeoScreen() {
         <label className={"mt-4 block text-xs " + (descriptionHealthy ? "text-[#236339]" : "text-red-700")}>Meta description ({current.description.length}/160)<textarea value={current.description} onChange={event => patchCurrent({ description: event.target.value })} className="mt-1 min-h-24 w-full rounded border border-[#d4d0cc] p-2 text-[#232323]"/></label>
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <label className="block text-xs">Canonical URL<input value={current.canonical} onChange={event => patchCurrent({ canonical: event.target.value })} className="mt-1 w-full rounded border border-[#d4d0cc] p-2"/></label>
-          <label className="block text-xs">Open Graph image<input value={current.ogImage} onChange={event => patchCurrent({ ogImage: event.target.value })} className="mt-1 w-full rounded border border-[#d4d0cc] p-2"/></label>
+          <div><label className="block text-xs">Open Graph image<input value={current.ogImage} onChange={event => patchCurrent({ ogImage: event.target.value })} className="mt-1 w-full rounded border border-[#d4d0cc] p-2"/></label><ShareImageUpload onUploaded={src => patchCurrent({ ogImage: src })}/></div>
           <label className="block text-xs">JSON-LD type<select value={current.jsonLdType} onChange={event => patchCurrent({ jsonLdType: event.target.value as SeoPage["jsonLdType"] })} className="mt-1 w-full rounded border border-[#d4d0cc] bg-white p-2">{(["WebSite", "Product", "FAQPage", "Event", "Article"] as const).map(type => <option key={type}>{type}</option>)}</select></label>
           <label className="block text-xs">Publishing<select value={current.status} onChange={event => patchCurrent({ status: event.target.value as SeoPage["status"] })} className="mt-1 w-full rounded border border-[#d4d0cc] bg-white p-2"><option value="published">Published</option><option value="draft">Draft</option></select></label>
         </div>
@@ -191,7 +192,7 @@ export function ConnectedSeoScreen() {
       <h2 className="font-serif text-2xl text-[#253e2b]">Site-wide defaults</h2>
       <div className="mt-4 grid gap-4 md:grid-cols-2">
         <label className="block text-xs">Title template<input value={site.titleTemplate} onChange={event => setSite({ ...site, titleTemplate: event.target.value })} className="mt-1 w-full rounded border border-[#d4d0cc] p-2"/></label>
-        <label className="block text-xs">Default OG image<input value={site.defaultOg.image} onChange={event => setSite({ ...site, defaultOg: { ...site.defaultOg, image: event.target.value } })} className="mt-1 w-full rounded border border-[#d4d0cc] p-2"/></label>
+        <div><label className="block text-xs">Default OG image<input value={site.defaultOg.image} onChange={event => setSite({ ...site, defaultOg: { ...site.defaultOg, image: event.target.value } })} className="mt-1 w-full rounded border border-[#d4d0cc] p-2"/></label><ShareImageUpload onUploaded={src => setSite(currentSite => currentSite ? { ...currentSite, defaultOg: { ...currentSite.defaultOg, image: src } } : currentSite)}/></div>
         <label className="block text-xs">Account / site name<input value={site.defaultOg.siteName} onChange={event => setSite({ ...site, defaultOg: { ...site.defaultOg, siteName: event.target.value } })} className="mt-1 w-full rounded border border-[#d4d0cc] p-2"/></label>
         <label className="block text-xs">Social fallback description<textarea value={site.defaultOg.description} onChange={event => setSite({ ...site, defaultOg: { ...site.defaultOg, description: event.target.value } })} className="mt-1 min-h-20 w-full rounded border border-[#d4d0cc] p-2"/></label>
       </div>

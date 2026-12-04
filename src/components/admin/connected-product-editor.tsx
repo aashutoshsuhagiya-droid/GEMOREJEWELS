@@ -13,6 +13,7 @@ import type { Metal } from "@/data/products";
 import { PRODUCT_IMAGE_SIZE, sizeLabel, sizeVerdict } from "@/lib/site-images";
 import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
 import { PRODUCT_VIDEO_SIZE, videoTargetFacts, videoVerdict, type VideoVerdict } from "@/lib/site-videos";
+import { ShareImageUpload } from "./share-image-upload";
 import { TemporaryStorageNotice } from "./storage-notice";
 import { VIDEO_ACCEPT, uploadVideo } from "./video-upload";
 
@@ -576,6 +577,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
             <label className="text-xs font-medium">Meta description <span className={metaDescription.length <= 160 ? "text-[#236339]" : "text-red-600"}>{metaDescription.length}/160</span><textarea value={metaDescription} onChange={(event) => setMetaDescription(event.target.value)} className={`${fieldClass} min-h-20`} /></label>
           </div>
           <label className="mt-4 block text-xs font-medium">Open Graph image URL<input value={ogImage} onChange={(event) => setOgImage(event.target.value)} placeholder="Defaults to the primary product image" className={fieldClass} /></label>
+          <ShareImageUpload onUploaded={setOgImage} />
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <div className="rounded-md border border-[#e3e0dc] p-4"><p className="text-xs text-[#737373]">GEMOIREJEWELSLLP</p><strong className="block text-[#236339]">{metaTitle || "Product title"}</strong><p className="mt-1 text-xs text-[#737373]">{metaDescription || "A considered product description will appear here."}</p></div>
             <div className="relative min-h-32 overflow-hidden rounded-md bg-[#253e2b] p-4 text-white"><img src={ogImage || preview.image} alt="Open Graph preview" className="absolute inset-0 h-full w-full object-cover opacity-25" /><div className="relative"><small>Social preview</small><strong className="mt-4 block">{metaTitle || "Product title"}</strong><p className="mt-1 text-xs">{metaDescription}</p></div></div>
