@@ -4,6 +4,7 @@ import { adminRepository } from "@/lib/admin-repository";
 import { isJewelryType } from "@/lib/jewelry-type";
 import { diamondSizeError } from "@/lib/diamond-sizes";
 import { metalError } from "@/lib/product-options";
+import { productVideoError } from "@/lib/site-videos";
 import type { EntityName, RedirectRule } from "@/shared/admin-types";
 
 const entities = new Set<EntityName>([
@@ -53,6 +54,9 @@ function mutationError(resource: EntityName, value: Record<string, unknown>) {
     if (sizeError) return sizeError;
     const metalsError = metalError(value);
     if (metalsError) return metalsError;
+    // A product's video: an address that may be played, and an upload address has to be a stored video.
+    const videoError = productVideoError(value.video, id => Boolean(adminRepository.getVideo(id)));
+    if (videoError) return videoError;
   }
   if (resource === "discounts" && (typeof value.usageCap !== "number" || value.usageCap < 1)) return "Discount usage cap must be at least 1.";
   if (resource === "seoPages" && !String(value.slug).startsWith("/")) return "SEO page slugs must start with /.";

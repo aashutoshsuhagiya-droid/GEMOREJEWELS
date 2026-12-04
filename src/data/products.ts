@@ -39,6 +39,8 @@ export type Product = {
   color?: string;
   // Set when the admin offers diamond sizes for this product: every size the page lists, smallest first.
   diamondSizes?: DiamondSizeChoice[];
+  // The product video, the last thumbnail of the product page's gallery. Set only for an address that may be played.
+  video?: { src: string };
 };
 
 const placeholderImages = [

@@ -789,6 +789,33 @@ test("the homepage plays the videos set in Site videos, and the film waits until
   assert.match(film, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches\) return;/, "no autoplay for a visitor who asks for reduced motion");
 });
 
+test("a product may have one video, checked when it is saved and shown as the last thumbnail only when chosen", () => {
+  const adminRoute = read("src/app/api/admin/[resource]/route.ts");
+  const detail = read("src/components/commerce/product-detail.tsx");
+  const editor = read("src/components/admin/connected-product-editor.tsx");
+  assert.match(types, /video\?: \{ src: string; width\?: number; height\?: number; duration\?: number \| null \};/);
+  assert.match(read("src/data/products.ts"), /video\?: \{ src: string \};/);
+  assert.match(repository, /video: product\.video && !videoSrcProblem\(product\.video\.src\) \? \{ src: product\.video\.src \} : undefined/, "only an address that may be played reaches the page");
+  assert.match(adminRoute, /const videoError = productVideoError\(value\.video, id => Boolean\(adminRepository\.getVideo\(id\)\)\);\s*if \(videoError\) return videoError;/, "a product cannot be saved with a video address that fails the check");
+
+  assert.match(detail, /\{videoChosen && video \? <video key=\{video\.src\} src=\{video\.src\} poster=\{gallery\[0\]\?\.src\} controls playsInline muted loop autoPlay preload="metadata" aria-label=\{`Video of \$\{product\.name\}`\} onError=\{\(\) => \{ setVideoFailed\(true\); setVideoChosen\(false\); setImage\(0\); \}\}\/> :/, "the <video> is in the page only while its thumbnail is chosen, muted and looping; one that cannot be played takes the gallery back to the first photo");
+  assert.equal(detail.split("<video ").length - 1, 1, "no other video element on the product page");
+  assert.match(detail, /const video = product\.video && !videoFailed \? product\.video : undefined;/, "a video that failed loses its thumbnail");
+  assert.match(detail, /gallery\.length \+ \(video \? 1 : 0\) > 1 \? <div className="thumbs"/, "the thumbnail row shows when photos and video are more than one");
+  assert.ok(detail.indexOf('aria-label="Play product video"') > detail.indexOf("{gallery.map((item, index) => <button"), "the video is the last thumbnail");
+  assert.match(detail, /const chooseImage = \(index: number\) => \{ setImage\(index\); setVideoChosen\(false\); \};/, "choosing a photo removes the video");
+  assert.doesNotMatch(detail, /<Image src=\{video/, "a video address is never given to next/image");
+  const css = storefrontCss.replace(/\r\n/g, "\n");
+  assert.match(css, /\.pdp-primary video \{\n  background: var\(--cullen-oatmeal\);\n  display: block;\n  height: 100%;\n  object-fit: contain;\n  width: 100%;\n\}/, "the whole video is shown in the square, on the page's own colour");
+
+  assert.match(editor, /Product video \(optional\)/);
+  assert.match(editor, /Video size: \{productVideoFacts\.size\}/, "the editor states the size to upload");
+  assert.match(editor, /const uploaded = await uploadVideo\(file, setVideoProgress\);/);
+  assert.match(editor, /Save the product to publish it\.`\);\s*\} catch \(error\) \{\s*setNotice\(error instanceof Error \? error\.message : "That video could not be uploaded\."\)/, "uploading does not save the product");
+  assert.match(editor, /video: video\?\.src\.trim\(\) \? \{ \.\.\.video, src: video\.src\.trim\(\) \} : undefined/, "the video is saved with the product");
+  assert.match(editor, /<TemporaryStorageNotice className="mt-2" \/>|<TemporaryStorageNotice className="mt-2"\/>/);
+});
+
 test("metal swatches cannot be stretched by a global button min-height", () => {
   // globals.css keeps min-height: 48px on every admin <button>, and the admin editor's Card preview renders the real ProductCard.
   const rules = [...storefrontCss.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)];

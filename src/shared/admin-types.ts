@@ -19,6 +19,9 @@ export type AdminProduct = {
   // metal lists the metals the product is offered in, the one it opens on first. metalPrices holds what each adds
   // to the price (src/lib/product-options.ts). Older records have no metalPrices and offer the four original metals.
   metalPrices?: MetalPrices;
+  // One optional video, the last thumbnail of the product page's gallery (src/lib/site-videos.ts). width, height and
+  // duration are known for an uploaded file. Older records have none.
+  video?: { src: string; width?: number; height?: number; duration?: number | null };
 };
 export type OrderItem = { productId: string; variant: string; qty: number; lineTotal: number; hsnCode: string };
 export type OrderTimelineEntry = { stage: string; at: string };

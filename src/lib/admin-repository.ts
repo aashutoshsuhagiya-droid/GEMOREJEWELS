@@ -10,7 +10,7 @@ import type {
 } from "@/shared/admin-types";
 import { siteUrl } from "@/shared/site-config";
 import { sqliteDatabasePath, videoDirectory } from "@/lib/sqlite-storage";
-import { type SiteVideoSetting, type SiteVideoSettings } from "@/lib/site-videos";
+import { videoSrcProblem, type SiteVideoSetting, type SiteVideoSettings } from "@/lib/site-videos";
 import { STATIC_USD_RATES } from "@/lib/currency";
 import { inferJewelryType, migrateProductJewelryTypes } from "@/lib/jewelry-type";
 import { diamondSizeChoices, type DiamondSizeChoice } from "@/lib/diamond-sizes";
@@ -712,6 +712,7 @@ export type StorefrontProduct = {
   image: string; imageAlt: string; images: AdminProduct["images"]; hoverImage?: string;
   description: string; details: string; igeCertNo: string; id: string; stock: number; readyToShip: boolean;
   diamondSizes?: DiamondSizeChoice[];
+  video?: { src: string };
 };
 
 export function toStorefrontProduct(product: AdminProduct): StorefrontProduct {
@@ -749,6 +750,8 @@ export function toStorefrontProduct(product: AdminProduct): StorefrontProduct {
     igeCertNo: product.igeCertNo,
     stock: product.stock,
     readyToShip: product.readyToShip,
-    diamondSizes: diamondSizeChoices(product)
+    diamondSizes: diamondSizeChoices(product),
+    // Only an address that may be played reaches the page.
+    video: product.video && !videoSrcProblem(product.video.src) ? { src: product.video.src } : undefined
   };
 }

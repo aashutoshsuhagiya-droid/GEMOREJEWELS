@@ -12,9 +12,13 @@ import { metalChoices, metalError, metalOptions, type MetalChoice, type MetalPri
 import type { Metal } from "@/data/products";
 import { PRODUCT_IMAGE_SIZE, sizeLabel, sizeVerdict } from "@/lib/site-images";
 import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
+import { PRODUCT_VIDEO_SIZE, videoTargetFacts, videoVerdict, type VideoVerdict } from "@/lib/site-videos";
+import { TemporaryStorageNotice } from "./storage-notice";
+import { VIDEO_ACCEPT, uploadVideo } from "./video-upload";
 
 const placeholder = "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85";
 const productImageSize = sizeLabel(PRODUCT_IMAGE_SIZE.width, PRODUCT_IMAGE_SIZE.height);
+const productVideoFacts = videoTargetFacts(PRODUCT_VIDEO_SIZE);
 // The metal the product opens on first, then the others in the order of metalOptions.
 const orderMetals = (first: Metal, metals: Metal[]) => [first, ...metalOptions.map((option) => option.name).filter((name) => name !== first && metals.includes(name))];
 const startingMetals = (initial?: AdminProduct): MetalChoice[] => initial ? metalChoices(initial) : [{ name: "18K Yellow Gold", usdAdjustment: 0 }];
@@ -125,6 +129,10 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
+  // The optional product video, saved with the product like the photos. The verdict is known only after an upload.
+  const [video, setVideo] = useState<AdminProduct["video"]>(initial?.video);
+  const [videoProgress, setVideoProgress] = useState<number | null>(null);
+  const [videoCheck, setVideoCheck] = useState<VideoVerdict | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -248,6 +256,27 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
     }
   }
 
+  // The video file is stored on the site in parts; the product points at it once it is saved.
+  async function uploadProductVideo(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      setVideoProgress(0);
+      setVideoCheck(null);
+      setNotice(`Uploading ${file.name}…`);
+      const uploaded = await uploadVideo(file, setVideoProgress);
+      setVideo({ src: uploaded.src, width: uploaded.width, height: uploaded.height, duration: uploaded.duration });
+      const verdict = videoVerdict(uploaded, PRODUCT_VIDEO_SIZE);
+      setVideoCheck(verdict);
+      setNotice(`${file.name} is uploaded (${verdict.facts}). Save the product to publish it.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "That video could not be uploaded.");
+    } finally {
+      setVideoProgress(null);
+    }
+  }
+
   function toggleCollection(collectionId: string) {
     setSelectedCollectionIds((current) => current.includes(collectionId) ? current.filter((id) => id !== collectionId) : [...current, collectionId]);
   }
@@ -354,7 +383,8 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
         baseCurrency: "USD",
         diamondSizeOptions: sizesOn,
         diamondSizePrices,
-        metalPrices
+        metalPrices,
+        video: video?.src.trim() ? { ...video, src: video.src.trim() } : undefined
       };
       await requestJson<AdminProduct>("/api/admin/products", {
         method: "POST",
@@ -508,6 +538,21 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
           </div>)}</div>
           <div className="mt-4 flex items-end gap-2"><label className="min-w-0 flex-1 text-xs font-medium">Hover image URL<input value={hoverImage} onChange={(event) => setHoverImage(event.target.value)} placeholder="Choose a slot above or enter a separate URL" className={fieldClass} /></label>{hoverImage ? <button type="button" onClick={() => setHoverImage("")} className={`${secondaryButtonClass} mb-0.5 shrink-0`}>Clear hover</button> : null}</div>
           <p className="mt-2 text-[11px] leading-5 text-[#737373]"><strong className="font-semibold text-[#253e2b]">Photo size: {productImageSize}</strong>, JPG, PNG or WebP. Keep the piece in the middle: the product page shows the whole square, and listing cards crop the left and right edges. A larger photo is resized and compressed for you. Product cards use the chosen hover image; PDPs show every populated slot.</p>
+          <div data-product-video className="mt-4 rounded-md border border-[#e3e0dc] p-3">
+            <h3 className="text-sm font-semibold text-[#253e2b]">Product video (optional)</h3>
+            <p className="mt-1 text-[11px] leading-5 text-[#737373]"><strong className="font-semibold text-[#253e2b]">Video size: {productVideoFacts.size}</strong>, {productVideoFacts.format}, {productVideoFacts.length}, {productVideoFacts.weight}. {PRODUCT_VIDEO_SIZE.tip} It is the last thumbnail on the product page and plays without sound.</p>
+            <TemporaryStorageNotice className="mt-2"/>
+            <div className="mt-3 grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
+              {video?.src ? <video key={video.src} src={video.src} controls playsInline preload="metadata" aria-label="Product video preview" className="aspect-square w-36 rounded-md bg-[#1c1a17] object-contain" /> : <div className="flex aspect-square w-36 items-center justify-center rounded-md bg-[#f1eee9] text-[10px] text-[#737373]">No video</div>}
+              <div className="min-w-0 space-y-2">
+                <label className="block text-xs font-medium">{videoProgress !== null ? `Uploading… ${Math.round(videoProgress * 100)}%` : "Upload a video"}<input type="file" accept={VIDEO_ACCEPT} disabled={videoProgress !== null} onChange={(event) => void uploadProductVideo(event)} className="mt-1 block w-full text-[11px] text-[#737373] file:mr-3 file:rounded-full file:border file:border-[#d4d0cc] file:bg-white file:px-3 file:py-2 file:text-xs file:text-[#253e2b]" /></label>
+                {videoProgress !== null ? <div role="progressbar" aria-label="Uploading the product video" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(videoProgress * 100)} className="h-1.5 overflow-hidden rounded-full bg-[#ece7e1]"><div className="h-full bg-[#236339]" style={{ width: `${Math.round(videoProgress * 100)}%` }} /></div> : null}
+                <label className="block text-xs font-medium">Video address<input value={video?.src ?? ""} onChange={(event) => { setVideo(event.target.value ? { src: event.target.value } : undefined); setVideoCheck(null); }} placeholder="https://… the address of an MP4 file, or upload one" className={fieldClass} /></label>
+                {video?.src ? <button type="button" onClick={() => { setVideo(undefined); setVideoCheck(null); }} className={secondaryButtonClass}>Remove video</button> : null}
+                {videoCheck ? <div role="status" className={`text-[11px] leading-5 ${videoCheck.tone === "warn" ? "text-amber-800" : "text-[#1b5730]"}`}><p>{videoCheck.tone === "warn" ? "⚠ " : "✓ "}Your video: {videoCheck.facts}{videoCheck.tone === "ok" ? ". Good for a product." : "."}</p>{videoCheck.warnings.map((warning) => <p key={warning}>⚠ {warning}</p>)}</div> : null}
+              </div>
+            </div>
+          </div>
           <div className="mt-4 flex flex-wrap gap-2">{["New", "Bestseller", "Sale"].map((value) => <button type="button" key={value} aria-pressed={badges.includes(value)} onClick={() => toggle(badges, value, setBadges)} className={`rounded-full border px-3 py-2 text-xs ${badges.includes(value) ? "border-[#c9a962] bg-[#f8f1df]" : "border-[#d4d0cc]"}`}>{badges.includes(value) ? "✓ " : ""}{value}</button>)}</div>
           <div className="mt-4 grid gap-2">
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={readyToShip} onChange={(event) => setReadyToShip(event.target.checked)} /> Ready-to-ship</label>
