@@ -678,6 +678,22 @@ test("rich product copy keeps bold, italic and links inside their sentence", asy
   assert.doesNotMatch(rule[1], /display:\s*(?:grid|flex)/, "a grid or flex container puts every bold word and link on a row of its own");
 });
 
+test("an order's subtotal, discount, GST, shipping and total are worked out by one function", async () => {
+  const { STANDARD_SHIPPING_USD, orderTotals } = await import("../src/lib/order-totals.ts");
+  const seed = { gstRate: 18, freeShippingThreshold: 26 };
+  // The same three orders placed through POST /api/checkout before this function existed.
+  assert.deepEqual(orderTotals({ ...seed, lines: [{ price: 2831, quantity: 1 }] }), { subtotal: 2831, discountAmount: 0, taxableSubtotal: 2831, gstAmount: 510, shipping: 0, totalUsd: 3341 }, "Kavya Emerald Halo in platinum: shown at $2,831, ordered at $3,341");
+  assert.deepEqual(orderTotals({ ...seed, lines: [{ price: 3474, quantity: 1 }], discount: { amount: 347, shippingFree: false } }), { subtotal: 3474, discountAmount: 347, taxableSubtotal: 3127, gstAmount: 563, shipping: 0, totalUsd: 3690 }, "GST is worked out after the discount");
+  assert.deepEqual(orderTotals({ ...seed, lines: [{ price: 85, quantity: 1 }, { price: 85, quantity: 2 }] }), { subtotal: 255, discountAmount: 0, taxableSubtotal: 255, gstAmount: 46, shipping: 0, totalUsd: 301 });
+  assert.equal(STANDARD_SHIPPING_USD, 16);
+  assert.equal(orderTotals({ ...seed, lines: [{ price: 20, quantity: 1 }] }).shipping, 16, "below the free-shipping threshold");
+  assert.equal(orderTotals({ ...seed, lines: [{ price: 20, quantity: 1 }], discount: { amount: 0, shippingFree: true } }).shipping, 0, "a free-shipping code");
+  assert.equal(orderTotals({ ...seed, lines: [{ price: 30, quantity: 1 }], discount: { amount: 10, shippingFree: false } }).shipping, 16, "the threshold applies after the discount");
+  const create = repository.slice(repository.indexOf("createStorefrontOrder("), repository.indexOf("markOrderPaid("));
+  assert.match(create, /orderTotals\(\{ lines: products, discount: discountQuote, gstRate: settings\.billing\.gstRate, freeShippingThreshold: settings\.freeShippingThreshold \}\)/, "the normal checkout uses the shared function");
+  assert.doesNotMatch(create, /gstRate \/ 100|\? 0 : 16|sum \+ item\.price \* item\.quantity/, "and works out no amount of its own");
+});
+
 test("payment, shipping and refund mutations keep linked records in sync", () => {
   const adminRoute = read("src/app/api/admin/[resource]/route.ts");
   assert.match(repository, /markOrderPaid/, "paid-order mutation is missing");

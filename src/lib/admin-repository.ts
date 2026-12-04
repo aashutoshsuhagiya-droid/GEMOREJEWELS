@@ -17,6 +17,7 @@ import { caratChoices, metalChoices, parseMetal, productPrice, type MetalChoice 
 import type { Metal } from "@/data/products";
 import { engravingError, engravingText, normalizeEngraving } from "@/lib/engraving";
 import { isRingSize, ringSizeText } from "@/lib/ring-sizes";
+import { orderTotals } from "@/lib/order-totals";
 
 type Sqlite = Database.Database;
 declare global { var __gemoireDb: Sqlite | undefined; }
@@ -506,12 +507,7 @@ export const adminRepository = {
       const products = selectStorefrontProducts(input.items);
       const discountQuote = discountForSelections(input.discountCode, products);
       const createdAt = new Date().toISOString();
-      const subtotal = products.reduce((sum, item) => sum + item.price * item.quantity, 0);
-      const discountAmount = discountQuote?.amount ?? 0;
-      const taxableSubtotal = Math.max(0, subtotal - discountAmount);
-      const gstAmount = Math.round(taxableSubtotal * settings.billing.gstRate / 100);
-      const shipping = discountQuote?.shippingFree || taxableSubtotal >= settings.freeShippingThreshold ? 0 : 16;
-      const totalUsd = taxableSubtotal + gstAmount + shipping;
+      const { subtotal, discountAmount, gstAmount, shipping, totalUsd } = orderTotals({ lines: products, discount: discountQuote, gstRate: settings.billing.gstRate, freeShippingThreshold: settings.freeShippingThreshold });
       const totalAud = Math.round(totalUsd * STATIC_USD_RATES.AUD);
       const email = input.customer.email.trim().toLowerCase();
       if (!email) throw new Error("An email address is required to create your order.");
