@@ -2,18 +2,20 @@ import Image from "next/image";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { metadataForPath } from "@/lib/seo";
+import { siteImage } from "@/lib/site-image-store";
+import { imageNeedsUnoptimized } from "@/lib/site-images";
 
 export const dynamic = "force-dynamic";
 export function generateMetadata(): Metadata {
   return metadataForPath("/ring-styles", "Engagement ring styles", "Explore our curated collection of engagement ring styles — from timeless solitaires to vintage halos, three-stone elegance and more.");
 }
 
+// A style's photo and alt text are the site image "ring-styles.<id>" (Admin → Site images). Until one is uploaded the
+// card shows its plain frame.
 type RingStyle = {
   id: string;
   name: string;
   description: string;
-  image: string;
-  alt: string;
   category: "classic" | "modern" | "vintage" | "statement";
 };
 
@@ -22,72 +24,54 @@ const ringStyles: RingStyle[] = [
     id: "solitaire",
     name: "Solitaire",
     description: "Timeless elegance. A single diamond on a plain band — the purest expression of love.",
-    image: "/images/ring-styles/style-solitaire.jpg",
-    alt: "Classic solitaire engagement ring",
     category: "classic",
   },
   {
     id: "halo",
     name: "Halo",
     description: "A central diamond surrounded by a circle of smaller stones — extra brilliance from every angle.",
-    image: "/images/ring-styles/style-halo.jpg",
-    alt: "Halo engagement ring with center diamond",
     category: "classic",
   },
   {
     id: "three-stone",
     name: "Three Stone",
     description: "Past, present, and future. Three diamonds symbolising the journey you share.",
-    image: "/images/ring-styles/style-three-stone.jpg",
-    alt: "Three stone engagement ring",
     category: "classic",
   },
   {
     id: "vintage",
     name: "Vintage",
     description: "Art deco details and intricate filigree work — a ring with heritage and character.",
-    image: "/images/ring-styles/style-vintage.jpg",
-    alt: "Vintage style engagement ring",
     category: "vintage",
   },
   {
     id: "pave",
     name: "Pavé Band",
     description: "A band lined with tiny diamonds — understated sparkle that catches every eye.",
-    image: "/images/ring-styles/style-pavé.jpg",
-    alt: "Pavé band engagement ring",
     category: "modern",
   },
   {
     id: "cluster",
     name: "Cluster",
     description: "Multiple stones arranged in a floral or geometric pattern — bold and beautiful.",
-    image: "/images/ring-styles/style-cluster.jpg",
-    alt: "Cluster diamond engagement ring",
     category: "statement",
   },
   {
     id: "rose-gold",
     name: "Rose Gold",
     description: "Warm, romantic, and effortlessly elegant. A modern classic in blush-toned metal.",
-    image: "/images/ring-styles/style-rose.jpg",
-    alt: "Rose gold engagement ring",
     category: "modern",
   },
   {
     id: "oval",
     name: "Oval Cut",
     description: "Elongated brilliance with elegant curves. An oval diamond creates the illusion of greater size.",
-    image: "/images/ring-styles/style-oval.jpg",
-    alt: "Oval cut diamond engagement ring",
     category: "modern",
   },
   {
     id: "heart",
     name: "Heart Shape",
     description: "The ultimate symbol of love. A heart-shaped diamond that speaks volumes.",
-    image: "/images/ring-styles/style-heart.jpg",
-    alt: "Heart shape diamond engagement ring",
     category: "statement",
   },
 ];
@@ -101,18 +85,13 @@ const categories = [
 ];
 
 export default function RingStylesPage() {
+  const hero = siteImage("ring-styles.hero");
   return (
     <main>
       {/* ===== HERO ===== */}
       <section className="rs-styles-hero">
         <div className="rs-styles-hero-image">
-          <Image
-            src="/images/ring-styles/style-solitaire.jpg"
-            alt="Engagement ring styles"
-            fill
-            priority
-            sizes="100vw"
-          />
+          {hero.src ? <Image src={hero.src} alt={hero.alt} fill priority sizes="100vw" unoptimized={imageNeedsUnoptimized(hero.src)} /> : null}
         </div>
         <div className="rs-styles-hero-shade" />
         <div className="shell rs-styles-hero-inner">
@@ -137,15 +116,10 @@ export default function RingStylesPage() {
           </div>
 
           <div className="rs-styles-grid">
-            {ringStyles.map((style) => (
+            {ringStyles.map((style) => { const image = siteImage(`ring-styles.${style.id}`); return (
               <Link href={`/collections/engagement`} className="rs-style-card" key={style.id}>
                 <div className="rs-style-card-image">
-                  <Image
-                    src={style.image}
-                    alt={style.alt}
-                    fill
-                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1400px) 33vw, 25vw"
-                  />
+                  {image.src ? <Image src={image.src} alt={image.alt} fill sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, (max-width: 1400px) 33vw, 25vw" unoptimized={imageNeedsUnoptimized(image.src)} /> : null}
                   <span className="rs-style-card-overlay">
                     <span className="rs-style-card-cta">Explore</span>
                   </span>
@@ -155,7 +129,7 @@ export default function RingStylesPage() {
                   <p>{style.description}</p>
                 </div>
               </Link>
-            ))}
+            ); })}
           </div>
         </div>
       </section>

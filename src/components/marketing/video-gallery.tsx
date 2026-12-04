@@ -2,26 +2,27 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { imageNeedsUnoptimized } from "@/lib/site-images";
 
 // Swappable video sources: drop a real mp4/webm URL or local /public path into `src`
 // for each entry (e.g. "/videos/ring.mp4"). While `src` is empty, the tile shows its
-// poster with a muted play badge — no dead click. Posters are verified Unsplash URLs.
+// poster with a muted play badge — no dead click. Each tile's poster is the site image
+// "home.video.<n>" (Admin → Site images), passed in by the page in the order of this list.
 type GalleryVideo = {
   id: string;
   src?: string;
-  poster: string;
   title?: string;
 };
 
 const galleryVideos: GalleryVideo[] = [
-  { id: "vg-1", src: "", poster: "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&crop=faces&h=960&w=540&q=80", title: "The engagement ring film" },
-  { id: "vg-2", src: "", poster: "https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?auto=format&fit=crop&crop=faces&h=960&w=540&q=80", title: "Fine jewellery in motion" },
-  { id: "vg-3", src: "", poster: "https://images.unsplash.com/photo-1617038220319-276d3cfab638?auto=format&fit=crop&crop=faces&h=960&w=540&q=80", title: "Loose diamonds, up close" },
-  { id: "vg-4", src: "", poster: "https://images.unsplash.com/photo-1599643478518-a784e5dc4c8f?auto=format&fit=crop&crop=faces&h=960&w=540&q=80", title: "The atelier" },
-  { id: "vg-5", src: "", poster: "https://images.unsplash.com/photo-1506630448388-4e683c67ddb0?auto=format&fit=crop&crop=faces&h=960&w=540&q=80", title: "In the showroom" }
+  { id: "vg-1", src: "", title: "The engagement ring film" },
+  { id: "vg-2", src: "", title: "Fine jewellery in motion" },
+  { id: "vg-3", src: "", title: "Loose diamonds, up close" },
+  { id: "vg-4", src: "", title: "The atelier" },
+  { id: "vg-5", src: "", title: "In the showroom" }
 ];
 
-export function VideoGallery() {
+export function VideoGallery({ posters }: { posters: string[] }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [canPrev, setCanPrev] = useState(false);
@@ -79,7 +80,8 @@ export function VideoGallery() {
         <div className="video-scroll-hint" aria-hidden="true">Scroll to explore</div>
         <div className="video-viewport">
           <div className="video-carousel" ref={trackRef} onScroll={onScroll}>
-            {galleryVideos.map(video => {
+            {galleryVideos.map((video, index) => {
+              const poster = posters[index] ?? "";
               const active = playingId === video.id;
               const playable = Boolean(video.src);
               return (
@@ -88,22 +90,23 @@ export function VideoGallery() {
                     {active && video.src ? (
                       <video
                         src={video.src}
-                        poster={video.poster}
+                        poster={poster || undefined}
                         controls
                         autoPlay
                         playsInline
                         preload="none"
                         aria-label={video.title ?? "Jewellery video"}
                       />
-                    ) : (
+                    ) : poster ? (
                       <Image
-                        src={video.poster}
+                        src={poster}
                         alt={video.title ?? "Jewellery video"}
                         fill
                         sizes="(max-width: 900px) 80vw, 200px"
                         loading="lazy"
+                        unoptimized={imageNeedsUnoptimized(poster)}
                       />
-                    )}
+                    ) : null}
                     {playable ? (
                       <button
                         type="button"

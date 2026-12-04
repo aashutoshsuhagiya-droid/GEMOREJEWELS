@@ -15,6 +15,8 @@ import {
 import type { AdminProduct, BlogPost, InstagramItem, Subscriber } from "@/shared/admin-types";
 import { downloadAdminCsv } from "./data-table";
 import { useAdminToast } from "./toast";
+import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
+import { BLOG_COVER_SIZE, sizeLabel } from "@/lib/site-images";
 
 type ResourceName = "subscribers" | "instagram" | "products" | "blog" | "storefront-config";
 type StorefrontConfig = { quizPublished: boolean; instagramHandle: string };
@@ -385,11 +387,28 @@ function AccessibleDrawer({ title, onClose, children, busy = false }: { title: s
 function BlogEditor({ post, isNew, saving, onSave, onDelete }: { post: BlogPost; isNew: boolean; saving: boolean; onSave: (post: BlogPost) => Promise<void>; onDelete: () => Promise<void> }) {
   const [draft, setDraft] = useState(post);
   const [slugTouched, setSlugTouched] = useState(!isNew);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const { notify } = useAdminToast();
   const bodyId = useId();
   const valid = Boolean(draft.title.trim() && draft.slug.trim() && draft.cover.trim() && draft.body.trim() && draft.category.trim() && draft.publishDate && draft.excerpt.trim());
   const update = <K extends keyof BlogPost,>(key: K, value: BlogPost[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
   const insertMarkup = (markup: string) => update("body", `${draft.body}${draft.body ? "\n\n" : ""}${markup}`);
+
+  // The file is resized to the cover size, stored on the site and its address goes into the cover field.
+  async function uploadCover(file: File | undefined) {
+    if (!file) return;
+    try {
+      setUploadingCover(true);
+      const uploaded = await uploadImage(file, BLOG_COVER_SIZE);
+      update("cover", uploaded.src);
+      notify("Cover uploaded. Save the story to publish it.");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "That image could not be uploaded.", "error");
+    } finally {
+      setUploadingCover(false);
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -405,7 +424,13 @@ function BlogEditor({ post, isNew, saving, onSave, onDelete }: { post: BlogPost;
       <label className="text-xs font-medium text-[#253e2b]">Category<input required value={draft.category} onChange={(event) => update("category", event.target.value)} className={field} /></label>
       <label className="text-xs font-medium text-[#253e2b]">Publish date<input required type="date" value={draft.publishDate.slice(0, 10)} onChange={(event) => update("publishDate", event.target.value)} className={field} /></label>
       <label className="text-xs font-medium text-[#253e2b]">Status<select value={draft.status} onChange={(event) => update("status", event.target.value as BlogPost["status"])} className={field}><option value="draft">Draft</option><option value="published">Published</option></select></label>
-      <label className="text-xs font-medium text-[#253e2b] sm:col-span-2">Cover image URL<input required type="url" value={draft.cover} onChange={(event) => update("cover", event.target.value)} className={field} /></label>
+      <div className="sm:col-span-2">
+        <label className="text-xs font-medium text-[#253e2b]">Cover image<input required value={draft.cover} onChange={(event) => update("cover", event.target.value)} placeholder="Upload a photo, or paste an address that starts with https://" className={field} /></label>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <label className={`inline-flex min-h-10 cursor-pointer items-center rounded-full border border-[#d4d0cc] bg-white px-4 text-xs font-medium text-[#253e2b] hover:bg-[#faf6ef] focus-within:ring-2 focus-within:ring-[#236339]/30 ${uploadingCover ? "opacity-50" : ""}`}>{uploadingCover ? "Uploading…" : "Upload a photo"}<input type="file" accept={IMAGE_ACCEPT} disabled={uploadingCover} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void uploadCover(file); }} className="sr-only" /></label>
+          <p className="text-[11px] leading-5 text-[#737373]"><strong className="font-semibold text-[#253e2b]">Cover size: {sizeLabel(BLOG_COVER_SIZE.width, BLOG_COVER_SIZE.height)}</strong>, JPG, PNG or WebP. A larger photo is resized and compressed for you.</p>
+        </div>
+      </div>
       <label className="text-xs font-medium text-[#253e2b] sm:col-span-2">Excerpt<textarea required value={draft.excerpt} onChange={(event) => update("excerpt", event.target.value)} className={`${field} min-h-24 resize-y`} /></label>
       <div className="sm:col-span-2">
         <label htmlFor={bodyId} className="text-xs font-medium text-[#253e2b]">Article body</label>

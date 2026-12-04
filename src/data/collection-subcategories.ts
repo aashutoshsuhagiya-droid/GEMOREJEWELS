@@ -1,7 +1,8 @@
 // Subcategory tiles shown at the top of collection pages, keyed by collection slug.
 // Rendered by src/components/commerce/collection-subcategories.tsx.
 //
-// This is the only file to edit when the client supplies final links and images:
+// This is the file to edit when the client supplies final links. A tile's image is changed in Admin → Site images:
+// the image written here is only its default (src/lib/site-images.ts turns every tile into a slot).
 //   href   A site path such as "/collections/eternity-rings"; a query string is allowed.
 //          A link back to the tile's own collection page may only carry ?shape=<Shape>: shape is
 //          the one filter the page reads from the URL on every navigation (a domain test

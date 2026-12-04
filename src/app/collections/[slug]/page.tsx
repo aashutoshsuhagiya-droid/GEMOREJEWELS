@@ -9,6 +9,8 @@ import { collectionContent } from "@/data/collection-content";
 import { CollectionSubcategories } from "@/components/commerce/collection-subcategories";
 import { CollectionContent } from "@/components/commerce/collection-content";
 import { CollectionClient } from "./collection-client";
+import { siteImage } from "@/lib/site-image-store";
+import { subcategoryImageKey } from "@/lib/site-images";
 import type { AdminProduct } from "@/shared/admin-types";
 
 const copy: Record<string, { title: string; eyebrow: string; description: string; category?: string; jewelryType?: AdminProduct["jewelryType"]; jewelryTypes?: AdminProduct["jewelryType"][]; priceCap?: number; settingFilter?: string[] }> = {
@@ -54,7 +56,9 @@ export default async function CollectionPage({ params }: { params: Promise<{ slu
   const priceCap = spec?.priceCap;
   const settingFilter = spec?.settingFilter;
   const collection = slug === "sale" ? [...products].sort((a, b) => a.usdPrice - b.usdPrice) : slug === "ready-to-ship" ? products.filter(product => product.readyToShip) : slug === "best-sellers" ? [...products].sort((a, b) => Number(b.tag === "Bestseller") - Number(a.tag === "Bestseller") || b.reviewCount - a.reviewCount || b.rating - a.rating).slice(0, 8) : settingFilter ? products.filter(product => settingFilter.includes(product.setting)) : jewelryTypes ? products.filter(product => jewelryTypes.includes(product.jewelryType)) : priceCap !== undefined ? products.filter(product => product.usdPrice <= priceCap) : jewelryType ? products.filter(product => product.jewelryType === jewelryType) : memberIds ? activeProducts.filter(product => memberIds.has(product.id)).map(toStorefrontProduct) : details.category ? products.filter(product => product.category === details.category) : [];
-  const subcategories = Object.hasOwn(collectionSubcategories, slug) ? collectionSubcategories[slug] : undefined;
+  const subcategoryGroup = Object.hasOwn(collectionSubcategories, slug) ? collectionSubcategories[slug] : undefined;
+  // Each tile shows its site image (Admin → Site images), whose default is the image in the data file.
+  const subcategories = subcategoryGroup ? { ...subcategoryGroup, items: subcategoryGroup.items.map(item => ({ ...item, image: siteImage(subcategoryImageKey(slug, item.name)).src || undefined })) } : undefined;
   const content = Object.hasOwn(collectionContent, slug) ? collectionContent[slug] : undefined;
   return <main><section className="page-top"><div className="shell"><p className="breadcrumb">Home / {details.title}</p><div className="plp-top"><div><p className="eyebrow">{details.eyebrow}</p><h1>{details.title}</h1><p className="lede">{details.description}</p></div></div></div></section>{subcategories ? <CollectionSubcategories slug={slug} group={subcategories}/> : null}{((slug === "loose-stones" || jewelryType || priceCap !== undefined) && collection.length === 0) ? <section className="shell empty-state collection-empty" aria-label={`${details.title} coming soon`}><p className="eyebrow">Nothing here yet</p><p className="lede">{priceCap !== undefined ? "Thoughtful pieces in this price tier are on the way — explore our gifting collection in the meantime." : slug === "loose-stones" ? "Our loose stones atelier is opening soon. Book a consultation and we'll source your stone." : "Book a consultation and we'll help you find your piece."}</p><Link className="button button-outline" href={priceCap !== undefined ? "/collections/gifts" : "/showroom"}>{priceCap !== undefined ? "Explore gifting" : "Book a consultation"}</Link></section> : <CollectionClient products={collection} defaultSort={slug === "sale" ? "low" : "featured"} hasStrip={Boolean(subcategories)}/>}<CollectionContent title={details.title} content={content}/><StorefrontStructuredData pathname={`/collections/${slug}`} faqs={content?.faqs}/></main>;
 }

@@ -2,6 +2,8 @@ import Image from "next/image";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { metadataForPath } from "@/lib/seo";
+import { siteImage } from "@/lib/site-image-store";
+import { imageNeedsUnoptimized } from "@/lib/site-images";
 
 export const dynamic = "force-dynamic";
 export function generateMetadata(): Metadata {
@@ -26,34 +28,31 @@ const sizeChart: SizeRow[] = [
   { india: 18, uk: "Z+1", us: 15, diameter: "18.7", circumference: "58.7" },
 ];
 
+// image is the key of the step's photo in Admin → Site images, which also holds its alt text.
 const steps = [
   {
     number: "01",
     title: "Measure your finger",
     body: "Take a thin strip of paper or a piece of string. Wrap it gently around the base of the finger you plan to wear the ring on — near the knuckle.",
-    image: "/images/ring-sizing/step1-measure.jpg",
-    alt: "Measure your finger with a paper strip",
+    image: "ring-sizing.step1",
   },
   {
     number: "02",
     title: "Mark the overlap",
     body: "Mark the exact point where the paper or string meets itself with a pen or pencil. Make sure the mark is clear and precise.",
-    image: "/images/ring-sizing/step2-wrap.jpg",
-    alt: "Mark the overlap point on the paper strip",
+    image: "ring-sizing.step2",
   },
   {
     number: "03",
     title: "Measure in millimetres",
     body: "Lay the marked strip flat on a ruler and measure the distance from the start edge to your mark. Note the measurement in millimetres.",
-    image: "/images/ring-sizing/step3-ruler.jpg",
-    alt: "Measure the paper strip against a ruler in millimetres",
+    image: "ring-sizing.step3",
   },
   {
     number: "04",
     title: "Match the chart",
     body: "Find your measurement in the circumference column of our ring size chart below. The corresponding India size is your perfect fit.",
-    image: "/images/ring-sizing/step4-chart.jpg",
-    alt: "Ring size chart showing circumference and sizes",
+    image: "ring-sizing.step4",
   },
 ];
 
@@ -74,18 +73,14 @@ const faqs = [
 ];
 
 export default function RingSizingPage() {
+  const hero = siteImage("ring-sizing.hero");
+  const cta = siteImage("ring-sizing.cta");
   return (
     <main>
       {/* ===== HERO ===== */}
       <section className="rs-hero">
         <div className="rs-hero-image">
-          <Image
-            src="/images/ring-sizing/step4-chart.jpg"
-            alt="Ring size chart — find your perfect fit"
-            fill
-            priority
-            sizes="100vw"
-          />
+          {hero.src ? <Image src={hero.src} alt={hero.alt} fill priority sizes="100vw" unoptimized={imageNeedsUnoptimized(hero.src)} /> : null}
         </div>
         <div className="rs-hero-shade" />
         <div className="shell rs-hero-inner">
@@ -114,16 +109,11 @@ export default function RingSizingPage() {
           </div>
 
           <div className="rs-steps">
-            {steps.map((step, index) => (
+            {steps.map((step, index) => { const image = siteImage(step.image); return (
               <div className={`rs-step ${index % 2 === 0 ? "rs-step--image-left" : "rs-step--image-right"}`} key={step.number}>
                 <div className="rs-step-image">
                   <div className="rs-step-image-inner">
-                    <Image
-                      src={step.image}
-                      alt={step.alt}
-                      fill
-                      sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 600px"
-                    />
+                    {image.src ? <Image src={image.src} alt={image.alt} fill sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 600px" unoptimized={imageNeedsUnoptimized(image.src)} /> : null}
                   </div>
                   <span className="rs-step-number">{step.number}</span>
                 </div>
@@ -132,7 +122,7 @@ export default function RingSizingPage() {
                   <p>{step.body}</p>
                 </div>
               </div>
-            ))}
+            ); })}
           </div>
         </div>
       </section>
@@ -198,12 +188,7 @@ export default function RingSizingPage() {
         <div className="shell">
           <div className="rs-cta">
             <div className="rs-cta-image">
-              <Image
-                src="/images/ring-sizing/step5-hands.jpg"
-                alt="Finding the perfect ring fit"
-                fill
-                sizes="(max-width: 768px) 100vw, 400px"
-              />
+              {cta.src ? <Image src={cta.src} alt={cta.alt} fill sizes="(max-width: 768px) 100vw, 400px" unoptimized={imageNeedsUnoptimized(cta.src)} /> : null}
             </div>
             <div className="rs-cta-content">
               <p className="eyebrow eyebrow-light">Still unsure?</p>

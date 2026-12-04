@@ -1,5 +1,5 @@
-// Ring sizes for every ring (jewelry type "ring"). The product page shows them as buttons where the
-// Setting buttons used to be (src/components/commerce/product-detail.tsx), the bag keeps one line per
+// Ring sizes for every ring (jewelry type "ring"). The product page lists them in a dropdown under the
+// diamond size (src/components/commerce/product-detail.tsx), the bag keeps one line per
 // size (src/components/commerce/cart-store.tsx), and checkout refuses a ring without one
 // (selectStorefrontProducts in src/lib/admin-repository.ts).
 //

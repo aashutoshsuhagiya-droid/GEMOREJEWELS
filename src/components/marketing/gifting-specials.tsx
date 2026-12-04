@@ -1,28 +1,26 @@
 import Image from "next/image";
 import Link from "next/link";
+import { siteImage } from "@/lib/site-image-store";
+import { imageNeedsUnoptimized } from "@/lib/site-images";
 
 type GiftingTile = {
   label: string;
   href: string;
-  image: string;
-  alt: string;
+  image: string;   // the key of the tile's photo in Admin → Site images, which also holds its alt text
   position: "left" | "right";
 };
 
-// Two distinct, on-brand gift photos (verified working Unsplash IDs from the repo image pool).
 const tiles: GiftingTile[] = [
   {
     label: "Gift for Her",
     href: "/collections/gift-for-her",
-    image: "https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?auto=format&fit=crop&w=1200&q=85",
-    alt: "Delicate lab-grown diamond jewellery for her",
+    image: "home.gift.her",
     position: "left"
   },
   {
     label: "Gift for Him",
     href: "/collections/gift-for-him",
-    image: "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85",
-    alt: "A considered diamond ring for him",
+    image: "home.gift.him",
     position: "right"
   }
 ];
@@ -42,16 +40,16 @@ export function GiftingSpecials() {
           <h2>Gifting Special</h2>
         </div>
         <div className="gifting-grid">
-          {tiles.map(tile => (
+          {tiles.map(tile => { const image = siteImage(tile.image); return (
             <Link className={`gifting-tile gifting-tile--${tile.position}`} href={tile.href} key={tile.label} aria-label={`${tile.label} — shop the collection`}>
-              <Image src={tile.image} alt={tile.alt} fill sizes="(max-width: 900px) 100vw, 50vw" />
+              {image.src ? <Image src={image.src} alt={image.alt} fill sizes="(max-width: 900px) 100vw, 50vw" unoptimized={imageNeedsUnoptimized(image.src)} /> : null}
               <span className="gifting-tile-scrim" aria-hidden="true" />
               <span className="gifting-tile-label">
                 <span className="gifting-tile-title">{tile.label}</span>
                 <span className="gifting-tile-cta">Shop now</span>
               </span>
             </Link>
-          ))}
+          ); })}
         </div>
         <div className="gifting-prices">
           {priceTiers.map(tier => (

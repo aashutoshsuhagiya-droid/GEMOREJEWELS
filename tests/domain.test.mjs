@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import { cardMetalOptions, caratChoices, cartLineKey, diamondShapes, metalChoices, metalError, metalOptions, metalSurcharge, parseMetal, parseShape, productHref, productPrice, purityLabels } from "../src/lib/product-options.ts";
 import { DIAMOND_SIZES, caratValue, diamondSizeChoices, diamondSizeError } from "../src/lib/diamond-sizes.ts";
 import { RING_SIZES, isRingSize, ringSizeText } from "../src/lib/ring-sizes.ts";
+import { TYPEAHEAD_RESET_MS, typeaheadMatch } from "../src/lib/option-select.ts";
 import { ENGRAVING_MAX_LENGTH, engravingError, engravingText, normalizeEngraving } from "../src/lib/engraving.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
@@ -14,6 +15,8 @@ import { PRODUCTS_PER_PAGE, clampPage, pageCount, paginationItems, parsePage } f
 import { collectionSearch, parseSort, readFilters } from "../src/lib/collection-url.ts";
 import { MIN_SESSION_SECRET_LENGTH, adminPassword, sessionSecret, usesDemoPassword } from "../src/lib/auth-config.ts";
 import { sqliteDatabasePath } from "../src/lib/sqlite-storage.ts";
+import { BLOG_COVER_SIZE, PRODUCT_IMAGE_SIZE, imageNeedsUnoptimized, isAllowedImageSrc, isMediaId, mediaIdFromSrc, resolveSiteImage, resolveSiteImages, shapeImageKey, siteImageGroups, siteImageSlots, sizeLabel, sizeVerdict, subcategoryImageKey, subcategorySlots, uploadDimensions } from "../src/lib/site-images.ts";
+import { MAX_IMAGE_SIDE, MAX_UPLOAD_BYTES, imageInfo } from "../src/lib/image-info.ts";
 import { DEFAULT_CURRENCY, STATIC_USD_RATES, STATIC_RATES_UPDATED_AT, currencyAmount, currencyOptions, currencySymbol, formatCurrencyAmount, isCurrencyCode } from "../src/lib/currency.ts";
 import { inferJewelryType, isJewelryType, migrateProductJewelryTypes } from "../src/lib/jewelry-type.ts";
 
@@ -370,6 +373,217 @@ test("collection subcategory strips match the client's list and only point at th
 test("homepage shape picker never loads the mislabelled artwork folders", () => {
   const shapePicker = read("src/components/marketing/split-screen-shape-hero.tsx");
   for (const folder of ["/images/diamonds/", "/images/ring-styles/"]) assert.ok(!shapePicker.includes(folder), `the homepage shape picker must not reference ${folder}: that folder holds mislabelled artwork`);
+});
+
+test("every site image slot has a unique key, an upload size and a default that exists", () => {
+  const slots = [...siteImageSlots, ...subcategorySlots(collectionSubcategories)];
+  assert.ok(slots.length >= 55, "the registry lists the storefront's images");
+  assert.equal(new Set(slots.map(slot => slot.key)).size, slots.length, "slot keys are unique");
+  for (const slot of slots) {
+    assert.match(slot.key, /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/, slot.key);
+    assert.ok(siteImageGroups.includes(slot.group), slot.key + ": group");
+    assert.ok(slot.label.trim() && slot.where.trim(), slot.key + ": the admin needs a name and where it is shown");
+    assert.ok(["cover", "contain"].includes(slot.fit), slot.key + ": fit");
+    for (const side of [slot.width, slot.height]) assert.ok(Number.isInteger(side) && side >= 400 && side <= 3000, slot.key + ": upload size " + slot.width + " x " + slot.height);
+    if (slot.src === "") continue; // no artwork in the repo yet: the admin uploads one
+    assert.ok(isAllowedImageSrc(slot.src), slot.key + ": default " + slot.src);
+    if (slot.src.startsWith("/")) {
+      const file = join(root, "public", slot.src);
+      // readdirSync, because existsSync ignores letter case on Windows and macOS but the server may not
+      assert.ok(existsSync(file) && readdirSync(dirname(file)).includes(basename(file)), slot.key + ": " + slot.src + " is missing from public/");
+      assert.ok(!slot.src.startsWith("/images/diamonds/"), slot.key + ": that folder holds mislabelled artwork");
+    } else {
+      assert.ok(slot.src.startsWith("https://images.unsplash.com/photo-"), slot.key + ": a remote default must be on a host next/image may resize");
+    }
+  }
+
+  // Every tile of every collection strip is a slot, and the image in the data file is that slot's default.
+  const byKey = new Map(slots.map(slot => [slot.key, slot]));
+  for (const [collection, group] of Object.entries(collectionSubcategories)) {
+    for (const item of group.items) {
+      const slot = byKey.get(subcategoryImageKey(collection, item.name));
+      assert.ok(slot, collection + " / " + item.name + " has no slot");
+      assert.equal(slot.src, item.image ?? "", collection + " / " + item.name + ": the default is the image in the data file");
+    }
+  }
+  // The engagement strip and the homepage shape picker show the same ring per shape.
+  for (const shape of diamondShapes) assert.equal(subcategoryImageKey("engagement", shape), shapeImageKey(shape));
+  assert.equal(byKey.get("shape.heart").src, "", "there is no heart artwork in the repo");
+});
+
+test("storefront pages read their pictures from the site image registry", () => {
+  const keys = new Set([...siteImageSlots, ...subcategorySlots(collectionSubcategories)].map(slot => slot.key));
+  const files = {
+    home: read("src/app/page.tsx"),
+    hero: read("src/components/marketing/hero.tsx"),
+    styleGrid: read("src/components/marketing/style-grid.tsx"),
+    craftsmanship: read("src/components/marketing/craftsmanship-section.tsx"),
+    brandStory: read("src/components/marketing/brand-story-section.tsx"),
+    collectionTiles: read("src/components/marketing/collection-tiles.tsx"),
+    gifting: read("src/components/marketing/gifting-specials.tsx"),
+    videos: read("src/components/marketing/video-gallery.tsx"),
+    shapePicker: read("src/components/marketing/split-screen-shape-hero.tsx"),
+    showroomPage: read("src/app/showroom/page.tsx"),
+    showroomClient: read("src/app/showroom/showroom-client.tsx"),
+    ringSizing: read("src/app/ring-sizing/page.tsx"),
+    ringStyles: read("src/app/ring-styles/page.tsx"),
+  };
+  for (const [name, source] of Object.entries(files)) {
+    assert.doesNotMatch(source, /images\.unsplash\.com|src="\/images\//, name + ": a picture written into the page cannot be changed in Admin → Site images. Add a slot to src/lib/site-images.ts and read it");
+  }
+
+  const used = [];
+  // Keys written out in full: siteImage("…"), images["…"], and image: "…" in a list that is read with siteImage(item.image).
+  for (const source of Object.values(files)) {
+    for (const match of source.matchAll(/siteImage\("([^"]+)"\)|images\["([^"]+)"\]|^\s+image: "([^"]+)",$/gm)) used.push(match[1] ?? match[2] ?? match[3]);
+  }
+  // Keys built from a list in the same file.
+  assert.match(files.styleGrid, /siteImage\(`home\.category\.\$\{category\.slug\}`\)/);
+  for (const match of files.styleGrid.matchAll(/slug: "([a-z-]+)"/g)) used.push("home.category." + match[1]);
+  assert.match(files.ringStyles, /siteImage\(`ring-styles\.\$\{style\.id\}`\)/);
+  for (const match of files.ringStyles.matchAll(/^\s+id: "([a-z-]+)",$/gm)) used.push("ring-styles." + match[1]);
+  assert.match(files.home, /\[1, 2, 3, 4, 5\]\.map\(number => images\[`home\.video\.\$\{number\}`\]/);
+  const videoTiles = [...files.videos.matchAll(/\{ id: "vg-\d"/g)].length;
+  assert.equal(videoTiles, 5, "the homepage passes one poster per video tile");
+  for (let number = 1; number <= videoTiles; number += 1) used.push("home.video." + number);
+
+  assert.ok(used.length >= 35, "found the keys the pages use (" + used.length + ")");
+  for (const key of used) assert.ok(keys.has(key), '"' + key + '" is read by a page but is not a slot in src/lib/site-images.ts');
+  // Every fixed slot is shown somewhere, apart from the shape rings, which the two shape rows read by shape name.
+  for (const slot of siteImageSlots) if (!slot.key.startsWith("shape.")) assert.ok(used.includes(slot.key), slot.key + " is a slot that no page reads");
+  assert.match(files.home, /images\[shapeImageKey\(shape\)\]/, "the homepage shape picker gets each shape's slot");
+  assert.match(read("src/app/collections/[slug]/page.tsx"), /siteImage\(subcategoryImageKey\(slug, item\.name\)\)/, "collection strips read each tile's slot");
+  assert.match(files.showroomPage, /export const dynamic = "force-dynamic";/, "a statically built page would keep showing the old photo");
+});
+
+test("a slot shows the admin's image only when its address is safe, and falls back to the default", () => {
+  const hero = siteImageSlots.find(slot => slot.key === "home.hero");
+  const story = siteImageSlots.find(slot => slot.key === "home.story.1");
+  const media = "/media/0123456789abcdef01234567.webp";
+  assert.deepEqual(resolveSiteImage(hero, undefined), { src: hero.src, alt: hero.alt });
+  assert.deepEqual(resolveSiteImage(hero, { src: media, alt: "  A new ring  " }), { src: media, alt: "A new ring" });
+  assert.deepEqual(resolveSiteImage(hero, { alt: "Only the words changed" }), { src: hero.src, alt: "Only the words changed" });
+  assert.deepEqual(resolveSiteImage(hero, { src: media, alt: "   " }), { src: media, alt: hero.alt }, "an empty alt falls back to the default");
+  assert.deepEqual(resolveSiteImage(story, { src: media, alt: "ignored" }), { src: media, alt: "" }, "a decorative image keeps an empty alt");
+
+  for (const src of [media, "/images/shapes/round.png", "https://cdn.example.com/a/b.jpg?w=1"]) assert.equal(isAllowedImageSrc(src), true, src);
+  for (const src of ["", " ", "data:image/png;base64,AAAA", "javascript:alert(1)", "http://example.com/a.jpg", "//example.com/a.jpg", "/images/../../etc/passwd", "/a b.jpg", "https://exa mple.com/a.jpg", "/a\\b.jpg", 'https://example.com/"onerror="x', "blob:https://example.com/1", "x".repeat(2100), null, undefined, 5, {}]) {
+    assert.equal(isAllowedImageSrc(src), false, String(src).slice(0, 40));
+    assert.equal(resolveSiteImage(hero, { src }).src, hero.src, "an unsafe stored address is never shown");
+  }
+
+  assert.equal(mediaIdFromSrc(media), "0123456789abcdef01234567.webp");
+  for (const src of ["/media/0123456789abcdef01234567.svg", "/media/0123456789abcdef0123456.webp", "/media/0123456789ABCDEF01234567.webp", "/media/../0123456789abcdef01234567.webp", "/media/0123456789abcdef01234567.webp/x", "https://x.com/media/0123456789abcdef01234567.webp"]) assert.equal(mediaIdFromSrc(src), undefined, src);
+  assert.equal(isMediaId("0123456789abcdef01234567.jpg"), true);
+  assert.equal(isMediaId("../secret"), false);
+
+  // next/image throws for a host that is not in next.config.ts, so such an image must be served as it is.
+  const config = read("next.config.ts");
+  for (const src of [media, "/images/shapes/round.png", "https://images.unsplash.com/photo-1", "https://cdn.builder.io/x.png"]) assert.equal(imageNeedsUnoptimized(src), false, src);
+  for (const src of ["https://cdn.example.com/a.jpg", "https://images.unsplash.com.evil.com/a.jpg", "//images.unsplash.com/a.jpg"]) assert.equal(imageNeedsUnoptimized(src), true, src);
+  for (const host of ["images.unsplash.com", "cdn.builder.io"]) assert.ok(config.includes('hostname: "' + host + '"'), host + " must stay in images.remotePatterns, or imageNeedsUnoptimized has to stop resizing it");
+
+  const all = resolveSiteImages(siteImageSlots, { "home.hero": { src: media }, constructor: { src: media }, "no.such.slot": { src: media } });
+  assert.equal(all["home.hero"].src, media);
+  assert.deepEqual(Object.keys(all), siteImageSlots.map(slot => slot.key), "only real slots are resolved");
+});
+
+test("uploads are reduced to the size a slot needs and the admin is told when a photo does not fit", () => {
+  const hero = { width: 2400, height: 1200, fit: "cover" };
+  assert.deepEqual(uploadDimensions(6000, 3000, hero), { width: 2400, height: 1200 }, "the same shape shrinks to the recommended size");
+  assert.deepEqual(uploadDimensions(6000, 4000, hero), { width: 2400, height: 1600 }, "a taller photo keeps its shape and still covers the frame");
+  assert.deepEqual(uploadDimensions(3000, 6000, hero), { width: 2400, height: 4800 }, "a portrait photo is not cropped by the upload");
+  assert.deepEqual(uploadDimensions(2400, 1200, hero), { width: 2400, height: 1200 });
+  assert.deepEqual(uploadDimensions(1200, 600, hero), { width: 1200, height: 600 }, "a small photo is never enlarged");
+  assert.deepEqual(uploadDimensions(2000, 3000, hero), { width: 2000, height: 3000 }, "a photo narrower than the frame is left alone");
+
+  assert.equal(sizeVerdict(2400, 1200, hero).tone, "ok");
+  assert.equal(sizeVerdict(2400, 1400, hero).tone, "ok", "a little cropping is not worth a warning");
+  assert.match(sizeVerdict(1000, 500, hero).message, /^1000 × 500 px: smaller than recommended/);
+  assert.equal(sizeVerdict(1000, 500, hero).tone, "warn");
+  assert.match(sizeVerdict(2400, 4800, hero).message, /top and bottom will be cropped/);
+  assert.match(sizeVerdict(4800, 1200, hero).message, /left and right will be cropped/);
+  assert.equal(sizeVerdict(1600, 600, { width: 800, height: 600, fit: "contain" }).tone, "ok", "a contained image is never cropped");
+
+  assert.equal(sizeLabel(2400, 1200), "2400 × 1200 px (2:1, wide)");
+  assert.equal(sizeLabel(800, 800), "800 × 800 px (1:1, square)");
+  assert.equal(sizeLabel(1200, 1600), "1200 × 1600 px (3:4, tall)");
+  assert.deepEqual([PRODUCT_IMAGE_SIZE, BLOG_COVER_SIZE], [{ width: 1600, height: 1600 }, { width: 1600, height: 900 }]);
+});
+
+test("an upload is identified by its bytes: only a real JPG, PNG or WebP of a sane size is accepted", () => {
+  const text = value => [...value].map(character => character.charCodeAt(0));
+  const be32 = value => [value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
+  const be16 = value => [(value >>> 8) & 255, value & 255];
+  const le16 = value => [value & 255, (value >>> 8) & 255];
+  const le24 = value => [value & 255, (value >>> 8) & 255, (value >>> 16) & 255];
+  const pad = (bytes, length) => Uint8Array.from([...bytes, ...new Array(Math.max(0, length - bytes.length)).fill(0)]);
+
+  const png = (width, height) => pad([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...be32(13), ...text("IHDR"), ...be32(width), ...be32(height), 8, 6, 0, 0, 0], 40);
+  const jpeg = (width, height) => pad([0xff, 0xd8, 0xff, 0xe0, ...be16(16), ...text("JFIF"), 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xdb, ...be16(4), 0, 0, 0xff, 0xc2, ...be16(17), 8, ...be16(height), ...be16(width), 3], 60);
+  const riff = chunk => pad([...text("RIFF"), ...le24(100), 0, ...text("WEBP"), ...chunk], 40);
+  const webpExtended = (width, height) => riff([...text("VP8X"), 10, 0, 0, 0, 0x10, 0, 0, 0, ...le24(width - 1), ...le24(height - 1)]);
+  const webpLossy = (width, height) => riff([...text("VP8 "), 50, 0, 0, 0, 0x30, 0x01, 0x00, 0x9d, 0x01, 0x2a, ...le16(width), ...le16(height)]);
+  const lossless = (width, height) => { const bits = ((width - 1) | ((height - 1) << 14)) >>> 0; return riff([...text("VP8L"), 50, 0, 0, 0, 0x2f, bits & 255, (bits >>> 8) & 255, (bits >>> 16) & 255, (bits >>> 24) & 255]); };
+
+  assert.deepEqual(imageInfo(png(2400, 1200)), { type: "png", mime: "image/png", width: 2400, height: 1200 });
+  assert.deepEqual(imageInfo(jpeg(1600, 900)), { type: "jpg", mime: "image/jpeg", width: 1600, height: 900 });
+  assert.deepEqual(imageInfo(webpExtended(2400, 1200)), { type: "webp", mime: "image/webp", width: 2400, height: 1200 });
+  assert.deepEqual(imageInfo(webpLossy(800, 600)), { type: "webp", mime: "image/webp", width: 800, height: 600 });
+  assert.deepEqual(imageInfo(lossless(1500, 2000)), { type: "webp", mime: "image/webp", width: 1500, height: 2000 });
+
+  const refused = {
+    "an SVG, which can carry script": Uint8Array.from(text('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script></svg>')),
+    "HTML": Uint8Array.from(text("<!doctype html><html><body><script>alert(1)</script></body></html>")),
+    "a GIF": pad([...text("GIF89a"), 1, 0, 1, 0], 40),
+    "an empty file": new Uint8Array(0),
+    "a PNG cut off before its size": png(10, 10).subarray(0, 20),
+    "a JPEG with no frame": pad([0xff, 0xd8, 0xff, 0xd9], 30),
+    "a PNG wider than the limit": png(MAX_IMAGE_SIDE + 1, 100),
+    "a PNG with no height": png(100, 0),
+    "a WebP wider than the limit": webpExtended(MAX_IMAGE_SIDE + 1, 100),
+  };
+  for (const [what, bytes] of Object.entries(refused)) assert.equal(imageInfo(bytes), null, what);
+  assert.equal(imageInfo(png(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE))?.width, MAX_IMAGE_SIDE);
+});
+
+test("image uploads need an admin session, are stored by content and are served as images only", () => {
+  const upload = read("src/app/api/admin/media/route.ts");
+  const serve = read("src/app/media/[id]/route.ts");
+  const slotsRoute = read("src/app/api/admin/site-images/route.ts");
+  const client = read("src/components/admin/image-upload.ts");
+
+  assert.ok(upload.indexOf("getAdminSession()") > -1 && upload.indexOf("getAdminSession()") < upload.indexOf("request.arrayBuffer()"), "the session is checked before the body is read");
+  assert.match(upload, /const info = imageInfo\(bytes\);\s*if \(!info\) return NextResponse\.json\(\{ error: "Upload a JPG, PNG or WebP image\." \}, \{ status: 400 \}\);/, "the file type comes from the bytes");
+  assert.doesNotMatch(upload, /headers\.get\("content-type"\)/i, "the Content-Type header is never trusted");
+  assert.match(upload, /bytes\.byteLength > MAX_UPLOAD_BYTES/);
+  assert.match(upload, /createHash\("sha256"\)\.update\(bytes\)/, "the address is a hash of the file, so it can be cached for good");
+  assert.ok(MAX_UPLOAD_BYTES <= 4_400_000, "a Vercel function refuses a request body over 4.5 MB");
+
+  assert.match(serve, /isMediaId\(id\) \? adminRepository\.getMedia\(id\) : undefined/);
+  assert.match(serve, /"X-Content-Type-Options": "nosniff"/);
+  assert.match(serve, /"Cache-Control": "public, max-age=31536000, immutable"/);
+  assert.match(serve, /"Content-Type": media\.mime/);
+
+  assert.equal([...slotsRoute.matchAll(/if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/g)].length, 2, "reading and changing slots both need a session");
+  assert.match(slotsRoute, /if \(!isAllowedImageSrc\(src\)\) return/);
+  assert.match(slotsRoute, /if \(src\.startsWith\("\/media\/"\) && !media\) return/, "a slot cannot point at an upload that does not exist");
+
+  assert.match(repository, /CREATE TABLE IF NOT EXISTS media_store/);
+  assert.doesNotMatch(read("src/app/api/admin/[resource]/route.ts"), /media|site-images/, "uploads and slots are not reachable through the generic admin resource route");
+  assert.match(repository, /DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store;/, "Reset clears uploads together with the records that point at them");
+
+  assert.match(client, /uploadDimensions\(original\.width, original\.height, target\)/, "a photo is resized in the browser before it is sent");
+  assert.match(client, /imageOrientation: "from-image"/, "a phone photo keeps its rotation");
+  const productEditor = read("src/components/admin/connected-product-editor.tsx");
+  assert.doesNotMatch(productEditor, /readAsDataURL|FileReader/, "a product photo is uploaded, not stored inside the product as a data: URL");
+  assert.match(productEditor, /uploadImage\(file, PRODUCT_IMAGE_SIZE\)/);
+  assert.match(read("src/components/admin/repository-marketing-content.tsx"), /uploadImage\(file, BLOG_COVER_SIZE\)/);
+
+  assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Site images", href: "\/admin\/site-images", icon: "image" \}/);
+  assert.equal(existsSync(resolve(root, "src/app/admin/site-images/page.tsx")), true);
+  const screen = read("src/components/admin/site-images-screen.tsx");
+  assert.match(screen, /sizeLabel\(slot\.width, slot\.height\)/, "every card states the size to upload");
 });
 
 test("metal swatches cannot be stretched by a global button min-height", () => {
@@ -942,12 +1156,12 @@ test("an engraving takes up to 30 letters, numbers, spaces and simple punctuatio
   assert.equal(engravingText("Forever"), "Engraving “Forever”");
 });
 
-test("rings offer a free engraving under the ring size buttons, and an empty or unusable engraving never reaches the bag", () => {
+test("rings offer a free engraving under the ring size dropdown, and an empty or unusable engraving never reaches the bag", () => {
   const page = read("src/components/commerce/product-detail.tsx");
   const sizes = page.indexOf("RING_SIZES.map(");
   const box = page.indexOf('{isRing ? <div className="engraving-option">');
   const buttons = page.indexOf('<div className="pdp-buttons">');
-  assert.ok(sizes > 0 && sizes < box && box < buttons, "the engraving box sits between the ring size buttons and Add to cart, on rings only");
+  assert.ok(sizes > 0 && sizes < box && box < buttons, "the engraving box sits between the ring size dropdown and Add to cart, on rings only");
   assert.match(page, /const \[engrave, setEngrave\] = useState\(false\);/, "the box starts unticked");
   assert.match(page, /<input type="checkbox" checked=\{engrave\}.*?\/>Add engraving \(free\)<\/label>/);
   assert.match(page, /\{engrave \? <div className="engraving-field">/, "the text field shows only while the box is ticked");
@@ -1017,11 +1231,62 @@ test("the product page asks rings for a size where the Setting buttons were, and
   assert.doesNotMatch(page, /setSetting|"Solitaire", "Bezel"|<span>Setting<\/span><div className="variant-choices">/, "the Setting buttons must be gone");
   assert.match(page, /<span>Setting<\/span><b>\{product\.setting\}<\/b>/, "The Details still names the product's own setting");
   assert.match(page, /const isRing = product\.jewelryType === "ring";/);
-  assert.match(page, /RING_SIZES\.map\(size => <button type="button"[^>]*aria-pressed=\{ringSize === size\}/);
+  assert.match(page, /<OptionSelect labelledBy=\{ringSizeLabelId\} placeholder="Select" value=\{ringSize\} onChange=\{size => \{ setRingSize\(size\); setRingSizeMissing\(false\); \}\} options=\{RING_SIZES\.map\(size => \(\{ value: size, label: size \}\)\)\}/, "the sizes are a dropdown that opens on Select");
   assert.match(page, /useState<RingSize>\(\)/, "no ring size is chosen until the shopper picks one");
   assert.match(page, /if \(isRing && !ringSize\) \{[^}]*setRingSizeMissing\(true\);[^}]*return;/, "a ring without a size must not reach the bag");
   assert.match(page, /addItem\(\{ \.\.\.product, usdPrice: adjusted, metal, carat, ringSize[,} ]/);
   assert.match(page, /<Link href="\/ring-sizing">Size guide<\/Link>/);
+});
+
+test("the diamond size and the ring size are dropdowns that work with a keyboard", () => {
+  const page = read("src/components/commerce/product-detail.tsx");
+  const select = read("src/components/commerce/option-select.tsx");
+  assert.doesNotMatch(page, /<select\b|ring-size-choices|diamond-size-select/, "both choices use the one dropdown");
+  assert.equal(page.split("<OptionSelect ").length - 1, 2);
+  assert.match(page, /<OptionSelect labelledBy=\{caratLabelId\} value=\{carat\} onChange=\{setCarat\} options=\{caratChoices\(product\)\.map\(/, "the diamond dropdown lists the carats checkout accepts, and always has one chosen");
+  assert.match(page, /invalid=\{ringSizeMissing\} describedBy=\{ringSizeMissing \? `\$\{ringSizeLabelId\}-message` : undefined\}\/>\{ringSizeMissing \? <p className="ring-size-message" id=\{`\$\{ringSizeLabelId\}-message`\} role="alert">/, "a missing ring size marks the dropdown and names the message");
+  assert.match(page, /ringSizeGroup\.current\?\.querySelector\("button"\)\?\.focus\(\);/, "and focus goes to the dropdown");
+  // The ARIA select-only combobox: focus stays on the button, the highlighted row is its active descendant.
+  for (const attribute of ['role="combobox"', 'aria-haspopup="listbox"', "aria-expanded={open}", "aria-controls={`${id}-list`}", "aria-labelledby={labelledBy}", "aria-activedescendant={open ? rowId(active) : undefined}", 'role="listbox"', 'role="option"', "aria-selected={index === selected}", "hidden={!open}"]) {
+    assert.ok(select.includes(attribute), `the dropdown needs ${attribute}`);
+  }
+  for (const key of ["ArrowDown", "ArrowUp", "Home", "End", "PageDown", "PageUp", "Enter", "Escape", "Tab"]) assert.ok(select.includes(`"${key}"`), `the dropdown must answer ${key}`);
+  assert.match(select, /if \(next !== value\) \(onChange as/, "choosing the row that is already chosen changes nothing");
+  assert.match(select, /if \(!root\.current\?\.contains\(event\.target as Node\)\) setOpen\(false\);/, "a press outside closes the list");
+  // The list is placed from these numbers before it is drawn, so they have to be the ones the stylesheet uses.
+  const css = storefrontCss.replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = selector => {
+    const found = css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`));
+    assert.ok(found, `missing ${selector}`);
+    return found[1];
+  };
+  const constant = name => Number(select.match(new RegExp(`const ${name} = (\\d+);`))?.[1]);
+  assert.ok(rule(".option-select-option").includes(`min-height: ${constant("ROW_HEIGHT")}px;`), "rows are as tall as the component assumes");
+  assert.ok(rule(".option-select-trigger").includes("min-height: 44px;"), "a 44px target on phones");
+  assert.ok(rule(".option-select-list").includes(`max-height: ${constant("LIST_MAX_HEIGHT")}px;`));
+  assert.ok(rule(".option-select-list").includes(`top: calc(100% + ${constant("LIST_GAP")}px);`));
+  assert.match(rule(".option-select-list[hidden]"), /display: none;/, "the closed list takes no room");
+  assert.equal(constant("LIST_MAX_HEIGHT"), 6.5 * constant("ROW_HEIGHT") + 2, "half a row shows that the thirteen sizes scroll");
+  const zIndex = Number(rule(".option-select-list").match(/z-index: (\d+);/)?.[1]);
+  assert.ok(zIndex > 5 && zIndex < 50, "the list is over the page and under the sticky header");
+});
+
+test("typing on an option dropdown moves to the row that starts with what was typed", () => {
+  const sizes = ["Select", ...RING_SIZES];
+  const at = size => sizes.indexOf(size);
+  assert.equal(typeaheadMatch(sizes, "1", 0), at("10"), "one key finds the first row that starts with it");
+  assert.equal(typeaheadMatch(sizes, "12", at("10")), at("12"), "keys typed together are one word");
+  assert.equal(typeaheadMatch(sizes, "1", at("10")), at("11"), "the same key again steps to the next row");
+  assert.equal(typeaheadMatch(sizes, "11", at("10")), at("11"));
+  assert.equal(typeaheadMatch(sizes, "8", at("18")), at("8"), "the search wraps round");
+  assert.equal(typeaheadMatch(sizes, "88", at("8")), at("8"));
+  assert.equal(typeaheadMatch(sizes, "S", at("12")), 0, "upper or lower case");
+  assert.equal(typeaheadMatch(sizes, "x", at("9")), at("9"), "no match stays put");
+  assert.equal(typeaheadMatch(sizes, "", at("9")), at("9"));
+  assert.equal(typeaheadMatch(["1.20ct · VS1", "1.50ct · VS1", "2.00ct · VVS1"], "2", 0), 2);
+  assert.equal(typeaheadMatch(["1.20ct · VS1", "1.50ct · VS1", "2.00ct · VVS1"], "1.5", 0), 1);
+  assert.equal(typeaheadMatch([], "1", 0), 0);
+  assert.ok(TYPEAHEAD_RESET_MS >= 500 && TYPEAHEAD_RESET_MS <= 1000);
 });
 
 test("the ring size reaches the bag, the discount quote and the order", () => {

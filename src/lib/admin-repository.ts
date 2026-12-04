@@ -17,9 +17,10 @@ import { caratChoices, metalChoices, parseMetal, productPrice, type MetalChoice 
 import type { Metal } from "@/data/products";
 import { engravingError, engravingText, normalizeEngraving } from "@/lib/engraving";
 import { isRingSize, ringSizeText } from "@/lib/ring-sizes";
+import type { SiteImageOverride, SiteImageOverrides } from "@/lib/site-images";
 
 type Sqlite = Database.Database;
-declare global { var __gemoireDb: Sqlite | undefined; }
+declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; }
 
 const imagePool = [
   "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85",
@@ -300,6 +301,36 @@ function getMeta<T>(key: string): T { const row = database().prepare("SELECT jso
 function setMeta<T>(key: string, value: T) { putMeta(database(), key, value); return value; }
 function entityList<K extends EntityName>(kind: K): EntityMap[K][] { return (database().prepare("SELECT json FROM entity_store WHERE kind=? ORDER BY updated_at DESC").all(kind) as { json: string }[]).map(row => JSON.parse(row.json) as EntityMap[K]); }
 function entityGet<K extends EntityName>(kind: K, id: string): EntityMap[K] | undefined { const row = database().prepare("SELECT json FROM entity_store WHERE kind=? AND id=?").get(kind, id) as { json: string } | undefined; return row ? JSON.parse(row.json) as EntityMap[K] : undefined; }
+
+// Uploaded images (Admin → Site images, product photos, blog covers) are stored as bytes in media_store and served by
+// src/app/media/[id]/route.ts. The id is a hash of the bytes plus the file type, so the same file is stored once and an
+// address never changes what it shows. The table is made here, not in database(), so a server that was already
+// running before this code was added still gets it.
+type StoredMedia = { id: string; mime: string; bytes: Buffer; size: number; width: number; height: number };
+const MEDIA_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+function mediaDatabase(): Sqlite {
+  const db = database();
+  if (global.__gemoireMediaDb !== db) {
+    db.exec("CREATE TABLE IF NOT EXISTS media_store (id TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL, size INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, created_at TEXT NOT NULL);");
+    global.__gemoireMediaDb = db;
+  }
+  return db;
+}
+// Removes uploads that no record points at any more. A week's grace keeps a file that was uploaded into a form
+// (a product, a blog post) that has not been saved yet.
+function pruneUnusedMedia(db: Sqlite) {
+  const cutoff = new Date(Date.now() - MEDIA_GRACE_MS).toISOString();
+  const old = db.prepare("SELECT id FROM media_store WHERE created_at < ?").all(cutoff) as { id: string }[];
+  if (!old.length) return;
+  const used = db.prepare("SELECT 1 FROM entity_store WHERE instr(json, @needle) UNION ALL SELECT 1 FROM meta_store WHERE instr(json, @needle) LIMIT 1");
+  const remove = db.prepare("DELETE FROM media_store WHERE id=?");
+  for (const { id } of old) if (!used.get({ needle: `/media/${id}` })) remove.run(id);
+}
+function siteImageOverrides(): SiteImageOverrides {
+  const row = database().prepare("SELECT json FROM meta_store WHERE key='site-images'").get() as { json: string } | undefined;
+  if (!row) return {};
+  try { const stored = JSON.parse(row.json) as unknown; return stored && typeof stored === "object" && !Array.isArray(stored) ? stored as SiteImageOverrides : {}; } catch { return {}; }
+}
 
 function currentSettings(): StoreSettings {
   const stored = getMeta<Partial<StoreSettings> & Pick<StoreSettings, "id" | "billing">>("settings");
@@ -610,7 +641,23 @@ export const adminRepository = {
   markShipped(id: string) { const order = entityGet("orders", id); if (!order) throw new Error("Order not found"); const shippedAt = new Date().toISOString(); const shipped: Order = { ...order, status: "Shipped", trackingCode: order.trackingCode ?? `GMX${Math.floor(10000000 + Math.random() * 89999999)}`, craftStage: 3, timeline: [...order.timeline, { stage: "Shipped", at: shippedAt }] }; const craft = entityGet("craft", id); database().transaction(() => { put(database(), "orders", shipped); put(database(), "craft", craft ? { ...craft, stage: 3, dates: [...craft.dates, shippedAt] } : { id, orderId: id, stage: 3, dates: [shippedAt], expectedDates: [], blocked: false }); })(); return shipped; },
   refundInvoice(id: string) { const invoice = entityGet("invoices", id); if (!invoice) throw new Error("Invoice not found"); if (invoice.status === "refunded") return { invoice, credit: invoice.creditNoteId ? entityGet("creditNotes", invoice.creditNoteId) : undefined, order: entityGet("orders", invoice.orderId) }; const order = entityGet("orders", invoice.orderId); if (!order) throw new Error("Order not found"); if (order.status !== "Cancelled") throw new Error("Only a cancelled order can be refunded."); const refundedAt = new Date().toISOString(); const credit: CreditNote = { id: `credit-${crypto.randomUUID()}`, number: `CN-GM-2026-${String(entityList("creditNotes").length + 1).padStart(4, "0")}`, invoiceId: invoice.id, orderId: invoice.orderId, amount: invoice.totalUsd, reason: "Refunded by demo administrator", createdAt: refundedAt, baseCurrency: "USD" }; const refunded: Invoice = { ...invoice, status: "refunded", stampDate: refundedAt, creditNoteId: credit.id }; const refundedOrder: Order = { ...order, status: "Cancelled", paymentStatus: "Refunded", timeline: [...order.timeline, { stage: "Refunded", at: refundedAt }] }; put(database(), "creditNotes", credit); put(database(), "invoices", refunded); put(database(), "orders", refundedOrder); return { invoice: refunded, credit, order: refundedOrder }; },
   resolveRedirect(source: string) { const rule = entityList("redirects").find(item => item.active && item.from === source); if (!rule) return undefined; const changed = { ...rule, hits: rule.hits + 1 }; put(database(), "redirects", changed); return changed; },
-  resetDemoData() { const db = database(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store;"); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); synchronizeAllProductReviewSummaries(); }
+  getSiteImageOverrides: siteImageOverrides,
+  setSiteImageOverride(key: string, value: SiteImageOverride | null) {
+    const next = { ...siteImageOverrides() };
+    if (value) next[key] = value; else delete next[key];
+    setMeta("site-images", next);
+    return next;
+  },
+  saveMedia(media: { id: string; mime: string; bytes: Uint8Array; width: number; height: number }) {
+    const db = mediaDatabase();
+    db.transaction(() => {
+      pruneUnusedMedia(db);
+      db.prepare("INSERT OR IGNORE INTO media_store (id,mime,bytes,size,width,height,created_at) VALUES (?,?,?,?,?,?,?)").run(media.id, media.mime, Buffer.from(media.bytes), media.bytes.byteLength, media.width, media.height, new Date().toISOString());
+    })();
+  },
+  getMedia(id: string) { return mediaDatabase().prepare("SELECT id,mime,bytes,size,width,height FROM media_store WHERE id=?").get(id) as StoredMedia | undefined; },
+  getMediaInfo(id: string) { return mediaDatabase().prepare("SELECT id,mime,size,width,height FROM media_store WHERE id=?").get(id) as Omit<StoredMedia, "bytes"> | undefined; },
+  resetDemoData() { const db = mediaDatabase(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store;"); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); synchronizeAllProductReviewSummaries(); }
 };
 
 export type StorefrontProduct = {

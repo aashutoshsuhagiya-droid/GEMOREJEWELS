@@ -10,8 +10,11 @@ import { jewelryTypeOptions } from "@/lib/jewelry-type";
 import { DIAMOND_SIZES, caratValue, diamondSizeError, isDiamondSizePrice, type DiamondSize, type DiamondSizePrices } from "@/lib/diamond-sizes";
 import { metalChoices, metalError, metalOptions, type MetalChoice, type MetalPrices } from "@/lib/product-options";
 import type { Metal } from "@/data/products";
+import { PRODUCT_IMAGE_SIZE, sizeLabel, sizeVerdict } from "@/lib/site-images";
+import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
 
 const placeholder = "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85";
+const productImageSize = sizeLabel(PRODUCT_IMAGE_SIZE.width, PRODUCT_IMAGE_SIZE.height);
 // The metal the product opens on first, then the others in the order of metalOptions.
 const orderMetals = (first: Metal, metals: Metal[]) => [first, ...metalOptions.map((option) => option.name).filter((name) => name !== first && metals.includes(name))];
 const startingMetals = (initial?: AdminProduct): MetalChoice[] => initial ? metalChoices(initial) : [{ name: "18K Yellow Gold", usdAdjustment: 0 }];
@@ -121,6 +124,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const [view, setView] = useState<"card" | "detail">("card");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
+  const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -224,27 +228,24 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
     });
   }
 
-  function uploadLocalImage(event: ChangeEvent<HTMLInputElement>, index: number) {
+  // The file is resized to the product photo size, stored on the site and the slot is given its address.
+  async function uploadProductImage(event: ChangeEvent<HTMLInputElement>, index: number) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setNotice("Choose a PNG, JPEG, WebP or another image file.");
-      return;
-    }
-    if (file.size > 2_000_000) {
-      setNotice("Local preview images must be 2 MB or smaller.");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => setNotice("That local image could not be read.");
-    reader.onload = () => {
-      if (typeof reader.result !== "string") return;
+    try {
+      setUploadingIndex(index);
+      setNotice(`Uploading ${file.name}…`);
+      const uploaded = await uploadImage(file, PRODUCT_IMAGE_SIZE);
       const currentAlt = images[index]?.alt.trim();
-      updateImage(index, { src: reader.result, alt: currentAlt || file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ") });
-      setNotice(`${file.name} is ready to preview and will be stored with this demo product.`);
-    };
-    reader.readAsDataURL(file);
+      updateImage(index, { src: uploaded.src, alt: currentAlt || file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ") });
+      const verdict = sizeVerdict(uploaded.width, uploaded.height, { ...PRODUCT_IMAGE_SIZE, fit: "cover" });
+      setNotice(`${file.name} is uploaded (${verdict.message.replace(/\.$/, "")}). Save the product to publish it.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "That image could not be uploaded.");
+    } finally {
+      setUploadingIndex(null);
+    }
   }
 
   function toggleCollection(collectionId: string) {
@@ -489,7 +490,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
 
         <section className="rounded-md border border-[#e3e0dc] bg-white p-5">
           <div className="flex flex-wrap items-end justify-between gap-2">
-            <div><h2 className="font-serif text-2xl text-[#253e2b]">Images & badges</h2><p className="mt-1 text-xs text-[#737373]">Add up to 8 square image URLs and choose one primary image.</p></div>
+            <div><h2 className="font-serif text-2xl text-[#253e2b]">Images & badges</h2><p className="mt-1 text-xs text-[#737373]">Add up to 8 square photos and choose one primary image. Upload a file or paste an address.</p></div>
             <button type="button" onClick={() => setImages((current) => [...current, { src: "", alt: "", isPrimary: false }])} disabled={images.length >= 8} className={secondaryButtonClass}>Add image ({images.length}/8)</button>
           </div>
           <div className="mt-4 grid gap-4 md:grid-cols-2">{images.map((image, index) => <div key={index} className="rounded-md border border-[#e3e0dc] p-3">
@@ -502,11 +503,11 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
               </div>
             </div>
             <label className="mt-3 block text-xs font-medium">Image {index + 1} URL<input value={image.src} onChange={(event) => updateImage(index, { src: event.target.value })} className={fieldClass} /></label>
-            <label className="mt-2 block text-xs font-medium">Upload local preview<input type="file" accept="image/*" onChange={(event) => uploadLocalImage(event, index)} className="mt-1 block w-full text-[11px] text-[#737373] file:mr-3 file:rounded-full file:border file:border-[#d4d0cc] file:bg-white file:px-3 file:py-2 file:text-xs file:text-[#253e2b]" /></label>
+            <label className="mt-2 block text-xs font-medium">{uploadingIndex === index ? "Uploading…" : "Upload a photo"}<input type="file" accept={IMAGE_ACCEPT} disabled={uploadingIndex !== null} onChange={(event) => void uploadProductImage(event, index)} className="mt-1 block w-full text-[11px] text-[#737373] file:mr-3 file:rounded-full file:border file:border-[#d4d0cc] file:bg-white file:px-3 file:py-2 file:text-xs file:text-[#253e2b]" /></label>
             <label className="mt-2 block text-xs font-medium">Alt text<input value={image.alt} onChange={(event) => updateImage(index, { alt: event.target.value })} className={fieldClass} /></label>
           </div>)}</div>
           <div className="mt-4 flex items-end gap-2"><label className="min-w-0 flex-1 text-xs font-medium">Hover image URL<input value={hoverImage} onChange={(event) => setHoverImage(event.target.value)} placeholder="Choose a slot above or enter a separate URL" className={fieldClass} /></label>{hoverImage ? <button type="button" onClick={() => setHoverImage("")} className={`${secondaryButtonClass} mb-0.5 shrink-0`}>Clear hover</button> : null}</div>
-          <p className="mt-2 text-[11px] text-[#737373]">Local files are stored as demo data URLs (2 MB maximum). Product cards use the chosen hover image; PDPs show every populated slot.</p>
+          <p className="mt-2 text-[11px] leading-5 text-[#737373]"><strong className="font-semibold text-[#253e2b]">Photo size: {productImageSize}</strong>, JPG, PNG or WebP. Keep the piece in the middle: the product page shows the whole square, and listing cards crop the left and right edges. A larger photo is resized and compressed for you. Product cards use the chosen hover image; PDPs show every populated slot.</p>
           <div className="mt-4 flex flex-wrap gap-2">{["New", "Bestseller", "Sale"].map((value) => <button type="button" key={value} aria-pressed={badges.includes(value)} onClick={() => toggle(badges, value, setBadges)} className={`rounded-full border px-3 py-2 text-xs ${badges.includes(value) ? "border-[#c9a962] bg-[#f8f1df]" : "border-[#d4d0cc]"}`}>{badges.includes(value) ? "✓ " : ""}{value}</button>)}</div>
           <div className="mt-4 grid gap-2">
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={readyToShip} onChange={(event) => setReadyToShip(event.target.checked)} /> Ready-to-ship</label>

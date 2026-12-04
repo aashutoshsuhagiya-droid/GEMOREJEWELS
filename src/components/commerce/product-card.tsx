@@ -8,7 +8,8 @@ import { useCurrency } from "./currency-store";
 import { cardMetalOptions, productHref, productPrice } from "@/lib/product-options";
 import { MetalSwatches } from "./metal-swatches";
 
-const needsUnoptimizedImage = (src: string) => src.startsWith("data:") || src.startsWith("blob:") || !src.startsWith("https://images.unsplash.com/");
+// Next resizes Unsplash placeholders and photos uploaded in the admin (/media/<id>). Any other address is served as it is.
+const needsUnoptimizedImage = (src: string) => !src.startsWith("https://images.unsplash.com/") && !src.startsWith("/media/");
 
 export function ProductCard({ product }: { product: Product }) {
   const { formatMoney } = useCurrency();

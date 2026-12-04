@@ -3953,21 +3953,127 @@ button.video-play-badge:hover {
   color: var(--cullen-forest);
 }
 
-/* Diamond size dropdown, shown instead of the diamond buttons when the admin offers
-   sizes for the product (src/lib/diamond-sizes.ts). The same box as the sort menu and
-   the postcode field. */
-.diamond-size-select {
+/* Product option dropdowns: the diamond size and the ring size
+   (src/components/commerce/option-select.tsx). The button is the same box as the
+   postcode field. The list hangs under it, or above it when there is more room
+   there, and scrolls after six and a half rows. Rows are 44px tall for phones.
+   Keep the row height, the list height and the gap in step with the constants at
+   the top of that file. */
+.option-select {
+  position: relative;
+}
+
+.option-select-trigger {
+  align-items: center;
   background: white;
   border: 1px solid var(--cullen-border);
   border-radius: 10px;
   color: var(--cullen-charcoal);
-  padding: 11px;
+  display: flex;
+  font-size: 13px;
+  gap: 12px;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 0 14px;
+  text-align: left;
+  transition: border-color .2s ease;
   width: 100%;
 }
 
-/* Ring size buttons, shown for rings where the Setting buttons used to be
-   (src/lib/ring-sizes.ts). The label and the size guide link share one row, and
-   seven sizes to a row keep the thirteen sizes on two rows at every width. */
+.option-select-trigger:hover {
+  border-color: var(--cullen-border-dark);
+}
+
+.option-select-trigger[aria-expanded="true"] {
+  border-color: var(--cullen-forest);
+}
+
+.option-select-trigger[aria-invalid="true"] {
+  border-color: #b42318;
+}
+
+.option-select-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.option-select-chevron {
+  flex: none;
+  transition: transform .2s ease;
+}
+
+.option-select-trigger[aria-expanded="true"] .option-select-chevron {
+  transform: rotate(180deg);
+}
+
+.option-select-list {
+  background: white;
+  border: 1px solid var(--cullen-border);
+  border-radius: 10px;
+  box-shadow: 0 14px 34px rgba(28, 25, 23, .12);
+  left: 0;
+  list-style: none;
+  margin: 0;
+  max-height: 288px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  position: absolute;
+  right: 0;
+  scrollbar-width: thin;
+  top: calc(100% + 6px);
+  z-index: 20;
+}
+
+.option-select-list[hidden] {
+  display: none;
+}
+
+.option-select-list.up {
+  bottom: calc(100% + 6px);
+  top: auto;
+}
+
+.option-select-option {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  font-size: 13px;
+  gap: 12px;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 0 14px;
+}
+
+.option-select-option.active {
+  background: var(--cullen-oatmeal);
+}
+
+.option-select-option[aria-selected="true"] {
+  color: var(--cullen-forest);
+  font-weight: 500;
+}
+
+.option-select-check {
+  flex: none;
+}
+
+/* The row and the button text that stand for "nothing chosen". The muted grey is
+   only 4.5:1 on the highlight, so the highlighted row is charcoal. */
+.option-select-value.placeholder,
+.option-select-option.placeholder {
+  color: var(--cullen-muted);
+  font-weight: 400;
+}
+
+.option-select-option.placeholder.active {
+  color: var(--cullen-charcoal);
+}
+
+/* The ring size label and the size guide link share one row above the ring size
+   dropdown (src/lib/ring-sizes.ts). */
 .variant-heading {
   align-items: baseline;
   display: flex;
@@ -3986,15 +4092,6 @@ button.video-play-badge:hover {
   color: var(--cullen-forest);
 }
 
-.ring-size-choices {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 64px));
-}
-
-.ring-size-choices .variant-choice {
-  padding-inline: 0;
-}
-
 /* Darker than --cullen-red, which is only 4.4:1 on the linen page. */
 .ring-size-message {
   color: #b42318;
@@ -4002,7 +4099,7 @@ button.video-play-badge:hover {
   margin: 10px 0 0;
 }
 
-/* Free engraving, under the ring size buttons (src/lib/engraving.ts): a box with one
+/* Free engraving, under the ring size dropdown (src/lib/engraving.ts): a box with one
    checkbox that opens a text field with a character count. The row is 44px tall, so
    the whole label is a comfortable target on phones. */
 .engraving-option {

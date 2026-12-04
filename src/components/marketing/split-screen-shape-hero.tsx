@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ShapeIcon } from "@/components/commerce/shape-selector";
 import { ringImages, type ShapeWithArtwork } from "@/lib/product-options";
+import { imageNeedsUnoptimized } from "@/lib/site-images";
 
 const SHAPES: ShapeWithArtwork[] = [
   "Round", "Oval", "Emerald",
@@ -14,18 +15,21 @@ const SHAPES: ShapeWithArtwork[] = [
 
 const DEFAULT_SHAPE: ShapeWithArtwork = "Pear";
 
-/* Eight of the ring photos are cut-outs on pure white. oval.png is a photo on #F9F9F9,
+/* Eight of the bundled ring photos are cut-outs on pure white. oval.png is a photo on #F9F9F9,
    letterboxed inside its white canvas, so it gets a class that lifts its white point
-   (see .ssh-ring--lift). Empty this list once that file is replaced with a cut-out. */
+   (see .ssh-ring--lift). The lift is for that bundled file only: once the admin uploads
+   another oval photo, it is shown as it is. */
 const OFF_WHITE_PHOTOS: readonly ShapeWithArtwork[] = ["Oval"];
 
 const previewLabel = (shape: ShapeWithArtwork) =>
   `${shape.toUpperCase()} CUT · ${shape === "Round" ? "THE CLASSIC BRILLIANT" : "ON YOUR RING"}`;
 
 /* Hovering or focusing a shape previews its ring; the link itself goes to the filtered
-   collection. The last previewed shape stays selected when the pointer leaves. */
-export function SplitScreenShapeHero() {
+   collection. The last previewed shape stays selected when the pointer leaves.
+   images holds each shape's ring photo as set in Admin → Site images. */
+export function SplitScreenShapeHero({ images = {} }: { images?: Record<string, string> }) {
   const [active, setActive] = useState<ShapeWithArtwork>(DEFAULT_SHAPE);
+  const photo = (shape: ShapeWithArtwork) => images[shape] || ringImages[shape];
 
   return (
     <section className="ssh-section" aria-labelledby="ssh-h">
@@ -44,12 +48,13 @@ export function SplitScreenShapeHero() {
               {SHAPES.map((s) => (
                 <Image
                   key={s}
-                  src={ringImages[s]}
+                  src={photo(s)}
+                  unoptimized={imageNeedsUnoptimized(photo(s))}
                   alt=""
                   fill
                   sizes="(max-width: 767px) 220px, 260px"
                   loading={s === DEFAULT_SHAPE ? "eager" : "lazy"}
-                  className={`ssh-ring${s === active ? " ssh-ring--active" : ""}${OFF_WHITE_PHOTOS.includes(s) ? " ssh-ring--lift" : ""}`}
+                  className={`ssh-ring${s === active ? " ssh-ring--active" : ""}${OFF_WHITE_PHOTOS.includes(s) && photo(s) === ringImages[s] ? " ssh-ring--lift" : ""}`}
                 />
               ))}
             </div>

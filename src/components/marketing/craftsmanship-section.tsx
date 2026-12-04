@@ -1,13 +1,14 @@
 import Image from "next/image";
 import Link from "next/link";
+import { siteImage } from "@/lib/site-image-store";
+import { imageNeedsUnoptimized } from "@/lib/site-images";
 
 // When the production video is provided, drop its URL or local path (e.g. "/videos/production.mp4") in here.
-// While empty, the section shows the ring poster with a "coming soon" play affordance.
+// While empty, the section shows the photo "home.craftsmanship" (Admin → Site images) with a "coming soon" play affordance.
 const productionVideoSrc = "";
 
-const posterSrc = "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1300&q=85";
-
 export function CraftsmanshipSection() {
+  const poster = siteImage("home.craftsmanship");
   return (
     <section className="section section-forest showroom-home">
       <div className="shell showroom-grid">
@@ -35,7 +36,7 @@ export function CraftsmanshipSection() {
             <video className="showroom-video" src={productionVideoSrc} muted loop playsInline autoPlay controls />
           ) : (
             <div className="showroom-video-fallback">
-              <Image src={posterSrc} alt="Hand-crafted diamond engagement ring in the Gemoire atelier" width={1000} height={650} />
+              {poster.src ? <Image src={poster.src} alt={poster.alt} width={1000} height={650} unoptimized={imageNeedsUnoptimized(poster.src)} /> : null}
               <span className="video-coming" aria-hidden="true">
                 <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="1.5">
                   <circle cx="24" cy="24" r="22" />
