@@ -4,6 +4,7 @@ import { adminRepository } from "@/lib/admin-repository";
 import { isJewelryType } from "@/lib/jewelry-type";
 import { diamondSizeError } from "@/lib/diamond-sizes";
 import { metalError } from "@/lib/product-options";
+import { confirmShopPayOrderForAdmin } from "@/lib/shop-pay-server";
 import type { EntityName, RedirectRule } from "@/shared/admin-types";
 
 const entities = new Set<EntityName>([
@@ -136,7 +137,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
     if ((resource === "settings" || body.action === "reset") && session.role !== "Admin") {
       return NextResponse.json({ error: "Admin role required" }, { status: 403 });
     }
-    if (body.action === "mark-paid" && body.id) return NextResponse.json(adminRepository.markOrderPaid(body.id));
+    if (body.action === "mark-paid" && body.id) {
+      // A Shop Pay order is paid only when Shopify says so: the same check as /api/shop-pay/complete.
+      const order = adminRepository.get("orders", body.id);
+      if (order?.shopPay && order.paymentStatus !== "Paid") return NextResponse.json(await confirmShopPayOrderForAdmin(order));
+      return NextResponse.json(adminRepository.markOrderPaid(body.id));
+    }
     if (body.action === "mark-shipped" && body.id) return NextResponse.json(adminRepository.markShipped(body.id));
     if (body.action === "refund" && body.id) return NextResponse.json(adminRepository.refundInvoice(body.id));
     if (body.action === "reset" && session.role === "Admin") {
@@ -155,6 +161,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
         if (body.value.paymentStatus !== existing.paymentStatus) {
           return NextResponse.json({ error: "Use the payment or refund action so linked invoices and customer spend remain consistent." }, { status: 400 });
         }
+        // An edit in the admin never drops the link to the order's Shop Pay payment.
+        if (existing.shopPay) body.value = { ...body.value, shopPay: existing.shopPay };
       }
       const value = entity === "redirects" ? normalizeRedirect(body.value) : body.value;
       return NextResponse.json(adminRepository.upsert(entity, value as never));

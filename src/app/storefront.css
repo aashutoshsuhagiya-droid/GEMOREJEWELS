@@ -4106,6 +4106,36 @@ button.video-play-badge:hover {
   width: 52px;
 }
 
+/* ===== BUY WITH SHOP =====
+   Shopify's Shop Pay button under the Add to cart row (src/components/commerce/shop-pay-button.tsx).
+   Shopify draws it: only its width, height and corner radius can be set, through its three custom
+   properties. It takes the Add to cart button's height and pill shape, and the component sets its width
+   in pixels to the row's. The slot keeps that height while Shopify's script loads, so the page does not
+   jump, and the whole block collapses when the script fails or Shopify removes the button. */
+.shop-pay {
+  margin-top: 12px;
+}
+
+.shop-pay[data-state="gone"] {
+  display: none;
+}
+
+.shop-pay-slot {
+  --shop-pay-button-height: 52px;
+  --shop-pay-button-border-radius: 26px;
+  min-height: 52px;
+}
+
+.shop-pay-status {
+  color: var(--cullen-muted);
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+
+.shop-pay-status:empty {
+  display: none;
+}
+
 /* ===== SHARE THIS PRODUCT =====
    A row under the Add to cart button (src/components/commerce/share-product.tsx):
    a label, then round outlined buttons that copy the product's link or post it.

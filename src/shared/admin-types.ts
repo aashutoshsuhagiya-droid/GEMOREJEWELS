@@ -27,6 +27,9 @@ export type Order = {
   shipping: number; totalAud: number; totalUsd: number; status: OrderStatus; paymentStatus: PaymentStatus; paymentMethod: string;
   createdAt: string; timeline: OrderTimelineEntry[]; craftStage: 0 | 1 | 2 | 3; trackingCode?: string; notes?: string;
   discountCode?: string; discountAmount?: number; baseCurrency?: "USD";
+  // Set on an order paid with the Shop Pay button (src/lib/shop-pay-server.ts): the source identifier of its
+  // Shop Pay session and the receipts Shopify returned for it. Such an order is marked paid only after Shopify confirms.
+  shopPay?: { sourceIdentifier: string; receiptTokens?: string[] };
 };
 export type Customer = { id: string; name: string; email: string; tags: string[]; totalSpent: number; orderCount: number; notes: string; address: string; createdAt: string; vasStatus: "Active" | "None"; baseCurrency?: "USD" };
 export type InvoiceLine = { desc: string; hsn: string; qty: number; rate: number; amount: number };

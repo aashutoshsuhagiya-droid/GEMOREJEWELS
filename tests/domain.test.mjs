@@ -694,6 +694,188 @@ test("an order's subtotal, discount, GST, shipping and total are worked out by o
   assert.doesNotMatch(create, /gstRate \/ 100|\? 0 : 16|sum \+ item\.price \* item\.quantity/, "and works out no amount of its own");
 });
 
+test("Shop Pay is off unless every setting is present and well formed, and never on a temporary database", async () => {
+  const { SHOP_PAY_SDK_URL, publicShopPaySettings, shopPaySettings } = await import("../src/lib/shop-pay.ts");
+  const full = { SHOP_PAY_SHOP_ID: "12345", SHOP_PAY_CLIENT_ID: "0a1b2c3d-4e5f-6789-abcd-ef0123456789", SHOPIFY_STORE_DOMAIN: "gemoire-test.myshopify.com", SHOPIFY_STOREFRONT_PRIVATE_TOKEN: "test-private-0123456789", SHOPIFY_ADMIN_TOKEN: "test-admin-0123456789" };
+  const on = shopPaySettings(full);
+  assert.ok(on, "on with every setting");
+  assert.equal(on.shopId, 12345);
+  assert.equal(on.storefront.kind, "private");
+  assert.equal(on.admin.kind, "token");
+  assert.equal(on.storefrontEndpoint, "https://gemoire-test.myshopify.com/api/2026-10/graphql.json");
+  assert.equal(on.adminEndpoint, "https://gemoire-test.myshopify.com/admin/api/2026-10/graphql.json");
+  assert.equal(on.adminTokenEndpoint, "https://gemoire-test.myshopify.com/admin/oauth/access_token");
+  assert.equal(on.sdkUrl, SHOP_PAY_SDK_URL);
+  assert.equal(on.debug, false);
+  assert.deepEqual(Object.keys(publicShopPaySettings(on)).sort(), ["clientId", "debug", "sdkUrl", "shopId"], "the browser gets the two public ids, never a token");
+  for (const key of Object.keys(full)) assert.equal(shopPaySettings({ ...full, [key]: undefined }), null, `off without ${key}`);
+  for (const [key, value] of [["SHOP_PAY_SHOP_ID", "12a"], ["SHOP_PAY_SHOP_ID", "0"], ["SHOP_PAY_CLIENT_ID", "not-a-uuid"], ["SHOPIFY_STORE_DOMAIN", "gemoire.com"], ["SHOPIFY_STORE_DOMAIN", "https://gemoire-test.myshopify.com"], ["SHOPIFY_STOREFRONT_PRIVATE_TOKEN", "short"], ["SHOPIFY_ADMIN_TOKEN", "has a space in it"], ["SHOPIFY_API_VERSION", "latest"]]) {
+    assert.equal(shopPaySettings({ ...full, [key]: value }), null, `off with ${key}=${value}`);
+  }
+  assert.equal(shopPaySettings({ ...full, SHOPIFY_STOREFRONT_PRIVATE_TOKEN: undefined, SHOPIFY_STOREFRONT_PUBLIC_TOKEN: "test-public-0123456789" })?.storefront.kind, "public");
+  assert.equal(shopPaySettings({ ...full, SHOPIFY_STOREFRONT_PUBLIC_TOKEN: "test-public-0123456789" })?.storefront.kind, "private", "the private Storefront token wins");
+  assert.equal(shopPaySettings({ ...full, SHOPIFY_ADMIN_TOKEN: undefined, SHOPIFY_APP_CLIENT_ID: "test-app-client", SHOPIFY_APP_CLIENT_SECRET: "test-app-secret" })?.admin.kind, "client");
+  assert.equal(shopPaySettings({ ...full, SHOPIFY_ADMIN_TOKEN: undefined, SHOPIFY_APP_CLIENT_ID: "test-app-client" }), null, "an app id without its secret is no Admin access");
+  assert.equal(shopPaySettings({ ...full, VERCEL: "1" }), null, "off on Vercel's temporary database");
+  assert.ok(shopPaySettings({ ...full, VERCEL: "1", GEMOIRE_DATA_DIR: "/mnt/data" }), "on with a durable data directory");
+  const stand = { SHOP_PAY_API_ORIGIN: "http://127.0.0.1:4010", SHOP_PAY_SDK_URL: "http://127.0.0.1:4010/sdk.js", SHOP_PAY_DEBUG: "1" };
+  const local = shopPaySettings({ ...full, ...stand });
+  assert.equal(local?.storefrontEndpoint, "http://127.0.0.1:4010/api/2026-10/graphql.json");
+  assert.equal(local?.adminTokenEndpoint, "http://127.0.0.1:4010/admin/oauth/access_token");
+  assert.equal(local?.sdkUrl, "http://127.0.0.1:4010/sdk.js");
+  assert.equal(local?.debug, true);
+  const deployed = shopPaySettings({ ...full, ...stand, VERCEL: "1", GEMOIRE_DATA_DIR: "/mnt/data" });
+  assert.equal(deployed?.storefrontEndpoint, "https://gemoire-test.myshopify.com/api/2026-10/graphql.json", "a deployed site sends the tokens to Shopify only");
+  assert.equal(deployed?.adminEndpoint, "https://gemoire-test.myshopify.com/admin/api/2026-10/graphql.json");
+  assert.equal(deployed?.sdkUrl, SHOP_PAY_SDK_URL);
+  assert.equal(deployed?.debug, false);
+  assert.equal(shopPaySettings({ ...full, SHOP_PAY_API_ORIGIN: "ftp://127.0.0.1" }), null, "a test origin that is not http(s) turns Shop Pay off instead of falling back");
+});
+
+test("a Shop Pay payment request is the server's quote, in the browser's shape and in the mutation's shape", async () => {
+  const { INSURED_DELIVERY, LINE_ITEM_INPUT_FIELDS, PAYMENT_REQUEST_INPUT_FIELDS, browserPaymentRequest, paymentRequestInput, webImage } = await import("../src/lib/shop-pay.ts");
+  const { orderTotals } = await import("../src/lib/order-totals.ts");
+  const totals = orderTotals({ lines: [{ price: 2831, quantity: 1 }], gstRate: 18, freeShippingThreshold: 26 });
+  const quote = { label: "Kavya Emerald Halo · 1.40ct · Platinum (950) · Solitaire · Ring size 12 (India)", sku: "GM-TEST-1", image: { url: "https://images.unsplash.com/photo-1", alt: "Ring" }, price: totals.subtotal, gst: totals.gstAmount, shipping: totals.shipping };
+  const amount = money => Number(money.amount);
+  const sum = list => list.reduce((total, money) => total + amount(money), 0);
+  const moneyRules = (request, label) => {
+    assert.equal(amount(request.subtotal), sum(request.lineItems.map(item => item.finalLinePrice)), `${label}: the subtotal is the sum of the final line prices`);
+    const shipping = request.totalShippingPrice ? amount(request.totalShippingPrice.finalTotal) : 0;
+    assert.equal(amount(request.total), amount(request.subtotal) - sum((request.discounts ?? []).map(discount => discount.amount)) + shipping + amount(request.totalTax), `${label}: the total is subtotal minus discounts plus shipping plus tax`);
+    const monies = JSON.stringify(request).match(/"amount":"?-?[\d.]+/g) ?? [];
+    assert.ok(monies.length > 4 && monies.every(text => !text.includes("-")), `${label}: no amount is negative`);
+    assert.ok(!/"currencyCode":"(?!USD")/.test(JSON.stringify(request)), `${label}: every amount is in US dollars`);
+  };
+  const opening = browserPaymentRequest(quote, "opening");
+  moneyRules(opening, "opening");
+  assert.deepEqual([opening.deliveryMethods, opening.shippingLines, opening.discountCodes], [[], [], []], "no delivery before an address, no discount codes");
+  assert.equal(opening.total.amount, 3341, "Kavya Emerald Halo in platinum costs what its normal order costs");
+  assert.equal(browserPaymentRequest({ ...quote, shipping: 16 }, "opening").total.amount, 3341, "no shipping in the total before there is an address");
+  assert.deepEqual([opening.presentmentCurrency, opening.locale], ["USD", "en"]);
+  assert.deepEqual(opening.lineItems[0].image, { url: "https://images.unsplash.com/photo-1", alt: "Ring" });
+  const delivery = browserPaymentRequest({ ...quote, shipping: 16 }, "delivery");
+  moneyRules(delivery, "delivery");
+  assert.deepEqual(delivery.deliveryMethods, [{ code: INSURED_DELIVERY.code, label: "Insured delivery", amount: { amount: 16, currencyCode: "USD" }, deliveryExpectationLabel: "Made to order" }], "one method, shipping only");
+  assert.deepEqual(delivery.shippingLines, [{ code: "insured", label: "Insured delivery", amount: { amount: 16, currencyCode: "USD" } }]);
+  assert.equal(delivery.total.amount, 2831 + 510 + 16);
+  const input = paymentRequestInput(quote, "one-time-payment-token");
+  moneyRules(input, "mutation");
+  assert.deepEqual([...PAYMENT_REQUEST_INPUT_FIELDS].sort(), ["discountCodes", "discounts", "lineItems", "locale", "paymentMethod", "presentmentCurrency", "selectedDeliveryMethodType", "shippingLines", "subtotal", "total", "totalShippingPrice", "totalTax"]);
+  assert.deepEqual(Object.keys(input).filter(key => !PAYMENT_REQUEST_INPUT_FIELDS.includes(key)), [], "the mutation's input has no field outside ShopPayPaymentRequestInput");
+  for (const item of input.lineItems) assert.deepEqual(Object.keys(item).filter(key => !LINE_ITEM_INPUT_FIELDS.includes(key)), [], "nor does a line item");
+  assert.equal(input.total.amount, "3341.00", "a Decimal goes to Shopify as a string with two decimals");
+  assert.equal(input.paymentMethod, "one-time-payment-token");
+  assert.equal(input.selectedDeliveryMethodType, "SHIPPING");
+  assert.deepEqual([input.lineItems.length, input.lineItems[0].quantity, input.lineItems[0].requiresShipping, input.lineItems[0].sku], [1, 1, true, "GM-TEST-1"]);
+  assert.equal(paymentRequestInput({ ...quote, price: 0.1 + 0.2, gst: 0, shipping: 0 }, "t").total.amount, "0.30", "amounts are rounded to cents");
+  assert.equal(webImage("data:image/png;base64,AAAA"), undefined, "an uploaded picture is a data: URL and is not sent");
+  assert.equal(webImage("/uploads/ring.jpg"), undefined);
+  assert.equal(webImage("https://images.unsplash.com/photo-1"), "https://images.unsplash.com/photo-1");
+  assert.equal("image" in paymentRequestInput({ ...quote, image: undefined }, "t").lineItems[0], false);
+});
+
+test("a Shop Pay attempt has its own idempotency key, and the customer's details come from the Shop Pay window", async () => {
+  const { contactFromShopPay, isSourceIdentifier, newSourceIdentifier, shopPayIdempotencyKey } = await import("../src/lib/shop-pay.ts");
+  const source = newSourceIdentifier();
+  assert.ok(isSourceIdentifier(source) && source !== newSourceIdentifier(), "a source identifier nobody can guess or repeat");
+  assert.equal(isSourceIdentifier("gm-sp-1' OR '1"), false);
+  const first = await shopPayIdempotencyKey(source, "card-token-1");
+  assert.match(first, /^[0-9a-f]{64}$/);
+  assert.equal(await shopPayIdempotencyKey(source, "card-token-1"), first, "a retry of the same attempt sends the same key");
+  assert.notEqual(await shopPayIdempotencyKey(source, "card-token-2"), first, "another card is another attempt");
+  assert.notEqual(await shopPayIdempotencyKey(newSourceIdentifier(), "card-token-1"), first);
+  assert.ok(!first.includes("card-token-1"), "the key does not carry the payment token");
+  const contact = contactFromShopPay({ email: " Maya.Rao@Example.com ", firstName: "M", lastName: "R" }, { firstName: "Maya", lastName: "Rao", address1: "1 Test Street", city: "Melbourne", provinceCode: "VIC", postalCode: "3000", countryCode: "AU" });
+  assert.deepEqual(contact, { name: "Maya Rao", email: "maya.rao@example.com", address: "1 Test Street, Melbourne, VIC, 3000, AU" });
+  assert.equal(contactFromShopPay({ email: "not an email" }, {}).email, undefined, "no order without an email address");
+});
+
+test("a Shop Pay receipt counts as paid only when Shopify completed it for this session, amount and currency", async () => {
+  const { receiptVerdict, sessionVerdict } = await import("../src/lib/shop-pay.ts");
+  const expected = { sourceIdentifier: "gm-sp-00000000-0000-4000-8000-000000000000", totalUsd: 3341 };
+  const receipt = (state, change = {}) => ({ token: `r-${state}`, sourceIdentifier: expected.sourceIdentifier, processingStatus: { state }, paymentRequest: { total: { amount: "3341.0", currencyCode: "USD" } }, order: { id: "gid://shopify/Order/1", transactions: [{ kind: "AUTHORIZATION", status: "SUCCESS" }] }, ...change });
+  assert.equal(receiptVerdict(receipt("COMPLETED"), expected), "paid");
+  assert.equal(receiptVerdict(receipt("COMPLETED", { order: { id: "o", transactions: [{ kind: "SALE", status: "SUCCESS" }] } }), expected), "paid");
+  for (const state of ["READY", "PROCESSING", "ACTION_REQUIRED", undefined, "SOMETHING_NEW"]) assert.equal(receiptVerdict(receipt(state), expected), "processing", `${state} is not paid`);
+  assert.equal(receiptVerdict(receipt("FAILED"), expected), "failed");
+  assert.equal(receiptVerdict(receipt("COMPLETED", { sourceIdentifier: "gm-sp-another" }), expected), "mismatch", "another session's receipt");
+  assert.equal(receiptVerdict(receipt("COMPLETED", { paymentRequest: { total: { amount: "3340.99", currencyCode: "USD" } } }), expected), "mismatch", "another total");
+  assert.equal(receiptVerdict(receipt("COMPLETED", { paymentRequest: { total: { amount: "3341.00", currencyCode: "INR" } } }), expected), "mismatch", "another currency");
+  assert.equal(receiptVerdict(receipt("COMPLETED", { paymentRequest: null }), expected), "mismatch");
+  assert.equal(receiptVerdict(receipt("COMPLETED", { order: null }), expected), "processing", "Shopify's order is not there yet");
+  assert.equal(receiptVerdict(receipt("COMPLETED", { order: { id: "o", transactions: [{ kind: "AUTHORIZATION", status: "FAILURE" }] } }), expected), "processing", "no successful transaction yet");
+  assert.equal(receiptVerdict(receipt("COMPLETED", { order: { id: "o", transactions: [{ kind: "VOID", status: "SUCCESS" }] } }), expected), "processing");
+  assert.equal(sessionVerdict([], expected), "none");
+  assert.equal(sessionVerdict([receipt("FAILED"), receipt("FAILED")], expected), "failed");
+  assert.equal(sessionVerdict([receipt("FAILED"), receipt("COMPLETED")], expected), "paid", "a declined card, then a good one");
+  assert.equal(sessionVerdict([receipt("FAILED"), receipt("PROCESSING")], expected), "processing");
+  assert.equal(sessionVerdict([receipt("PROCESSING"), receipt("COMPLETED", { paymentRequest: { total: { amount: "1", currencyCode: "USD" } } })], expected), "mismatch");
+});
+
+test("a Shop Pay order costs what a normal order costs, starts Pending, and is paid or cancelled only on Shopify's word", () => {
+  const server = read("src/lib/shop-pay-server.ts");
+  const adminRoute = read("src/app/api/admin/[resource]/route.ts");
+  assert.match(repository, /function shopPayTotals\(price: number, settings: StoreSettings\) \{\s*return orderTotals\(\{ lines: \[\{ price, quantity: 1 \}\], gstRate: settings\.billing\.gstRate, freeShippingThreshold: settings\.freeShippingThreshold \}\);/, "the totals function the normal checkout uses");
+  const place = repository.slice(repository.indexOf("placeShopPayOrder("), repository.indexOf("cancelShopPayOrder("));
+  assert.match(place, /selectStorefrontProducts\(\[\{ \.\.\.session\.selection, quantity: 1 \}\]\)/, "the stored selection, checked and priced like a bag line");
+  assert.match(place, /shopPayTotals\(line\.price, settings\)/);
+  assert.doesNotMatch(place, /gstRate \/ 100|\? 0 : 16|paymentEnabled/, "no arithmetic of its own, and Pending whatever the mock gateway's switch says");
+  assert.match(place, /status: "Pending", paymentStatus: "Pending", paymentMethod: SHOP_PAY_PAYMENT_METHOD,/);
+  assert.match(place, /if \(session\.orderId\) \{[\s\S]*?return \{ order: existing, product, created: false \};/, "a second card in the same session uses the same order");
+  assert.match(repository, /priceShopPaySelection\(selection: ShopPaySelection\): ShopPayPriced \{\s*const \[line\] = selectStorefrontProducts\(\[\{ \.\.\.selection, quantity: 1 \}\]\);\s*return \{ product: line\.product, price: line\.price, variant: line\.variant, totals: shopPayTotals\(line\.price, currentSettings\(\)\) \};/);
+  assert.match(server, /price: totals\.subtotal,\s*gst: totals\.gstAmount,\s*shipping: totals\.shipping,/, "the quote is the server's totals");
+  assert.doesNotMatch(server, /body\.(?:price|total|amount|usdPrice|subtotal|paymentRequest)\b/, "no amount, and no payment request, from the browser");
+  assert.match(server, /idempotencyKey: await shopPayIdempotencyKey\(session\.id, paymentMethod\), orderName: order\.code/, "the key from the session and the payment token, the order's code as its name");
+  assert.ok(server.indexOf("placeShopPayOrder(") < server.indexOf("submitShopPaySession(shopifyFetch"), "the order exists before any money moves");
+  assert.match(server, /if \(result && "receipt" in result\) return accepted\(result\.receipt\.token\);/, "no errors back to the window once Shopify returned a receipt");
+  assert.match(server, /SUBMITTED_BEFORE_CODES\.includes\(code\)/, "a key or session already used is checked against Shopify before it counts as refused");
+  assert.equal(server.split("confirmShopPayOrderPaid(").length - 1, 1);
+  assert.match(server, /const verdict = sessionVerdict\(receipts, expected\);\s*if \(verdict === "paid"\) \{/, "paid only on the receipt verdict");
+  assert.match(server, /if \(verdict !== "failed"\) return \{ body: \{ cancelled: false/, "nothing is cancelled while a receipt is completed, processing, ready or waiting for the customer");
+  assert.match(repository, /cancelShopPayOrder\(orderId: string\) \{[\s\S]*?if \(!order\?\.shopPay \|\| order\.paymentStatus !== "Pending" \|\| order\.status === "Cancelled"\) return \{ cancelled: false \};[\s\S]*?stock: product\.stock \+ item\.qty[\s\S]*?orderCount: Math\.max\(0, customer\.orderCount - 1\)/, "a cancel puts the stock and the order count back and never touches a paid order");
+  assert.match(repository, /if \(order\.shopPay && order\.paymentStatus !== "Paid" && !options\.shopPayConfirmed\) throw new Error/, "markOrderPaid refuses an unconfirmed Shop Pay order");
+  assert.match(adminRoute, /if \(order\?\.shopPay && order\.paymentStatus !== "Paid"\) return NextResponse\.json\(await confirmShopPayOrderForAdmin\(order\)\);/, "the admin's mark paid asks Shopify for a Shop Pay order");
+  assert.match(adminRoute, /if \(existing\.shopPay\) body\.value = \{ \.\.\.body\.value, shopPay: existing\.shopPay \};/);
+});
+
+test("Shop Pay keeps its tokens on the server and out of the log, and the product page is as it was while it is off", () => {
+  const lib = read("src/lib/shop-pay.ts");
+  const server = read("src/lib/shop-pay-server.ts");
+  const button = read("src/components/commerce/shop-pay-button.tsx");
+  const page = read("src/app/products/[slug]/page.tsx");
+  const detail = read("src/components/commerce/product-detail.tsx");
+  const routes = ["session", "quote", "submit", "complete", "cancel"].map(action => [action, read(`src/app/api/shop-pay/${action}/route.ts`)]);
+  for (const source of [lib, server, button, page, detail, ...routes.map(([, route]) => route)]) assert.doesNotMatch(source, /NEXT_PUBLIC_/, "no Shop Pay setting is read from a NEXT_PUBLIC_ variable");
+  assert.doesNotMatch(lib.replace(/^\/\/.*$/gm, ""), /^import /m, "no runtime imports, so these tests can load it");
+  for (const [action, route] of routes) {
+    assert.match(route, new RegExp(`return handleShopPayRoute\\("${action}", request\\);`));
+    assert.doesNotMatch(route, /console\./);
+  }
+  assert.match(server, /const settings = shopPaySettings\(process\.env\);\s*if \(!settings\) return NextResponse\.json\(\{ error: "Not found" \}, \{ status: 404 \}\);/, "every route answers 404 while Shop Pay is off");
+  assert.doesNotMatch(lib, /console\./);
+  assert.equal(server.split("console.").length - 1, 1, "one place writes to the log");
+  assert.match(server, /function logShopPayProblem\(message: string, detail: \{ sourceIdentifier\?: string; orderCode\?: string; state\?: string \} = \{\}\) \{\s*console\.error\(/);
+  for (const call of server.match(/logShopPayProblem\([^\n]*/g).slice(1)) assert.doesNotMatch(call, /token|secret|paymentMethod|idempotencyKey|settings\./i, `nothing secret in ${call.slice(0, 60)}`);
+  assert.match(lib, /const safeText = \(value: unknown\) => String\(value \?\? ""\)\.replace\(\/\(\?=\[A-Za-z_\+\/=-\]\*\\d\)\[A-Za-z0-9_\+\/=-\]\{24,\}\/g, "\[masked\]"\)/, "Shopify's messages are masked before they can reach a log");
+  assert.match(repository, /const SHOP_PAY_SESSIONS = "shopPaySessions";/);
+  assert.doesNotMatch(types, /"shopPaySessions"/, "sessions are not an EntityName, so the admin's generic routes cannot reach them");
+  assert.match(button, /^import type \{ ShopPayPublicSettings, ShopPaySelection \} from "@\/lib\/shop-pay";$/m, "the button imports types only");
+  assert.doesNotMatch(button, /shop-pay-server|admin-repository/);
+  assert.match(button, /createButton\(\{ buyWith: true \}\)\.render\(`#\$\{slotId\}`\)/, "the only Shop Pay button is the one Shopify's script draws");
+  assert.doesNotMatch(button, /#5a31f4|shop-logo|>Buy with Shop</i, "no look-alike button and no Shop logo of our own");
+  assert.match(button, /discountCodeField: false/);
+  assert.match(button, /AbortSignal\.timeout\(12_000\)/, "every event is answered inside Shop Pay's 15 seconds");
+  assert.match(page, /const shopPay = shopPayForProductPage\(slug, initialMetal\);/);
+  assert.match(page, /<ProductDetail [^>]*shopPay=\{shopPay\}\/>/);
+  assert.match(server, /export function shopPayForProductPage\(slug: string, metal\?: Metal\) \{\s*const settings = shopPaySettings\(process\.env\);\s*if \(!settings\) return undefined;/, "nothing goes to the page while Shop Pay is off");
+  assert.match(detail, /\{saved \? "♥" : "♡"\}<\/button><\/div>\{shopPay \? <ShopPayButton settings=\{shopPay\.settings\} openingRequest=\{shopPay\.openingRequest\} selection=\{shopPaySelection\} blockedReason=\{shopPayBlocked\}\/> : null\}<ShareProduct /, "straight under the Add to cart row, before the share row, and nothing at all while it is off");
+  assert.match(detail, /const shopPayBlocked = isRing && !ringSize \? "[^"]+" : engravingProblem \? /, "off for the two reasons Add to cart stops");
+  const css = storefrontCss.replace(/\r\n/g, "\n");
+  assert.match(css, /\.shop-pay\[data-state="gone"\] \{\n  display: none;\n\}/, "no gap when Shopify removes the button");
+  assert.match(css, /\.shop-pay-slot \{\n  --shop-pay-button-height: 52px;\n  --shop-pay-button-border-radius: 26px;\n  min-height: 52px;\n\}/, "the Add to cart button's height and shape, reserved while the script loads");
+});
+
 test("payment, shipping and refund mutations keep linked records in sync", () => {
   const adminRoute = read("src/app/api/admin/[resource]/route.ts");
   assert.match(repository, /markOrderPaid/, "paid-order mutation is missing");

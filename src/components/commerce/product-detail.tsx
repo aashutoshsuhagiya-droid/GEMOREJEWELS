@@ -11,6 +11,7 @@ import { useCart } from "./cart-store";
 import { CraftTracker } from "./craft-tracker";
 import { MetalSwatches } from "./metal-swatches";
 import { ShareProduct } from "./share-product";
+import { ShopPayButton, type ShopPayButtonProps } from "./shop-pay-button";
 import { caratChoices, metalOption, metalOptions, productPrice, purityLabels, type MetalPurity } from "@/lib/product-options";
 import { useCurrency } from "./currency-store";
 
@@ -21,7 +22,8 @@ function RichProductCopy({ value }: { value: string }) {
   return <div className="product-rich-copy" dangerouslySetInnerHTML={{ __html: sanitizeLimitedRichText(value) }}/>
 }
 
-export function ProductDetail({ product, initialMetal }: { product: Product; initialMetal?: Metal }) {
+// shopPay is set by the page only when Shop Pay is fully set up (src/lib/shop-pay-server.ts).
+export function ProductDetail({ product, initialMetal, shopPay }: { product: Product; initialMetal?: Metal; shopPay?: Pick<ShopPayButtonProps, "settings" | "openingRequest"> }) {
   const { addItem } = useCart();
   const { formatMoney } = useCurrency();
   const [metal, setMetal] = useState<Metal>(initialMetal && product.metals.some(choice => choice.name === initialMetal) ? initialMetal : product.metal);
@@ -81,6 +83,10 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
     addItem({ ...product, usdPrice: adjusted, metal, carat, ringSize, engraving: isRing && engrave ? normalizeEngraving(engraving) : undefined });
   }
 
+  // Buy with Shop buys this piece as chosen, quantity one, and is off for the same two reasons addToBag stops.
+  const shopPaySelection = useMemo(() => ({ slug: product.slug, metal, carat, ringSize, engraving: isRing && engrave ? normalizeEngraving(engraving) : undefined }), [product.slug, metal, carat, ringSize, isRing, engrave, engraving]);
+  const shopPayBlocked = isRing && !ringSize ? "Choose a ring size to buy with Shop Pay." : engravingProblem ? `The engraving cannot be made yet: ${engravingProblem}` : null;
+
   return <>
     <main className="shell pdp-grid">
       <section className="pdp-gallery" aria-label={`${product.name} image gallery`}>
@@ -101,7 +107,7 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
         {product.diamondSizes ? <div className="variant-block"><label htmlFor={sizeSelectId}>Diamond size</label><select id={sizeSelectId} className="diamond-size-select" value={carat} onChange={event => setCarat(event.target.value)}>{product.diamondSizes.map(size => <option value={size.carat} key={size.carat}>{size.carat}</option>)}</select></div> : <div className="variant-block"><span>Diamond</span><div className="variant-choices">{caratChoices(product).map(option => <button type="button" className={`variant-choice ${carat === option ? "active" : ""}`} onClick={() => setCarat(option)} key={option}>{option} · {option === "2.00ct" ? "VVS1" : product.clarity}</button>)}</div></div>}
         {isRing ? <div className="variant-block" role="group" aria-labelledby={ringSizeLabelId} ref={ringSizeGroup}><div className="variant-heading"><span id={ringSizeLabelId}>Ring size (India){ringSize ? ` — ${ringSize}` : null}</span><Link href="/ring-sizing">Size guide</Link></div><div className="variant-choices ring-size-choices">{RING_SIZES.map(size => <button type="button" className={`variant-choice ${ringSize === size ? "active" : ""}`} aria-pressed={ringSize === size} onClick={() => { setRingSize(size); setRingSizeMissing(false); }} key={size}>{size}</button>)}</div>{ringSizeMissing ? <p className="ring-size-message" role="alert">Choose a ring size to add this ring to your bag.</p> : null}</div> : null}
         {isRing ? <div className="engraving-option"><label className="engraving-toggle"><input type="checkbox" checked={engrave} onChange={event => { setEngrave(event.target.checked); setEngravingTried(false); }}/>Add engraving (free)</label>{engrave ? <div className="engraving-field"><label className="sr-only" htmlFor={engravingId}>Engraving message</label><input id={engravingId} ref={engravingInput} type="text" value={engraving} maxLength={ENGRAVING_MAX_LENGTH} onChange={event => setEngraving(event.target.value)} placeholder="Enter your engraving message" autoComplete="off" spellCheck={false} aria-invalid={Boolean(engravingMessage)} aria-describedby={engravingMessage ? `${engravingId}-count ${engravingId}-message` : `${engravingId}-count`}/><div className="engraving-meta">{engravingMessage ? <p className="engraving-message" id={`${engravingId}-message`} role="alert">{engravingMessage}</p> : null}<span className="engraving-count" id={`${engravingId}-count`}>{engraving.length} / {ENGRAVING_MAX_LENGTH}</span></div></div> : null}</div> : null}
-        <div className="pdp-buttons"><button type="button" className="button" onClick={addToBag}>Add to cart</button><button type="button" className={`heart-large ${saved ? "saved" : ""}`} aria-label={saved ? `Remove ${product.name} from saved items` : `Save ${product.name} for later`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}>{saved ? "♥" : "♡"}</button></div><ShareProduct slug={product.slug} name={product.name} image={gallery[0]?.src}/>        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
+        <div className="pdp-buttons"><button type="button" className="button" onClick={addToBag}>Add to cart</button><button type="button" className={`heart-large ${saved ? "saved" : ""}`} aria-label={saved ? `Remove ${product.name} from saved items` : `Save ${product.name} for later`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}>{saved ? "♥" : "♡"}</button></div>{shopPay ? <ShopPayButton settings={shopPay.settings} openingRequest={shopPay.openingRequest} selection={shopPaySelection} blockedReason={shopPayBlocked}/> : null}<ShareProduct slug={product.slug} name={product.name} image={gallery[0]?.src}/>        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
         <div className="detail-accordions">
           <details open><summary>Product Description</summary><RichProductCopy value={product.description}/></details>
           <details><summary>Product Specifications</summary><div className="details-table"><span>Setting</span><b>{product.setting}</b><span>Diamond</span><b>{carat} {product.shape}</b><span>Clarity / colour</span><b>{product.clarity} / {product.color || "E"}</b><span>Metal</span><b>{metal}</b></div></details>
