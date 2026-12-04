@@ -4106,6 +4106,104 @@ button.video-play-badge:hover {
   width: 52px;
 }
 
+/* ===== SHARE THIS PRODUCT =====
+   A row under the Add to cart button (src/components/commerce/share-product.tsx):
+   a label, then round outlined buttons that copy the product's link or post it.
+   A button is 36px with a 44px touch area, and the buttons are 8px apart, so the
+   touch areas meet and never overlap. The buttons drop under the label when the
+   column is too narrow for both. */
+.share-product {
+  align-items: center;
+  background: white;
+  border: 1px solid var(--cullen-border);
+  border-radius: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 14px;
+  padding: 10px 14px;
+}
+
+.share-product-label {
+  color: var(--cullen-muted);
+  font-size: 12px;
+}
+
+.share-product-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.share-product-button {
+  align-items: center;
+  background: white;
+  border: 1px solid var(--cullen-border);
+  border-radius: 50%;
+  color: var(--cullen-charcoal);
+  display: flex;
+  height: 36px;
+  justify-content: center;
+  padding: 0;
+  position: relative;
+  transition: border-color .3s ease, color .3s ease;
+  width: 36px;
+}
+
+.share-product-button::after {
+  border-radius: 50%;
+  content: "";
+  inset: -5px;
+  position: absolute;
+}
+
+/* The site's focus ring squares the corners of whatever it is on. */
+.share-product-button:focus-visible {
+  border-radius: 50%;
+}
+
+.share-product-button:hover,
+.share-product-button.copied {
+  border-color: var(--cullen-forest);
+  color: var(--cullen-forest);
+}
+
+/* "Link copied", in a small dark tag under the copy button. It floats over the row's
+   bottom padding and the gap below the row, so nothing on the page moves. */
+.share-product-copy {
+  position: relative;
+}
+
+.share-product-status {
+  background: var(--cullen-charcoal);
+  border-radius: 6px;
+  color: white;
+  font-size: 11px;
+  left: 0;
+  line-height: 1;
+  padding: 6px 8px;
+  pointer-events: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  white-space: nowrap;
+  z-index: 2;
+}
+
+.share-product-status:empty {
+  display: none;
+}
+
+/* Six 36px buttons and their gaps are 256px. A 320px phone leaves the row 250px
+   with the usual padding, so there it gets less. */
+@media (max-width: 359px) {
+  .share-product {
+    padding-inline: 10px;
+  }
+}
+
 .delivery-estimator {
   background: var(--cullen-oatmeal);
   display: grid;

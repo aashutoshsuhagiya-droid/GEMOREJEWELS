@@ -689,6 +689,66 @@ test("payment, shipping and refund mutations keep linked records in sync", () =>
   assert.match(adminRoute, /Use the payment or refund action/, "generic order writes must not bypass invoice invariants");
 });
 
+test("a shared product link is the product's own address, and each share button opens the right place with it", async () => {
+  const { productShareTitle, productShareUrl, shareTargets } = await import("../src/lib/share-links.ts");
+  assert.equal(productShareUrl("https://gemoire.example/", "kavya-emerald-halo"), "https://gemoire.example/products/kavya-emerald-halo", "no doubled slash and no query");
+  assert.equal(productShareUrl("http://localhost:3000", "a b&c"), "http://localhost:3000/products/a%20b%26c");
+  assert.equal(productShareTitle("Kavya Emerald Halo"), "Kavya Emerald Halo from GEMOIRE");
+  const url = "https://gemoire.example/products/kavya-emerald-halo";
+  const title = "Kavya & Co Halo from GEMOIRE";
+  const targets = shareTargets({ url, title, image: "https://images.unsplash.com/photo-1?w=900&q=80" });
+  assert.deepEqual(targets.map(target => target.id), ["whatsapp", "facebook", "linkedin", "pinterest"], "the order of the buttons; Instagram cannot take a link from a website");
+  const byId = Object.fromEntries(targets.map(target => [target.id, new URL(target.href)]));
+  assert.equal(byId.whatsapp.origin + byId.whatsapp.pathname, "https://wa.me/");
+  assert.equal(byId.whatsapp.searchParams.get("text"), `${title} ${url}`, "the name, then the link, survive the encoding");
+  assert.equal(byId.facebook.origin + byId.facebook.pathname, "https://www.facebook.com/sharer/sharer.php");
+  assert.equal(byId.facebook.searchParams.get("u"), url);
+  assert.equal(byId.linkedin.origin + byId.linkedin.pathname, "https://www.linkedin.com/sharing/share-offsite/");
+  assert.equal(byId.linkedin.searchParams.get("url"), url);
+  assert.equal(byId.pinterest.origin + byId.pinterest.pathname, "https://www.pinterest.com/pin/create/button/");
+  assert.equal(byId.pinterest.searchParams.get("url"), url);
+  assert.equal(byId.pinterest.searchParams.get("media"), "https://images.unsplash.com/photo-1?w=900&q=80");
+  assert.equal(byId.pinterest.searchParams.get("description"), title);
+  for (const target of targets) assert.doesNotMatch(target.href, /[ &]Co |&q=80/, `${target.id}: the name and the picture address are encoded, not pasted in`);
+  for (const image of [undefined, "", "data:image/png;base64,AAAA", "/uploads/ring.jpg"]) {
+    const pinterest = new URL(shareTargets({ url, title, image }).at(-1).href);
+    assert.equal(pinterest.searchParams.has("media"), false, `no picture is sent for ${image}`);
+    assert.equal(pinterest.searchParams.get("description"), title);
+  }
+});
+
+test("the product page has a Share this product row between the Add to cart button and the delivery estimator", () => {
+  const detail = read("src/components/commerce/product-detail.tsx");
+  const share = read("src/components/commerce/share-product.tsx");
+  assert.match(detail, /aria-pressed=\{saved\}[^\n]*<\/button><\/div>[^\n]*<ShareProduct slug=\{product\.slug\} name=\{product\.name\} image=\{gallery\[0\]\?\.src\}\/>\s*<div className="delivery-estimator">/, "after the Add to cart row, before the delivery estimator");
+  assert.equal(detail.split("<ShareProduct ").length - 1, 1);
+  assert.match(share, /<span className="share-product-label" id=\{labelId\}>Share this product:<\/span>/);
+  assert.match(share, /<ul className="share-product-list" aria-labelledby=\{labelId\}>/);
+  assert.match(share, /aria-label="Copy link" title="Copy link" onClick=\{copyLink\}/);
+  assert.match(share, /await navigator\.clipboard\.writeText\(url\); copied = true; \} catch \{ copied = copyWithSelection\(url\); \}/, "a page that is not on https still copies");
+  assert.match(share, /shareTargets\(\{ url, title, image \}\)\.map\(target => <li key=\{target\.id\}><a className="share-product-button" href=\{target\.href\} target="_blank" rel="noopener noreferrer" aria-label=\{`Share on \$\{target\.label\}`\}/, "real links that open in a new tab and hand the new page no window.opener");
+  assert.match(share, /useState\(SITE_ORIGIN\)/);
+  assert.match(share, /setOrigin\(window\.location\.origin\);/, "the address the shopper is on, not only the configured one");
+  assert.match(share, /\{canShare \? <li><button type="button" className="share-product-button" aria-label="More ways to share"/, "the device's share sheet only where the browser has one");
+  assert.match(share, /void navigator\.share\(\{ title, text: title, url \}\)\.catch\(\(\) => undefined\);/, "closing the share sheet is not an error");
+  assert.match(share, /<li className="share-product-copy"><button [^\n]*<\/button><span className="share-product-status" role="status">\{copyState === "copied" \? "Link copied" : copyState === "failed" \? "Could not copy the link" : ""\}<\/span><\/li>/, "the message hangs from the copy button");
+  const css = storefrontCss.replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = selector => {
+    const found = css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`));
+    assert.ok(found, `missing ${selector}`);
+    return found[1];
+  };
+  for (const declaration of ["display: flex;", "flex-wrap: wrap;", "margin-top: 14px;"]) assert.ok(rule(".share-product").includes(declaration), `.share-product needs ${declaration}`);
+  for (const declaration of ["border-radius: 50%;", "height: 36px;", "width: 36px;", "position: relative;"]) assert.ok(rule(".share-product-button").includes(declaration), `.share-product-button needs ${declaration}`);
+  assert.match(rule(".share-product-button::after"), /inset: -5px;/, "a 44px touch area round the 36px button");
+  assert.match(rule(".share-product-list"), /gap: 8px;/, "8px apart, so the 44px touch areas meet and do not overlap");
+  assert.match(rule(".share-product-button:focus-visible"), /border-radius: 50%;/, "the focus ring stays round");
+  assert.match(rule(".share-product-copy"), /position: relative;/);
+  for (const declaration of ["position: absolute;", "top: calc(100% + 6px);", "left: 0;", "white-space: nowrap;", "pointer-events: none;"]) assert.ok(rule(".share-product-status").includes(declaration), `.share-product-status needs ${declaration}: the message floats, so the page does not move`);
+  assert.match(rule(".share-product-status:empty"), /display: none;/);
+  assert.match(css, /@media \(max-width: 359px\) \{\n  \.share-product \{\n    padding-inline: 10px;\n  \}\n\}/, "six buttons and their gaps are 256px, and a 320px phone leaves 250px with the usual padding");
+});
+
 test("authentication uses a protected httpOnly session cookie", () => {
   const authRoute = read("src/app/api/auth/login/route.ts");
   const middleware = read("middleware.ts");
