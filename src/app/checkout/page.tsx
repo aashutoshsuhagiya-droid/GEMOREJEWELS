@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { CraftTracker } from "@/components/commerce/craft-tracker";
 import { useCart } from "@/components/commerce/cart-store";
 import { useCurrency } from "@/components/commerce/currency-store";
+import { markWelcomeCodeUsedIfItIs } from "@/components/marketing/welcome-offer-storage";
 
 type Receipt = { orderCode: string; paymentStatus: "Paid" | "Pending"; invoiceNumber?: string };
 type FormValues = { email: string; firstName: string; lastName: string; address: string; city: string; postcode: string };
@@ -56,6 +57,8 @@ export default function CheckoutPage() {
       const result = await response.json() as { error?: string; paymentRequired?: boolean; order?: { code: string; paymentStatus: "Paid" | "Pending" }; invoice?: { number: string } };
       if (!response.ok || !result.order) throw new Error(result.error || "We could not create this mock order.");
       if (result.order.paymentStatus === "Paid" && !result.invoice) throw new Error("The paid order was created without its invoice. Please contact client care.");
+      // An order placed with the welcome offer code spends it: this browser stops applying it.
+      markWelcomeCodeUsedIfItIs(promotion?.code);
       clear();
       setReceipt({ orderCode: result.order.code, paymentStatus: result.order.paymentStatus, invoiceNumber: result.invoice?.number });
     } catch (error) {

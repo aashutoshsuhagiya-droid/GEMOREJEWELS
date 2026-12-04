@@ -1027,6 +1027,81 @@ test("the browser remembers where a visitor is in the welcome offer, and the pop
   assert.equal(welcomeOfferAllowedOn(null), false);
 });
 
+test("the welcome offer code reaches a visitor only in answer to an email, and the bag applies it by itself", async () => {
+  const { SCRATCH_LINE_WIDTH, SCRATCH_UNLOCK_SHARE, WELCOME_EARLIEST_OPEN_MS, WELCOME_SOURCE } = await import("../src/lib/welcome-offer.ts");
+  assert.equal(SCRATCH_UNLOCK_SHARE, 0.4);
+  assert.equal(SCRATCH_LINE_WIDTH, 48);
+  assert.equal(WELCOME_EARLIEST_OPEN_MS, 5000);
+  assert.equal(WELCOME_SOURCE, "Welcome offer");
+
+  const layout = read("src/app/layout.tsx");
+  const popup = read("src/components/marketing/welcome-offer.tsx");
+  const storage = read("src/components/marketing/welcome-offer-storage.ts");
+  const route = read("src/app/api/storefront/welcome-offer/route.ts");
+  const adminRoute = read("src/app/api/admin/[resource]/route.ts");
+  const cartStore = read("src/components/commerce/cart-store.tsx");
+  const cartDrawer = read("src/components/commerce/cart-drawer.tsx");
+  const checkout = read("src/app/checkout/page.tsx");
+  const sidebar = read("src/components/admin/sidebar.tsx");
+  const newsletter = read("src/components/admin/repository-marketing-content.tsx");
+
+  // The popup is inside CartProvider, and is handed the words and the size of the offer only.
+  assert.match(layout, /<CartProvider>.*<Footer \/><WelcomeOffer config=\{welcomeOffer\} picture=\{welcomePicture\}\/><\/CartProvider>/);
+  assert.match(layout, /const welcomeOffer = welcome\.live && welcome\.discount \? welcomeOfferConfig\(welcome\.settings, welcome\.discount\) : null;/, "nothing is passed while the offer is not live");
+  assert.doesNotMatch(layout, /discount\.code|discountId/, "the code and the discount's id never reach the page's HTML");
+
+  // The storefront route answers a POST only, and gives the code after the email passed and the offer is live.
+  assert.doesNotMatch(route, /export (?:async )?function (?:GET|PUT|PATCH|DELETE)\b/, "there is no way to read the code without posting an email");
+  assert.match(route, /export async function POST\(/);
+  assert.match(route, /export const dynamic = "force-dynamic";/);
+  const emailCheck = route.indexOf("isValidEmail(email)");
+  const liveCheck = route.indexOf("if (!live || !discount)");
+  const answer = route.indexOf("code: discount.code");
+  assert.ok(emailCheck > 0 && emailCheck < liveCheck && liveCheck < answer, "email first, then live, then the code");
+  assert.match(route, /\{ error: "This offer has ended\." \}, \{ status: 409 \}/);
+  assert.match(route, /source: WELCOME_SOURCE/);
+  assert.match(route, /if \(!subscriber\.phone\) adminRepository\.upsert\("subscribers", \{ \.\.\.subscriber, phone: body\.phone \}\)/, "a number already on the record is kept");
+  assert.match(types, /export type Subscriber = \{[^}]*\bphone\?: string\b[^}]*\};/, "Subscriber has phone?");
+
+  // The admin's settings need a session, and cannot be switched on without a code that works.
+  assert.match(adminRoute, /if \(resource === "welcome-offer"\) return NextResponse\.json\(welcomeOfferAnswer\(\)\);/);
+  assert.match(adminRoute, /if \(welcomeOffer\.enabled && !\(discount && discountIsUsable\(discount\)\)\)/);
+  assert.match(adminRoute, /Choose an active discount code before switching the offer on\./);
+  assert.match(sidebar, /\{ label: "Newsletter", href: "\/admin\/newsletter", icon: "mail" \}, \{ label: "Welcome offer", href: "\/admin\/welcome-offer", icon: "spark" \}/);
+  assert.match(newsletter, /\["Email", "Phone", "Added", "Source", "Status"\]/, "the CSV has the phone after the email");
+
+  // The popup renders nothing until it has read storage, keeps off the admin and checkout, and a preview saves nothing.
+  assert.match(popup, /if \(!ready \|\| !allowed \|\| !active\) return null;/);
+  assert.match(popup, /const allowed = welcomeOfferAllowedOn\(pathname\);/);
+  assert.match(popup, /if \(!isPreview\.current\) writeWelcomeVisitor\(next\);/);
+  assert.match(popup, /role="dialog" aria-modal="true" aria-labelledby=\{headingId\}/);
+  assert.match(popup, /useDialogFocus\(panelRef, close, showDialog\)/);
+  assert.match(popup, /Or reveal it for me/, "the card can be revealed without scratching");
+  assert.doesNotMatch(popup, /luck/i, "everyone gets the same offer, so nothing suggests a draw");
+  assert.match(storage, /window\.dispatchEvent\(new Event\(WELCOME_EVENT\)\)/, "the bag hears a claim made on the same page");
+  assert.doesNotMatch(storage, /email|phone/i, "no email and no phone number is kept in the browser");
+
+  // The bag applies the claimed code through the same route as a typed code, once per bag, and stops when it is over.
+  assert.match(cartStore, /const code = claimedWelcomeCode\(\);/);
+  assert.match(cartStore, /fetch\("\/api\/discounts\/validate"/);
+  assert.match(cartStore, /if \(lastAttempt\.current === attempt\) return;/);
+  assert.match(cartStore, /if \(!items\.length \|\| promotion\) return;/, "a code that is applied stays");
+  assert.match(cartStore, /response\.status === 404 \|\| response\.status === 410 \|\| response\.status === 409\) \{ markWelcomeCodeUsed\(\); return; \}/);
+  assert.match(cartStore, /bagRef\.current !== bag \|\| promotionRef\.current\) return;/, "a late answer is ignored");
+  assert.match(cartDrawer, /Discount · \{promotion\.code\}/);
+  assert.match(checkout, /markWelcomeCodeUsedIfItIs\(promotion\?\.code\);\s+clear\(\);/, "an order placed with the code spends it");
+
+  // The styles are literal-pixel media queries, above the bag drawer, with nothing moving under reduced motion.
+  const css = storefrontCss.slice(storefrontCss.indexOf("/* ===== WELCOME OFFER ====="), storefrontCss.indexOf(".delivery-estimator {"));
+  assert.ok(css.length > 2000, "the welcome offer styles are one block");
+  assert.match(css, /\.welcome-offer-backdrop \{[^}]*z-index: 95;/);
+  assert.match(css, /\.welcome-offer \{[^}]*z-index: 96;/);
+  assert.match(css, /\.welcome-offer-tag \{[^}]*z-index: 55;/);
+  assert.match(css, /\.welcome-offer-cover \{[^}]*touch-action: none;/, "the page must not scroll under a scratching finger");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s+\.welcome-offer,\s+\.welcome-offer-backdrop \{\s+animation: none;/);
+  assert.doesNotMatch(css, /@media[^{]*var\(/, "var() does not work in a media query condition");
+});
+
 test("a shared product link is the product's own address, and each share button opens the right place with it", async () => {
   const { productShareTitle, productShareUrl, shareTargets } = await import("../src/lib/share-links.ts");
   assert.equal(productShareUrl("https://gemoire.example/", "kavya-emerald-halo"), "https://gemoire.example/products/kavya-emerald-halo", "no doubled slash and no query");

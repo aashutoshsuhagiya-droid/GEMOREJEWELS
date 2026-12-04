@@ -10,7 +10,7 @@ import { engravingText } from "@/lib/engraving";
 import { ringSizeText } from "@/lib/ring-sizes";
 
 export function CartDrawer() {
-  const { items, isOpen, setOpen, updateQuantity, removeItem, subtotal } = useCart();
+  const { items, isOpen, setOpen, updateQuantity, removeItem, subtotal, promotion } = useCart();
   const { formatMoney } = useCurrency();
   const [freeShippingThreshold, setFreeShippingThreshold] = useState(40);
   const drawerRef = useRef<HTMLElement>(null);
@@ -71,6 +71,13 @@ export function CartDrawer() {
           <span>Subtotal</span>
           <strong>{formatMoney(subtotal)}</strong>
         </div>
+        {promotion ? (
+          <div className="subtotal">
+            {promotion.type === "shipping"
+              ? <span>{promotion.code} · free shipping</span>
+              : <><span>Discount · {promotion.code}</span><strong>&minus;{formatMoney(Math.min(subtotal, Math.max(0, promotion.amount)))}</strong></>}
+          </div>
+        ) : null}
         <div className="shipping-progress">
           {remaining > 0
             ? `You're ${formatMoney(remaining)} from free express delivery`
