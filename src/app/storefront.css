@@ -4243,27 +4243,85 @@ button.video-play-badge:hover {
   width: 15px;
 }
 
+/* The product page's buy buttons, one under the other and each the full width of the
+   column: Add to cart, Add to Wishlist, Buy with Shop. Straight-sided with a small
+   corner, unlike the site's pill buttons, so the three read as one block. */
 .pdp-buttons {
   display: grid;
   gap: 10px;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
   margin-top: 30px;
 }
 
-@media (max-width: 767px) {
-  .pdp-buttons {
-    grid-template-columns: 1fr auto;
-  }
+.pdp-buttons .pdp-add,
+.pdp-wishlist,
+.pdp-shop {
+  align-items: center;
+  border-radius: 5px;
+  cursor: pointer;
+  display: flex;
+  justify-content: center;
+  width: 100%;
 }
 
-.heart-large {
-  background: white;
-  border: 1px solid var(--cullen-border);
-  border-radius: 50%;
-  color: var(--cullen-red);
-  font-size: 21px;
-  height: 52px;
-  width: 52px;
+.pdp-buttons .pdp-add {
+  box-shadow: none;
+  font-size: 14px;
+  height: 48px;
+  letter-spacing: 1px;
+  text-transform: capitalize;
+}
+
+.pdp-buttons .pdp-add:hover {
+  box-shadow: none;
+  transform: none;
+}
+
+.pdp-wishlist {
+  background: var(--cullen-white);
+  border: 1px solid var(--cullen-border-dark);
+  color: var(--cullen-charcoal);
+  font-size: 14px;
+  font-weight: 600;
+  gap: 8px;
+  height: 44px;
+  transition: border-color .2s ease, background-color .2s ease;
+}
+
+.pdp-wishlist:hover {
+  border-color: var(--cullen-charcoal);
+}
+
+.pdp-wishlist svg {
+  fill: none;
+  flex: 0 0 auto;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.pdp-wishlist.saved svg {
+  fill: var(--cullen-red);
+  stroke: var(--cullen-red);
+}
+
+.pdp-shop {
+  background: #5a31f4;
+  border: 0;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  gap: 6px;
+  height: 48px;
+  transition: background-color .2s ease;
+}
+
+.pdp-shop:hover {
+  background: #4a23e0;
+}
+
+.pdp-shop-logo {
+  flex: 0 0 auto;
 }
 
 /* ===== SHARE THIS PRODUCT =====

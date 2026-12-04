@@ -963,6 +963,24 @@ test("the product page has a Share this product row between the Add to cart butt
   assert.match(css, /@media \(max-width: 359px\) \{\n  \.share-product \{\n    padding-inline: 10px;\n  \}\n\}/, "six buttons and their gaps are 256px, and a 320px phone leaves 250px with the usual padding");
 });
 
+test("the product page's buy buttons are Add to cart, Add to Wishlist and Buy with Shop, each the full width", () => {
+  const detail = read("src/components/commerce/product-detail.tsx");
+  assert.match(detail, /<div className="pdp-buttons"><button type="button" className="button pdp-add" onClick=\{addToBag\}>Add to cart<\/button><button type="button" className=\{`pdp-wishlist \$\{saved \? "saved" : ""\}`\} aria-pressed=\{saved\}[^\n]*\{saved \? "Added to Wishlist" : "Add to Wishlist"\}<\/button><button type="button" className="pdp-shop" aria-label="Buy with Shop" onClick=\{buyNow\}><span>Buy with<\/span><ShopWordmark\/><\/button><\/div>/, "three buttons in this order");
+  assert.doesNotMatch(detail, /Customi[sz]e Now|heart-large/i, "no Customize Now button, and the round heart is gone");
+  assert.match(detail, /const ready = !\(isRing && !ringSize\) && !engravingProblem;/, "Buy with Shop stops where Add to cart stops");
+  assert.match(detail, /if \(!ready \|\| !inBag\) addToBag\(\);\s*if \(!ready\) return;\s*setOpen\(false\);\s*router\.push\("\/checkout"\);/, "a piece already in the bag is not added twice, and the shopper lands on checkout");
+  const css = storefrontCss.replace(/\r\n/g, "\n").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = selector => {
+    const found = css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`));
+    assert.ok(found, `missing ${selector}`);
+    return found[1];
+  };
+  assert.match(rule(".pdp-buttons"), /grid-template-columns: minmax\(0, 1fr\);/, "one button per row");
+  for (const declaration of ["border-radius: 5px;", "width: 100%;"]) assert.ok(rule(".pdp-buttons .pdp-add,\n.pdp-wishlist,\n.pdp-shop").includes(declaration), `the three buttons need ${declaration}`);
+  assert.match(css, /\n\.pdp-shop \{\n  background: #5a31f4;/, "the Shop purple");
+  assert.match(rule(".pdp-wishlist"), /height: 44px;/, "a 44px touch target");
+});
+
 test("authentication uses a protected httpOnly session cookie", () => {
   const authRoute = read("src/app/api/auth/login/route.ts");
   const middleware = read("middleware.ts");

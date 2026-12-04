@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useId, useMemo, useRef, useState } from "react";
 import type { Metal, Product, StorefrontProductImage } from "@/data/products";
 import { ENGRAVING_MAX_LENGTH, engravingError, normalizeEngraving } from "@/lib/engraving";
@@ -11,11 +12,16 @@ import { useCart } from "./cart-store";
 import { MetalSwatches } from "./metal-swatches";
 import { OptionSelect } from "./option-select";
 import { ShareProduct } from "./share-product";
-import { caratChoices, metalOption, metalOptions, productPrice, purityLabels, type MetalPurity } from "@/lib/product-options";
+import { caratChoices, cartLineKey, metalOption, metalOptions, productPrice, purityLabels, type MetalPurity } from "@/lib/product-options";
 import { useCurrency } from "./currency-store";
 
 // Next resizes Unsplash placeholders and photos uploaded in the admin (/media/<id>). Any other address is served as it is.
 const needsUnoptimizedImage = (src: string) => !src.startsWith("https://images.unsplash.com/") && !src.startsWith("/media/");
+
+// The "shop" word on the Buy with Shop button. It takes the button's text colour.
+function ShopWordmark() {
+  return <svg className="pdp-shop-logo" xmlns="http://www.w3.org/2000/svg" width="51" height="20" viewBox="0 -2 206 81" focusable="false" aria-hidden="true"><path fill="currentColor" d="M29.514 35.18c-7.934-1.697-11.469-2.36-11.469-5.374 0-2.834 2.392-4.246 7.176-4.246 4.207 0 7.283 1.813 9.546 5.363.171.274.524.369.812.222l8.927-4.447a.616.616 0 0 0 .256-.864c-3.705-6.332-10.55-9.798-19.562-9.798-11.843 0-19.2 5.752-19.2 14.898 0 9.714 8.96 12.169 16.904 13.865 7.944 1.697 11.49 2.36 11.49 5.373 0 3.014-2.584 4.436-7.742 4.436-4.763 0-8.297-2.15-10.433-6.321a.63.63 0 0 0-.843-.274L6.47 52.364a.623.623 0 0 0-.278.843c3.535 7.006 10.785 10.947 20.47 10.947 12.334 0 19.787-5.658 19.787-15.088s-9.001-12.169-16.935-13.865v-.021ZM77.353 16.036c-5.062 0-9.536 1.77-12.75 4.92-.203.19-.534.053-.534-.221V.622a.62.62 0 0 0-.63-.622h-11.17a.62.62 0 0 0-.63.622v62.426a.62.62 0 0 0 .63.621h11.17a.62.62 0 0 0 .63-.621V35.664c0-5.289 4.11-9.345 9.653-9.345 5.542 0 9.557 3.972 9.557 9.345v27.384a.62.62 0 0 0 .63.621h11.17a.62.62 0 0 0 .63-.621V35.664c0-11.505-7.646-19.618-18.356-19.618v-.01ZM118.389 14.255c-6.065 0-11.767 1.823-15.847 4.467a.618.618 0 0 0-.202.833l4.922 8.292c.182.295.566.4.865.22a19.82 19.82 0 0 1 10.262-2.78c9.749 0 16.914 6.785 16.914 15.75 0 7.64-5.734 13.297-13.006 13.297-5.926 0-10.037-3.403-10.037-8.207 0-2.75 1.185-5.005 4.271-6.596a.607.607 0 0 0 .246-.864l-4.645-7.754a.632.632 0 0 0-.759-.264c-6.225 2.276-10.593 7.755-10.593 15.109 0 11.126 8.981 19.428 21.507 19.428 14.629 0 25.147-9.998 25.147-24.338 0-15.372-12.237-26.603-29.066-26.603l.021.01ZM180.098 15.951c-5.649 0-10.689 2.055-14.373 5.68a.313.313 0 0 1-.534-.222v-4.362a.62.62 0 0 0-.63-.621H153.68a.62.62 0 0 0-.63.621v62.331a.62.62 0 0 0 .63.622h11.169a.62.62 0 0 0 .631-.622v-20.44c0-.274.331-.41.533-.231 3.674 3.371 8.532 5.342 14.096 5.342 13.102 0 23.321-10.463 23.321-24.054 0-13.592-10.23-24.054-23.321-24.054l-.011.01Zm-2.103 37.54c-7.454 0-13.103-5.847-13.103-13.58 0-7.734 5.638-13.582 13.103-13.582 7.464 0 13.091 5.753 13.091 13.581 0 7.829-5.553 13.581-13.102 13.581h.011Z"/></svg>;
+}
 
 function RichProductCopy({ value }: { value: string }) {
   if (!value.trim()) return null;
@@ -23,7 +29,8 @@ function RichProductCopy({ value }: { value: string }) {
 }
 
 export function ProductDetail({ product, initialMetal }: { product: Product; initialMetal?: Metal }) {
-  const { addItem } = useCart();
+  const { addItem, items, setOpen } = useCart();
+  const router = useRouter();
   const { formatMoney } = useCurrency();
   const [metal, setMetal] = useState<Metal>(initialMetal && product.metals.some(choice => choice.name === initialMetal) ? initialMetal : product.metal);
   // The gold tone last chosen, kept while silver or platinum is selected.
@@ -82,6 +89,18 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
     addItem({ ...product, usdPrice: adjusted, metal, carat, ringSize, engraving: isRing && engrave ? normalizeEngraving(engraving) : undefined });
   }
 
+  // Buy with Shop goes straight to checkout with this piece in the bag. Like Add to cart it stops at a ring with no
+  // size or an engraving that cannot be made (addToBag points at what is missing), and a piece that is already in
+  // the bag is not added a second time.
+  function buyNow() {
+    const ready = !(isRing && !ringSize) && !engravingProblem;
+    const inBag = items.some(item => item.key === cartLineKey({ slug: product.slug, metal, carat, ringSize, engraving: isRing && engrave ? normalizeEngraving(engraving) : undefined }));
+    if (!ready || !inBag) addToBag();
+    if (!ready) return;
+    setOpen(false);
+    router.push("/checkout");
+  }
+
   return <>
     <main className="shell pdp-grid">
       <section className="pdp-gallery" aria-label={`${product.name} image gallery`}>
@@ -102,7 +121,7 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
         <div className="variant-block"><span id={caratLabelId}>{product.diamondSizes ? "Diamond size" : "Diamond"}</span><OptionSelect labelledBy={caratLabelId} value={carat} onChange={setCarat} options={caratChoices(product).map(option => ({ value: option, label: product.diamondSizes ? option : `${option} · ${option === "2.00ct" ? "VVS1" : product.clarity}` }))}/></div>
         {isRing ? <div className="variant-block" ref={ringSizeGroup}><div className="variant-heading"><span id={ringSizeLabelId}>Ring size (India)</span><Link href="/ring-sizing">Size guide</Link></div><OptionSelect labelledBy={ringSizeLabelId} placeholder="Select" value={ringSize} onChange={size => { setRingSize(size); setRingSizeMissing(false); }} options={RING_SIZES.map(size => ({ value: size, label: size }))} invalid={ringSizeMissing} describedBy={ringSizeMissing ? `${ringSizeLabelId}-message` : undefined}/>{ringSizeMissing ? <p className="ring-size-message" id={`${ringSizeLabelId}-message`} role="alert">Choose a ring size to add this ring to your bag.</p> : null}</div> : null}
         {isRing ? <div className="engraving-option"><label className="engraving-toggle"><input type="checkbox" checked={engrave} onChange={event => { setEngrave(event.target.checked); setEngravingTried(false); }}/>Add engraving (free)</label>{engrave ? <div className="engraving-field"><label className="sr-only" htmlFor={engravingId}>Engraving message</label><input id={engravingId} ref={engravingInput} type="text" value={engraving} maxLength={ENGRAVING_MAX_LENGTH} onChange={event => setEngraving(event.target.value)} placeholder="Enter your engraving message" autoComplete="off" spellCheck={false} aria-invalid={Boolean(engravingMessage)} aria-describedby={engravingMessage ? `${engravingId}-count ${engravingId}-message` : `${engravingId}-count`}/><div className="engraving-meta">{engravingMessage ? <p className="engraving-message" id={`${engravingId}-message`} role="alert">{engravingMessage}</p> : null}<span className="engraving-count" id={`${engravingId}-count`}>{engraving.length} / {ENGRAVING_MAX_LENGTH}</span></div></div> : null}</div> : null}
-        <div className="pdp-buttons"><button type="button" className="button" onClick={addToBag}>Add to cart</button><button type="button" className={`heart-large ${saved ? "saved" : ""}`} aria-label={saved ? `Remove ${product.name} from saved items` : `Save ${product.name} for later`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}>{saved ? "♥" : "♡"}</button></div><ShareProduct slug={product.slug} name={product.name} image={gallery[0]?.src}/>        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
+        <div className="pdp-buttons"><button type="button" className="button pdp-add" onClick={addToBag}>Add to cart</button><button type="button" className={`pdp-wishlist ${saved ? "saved" : ""}`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}><svg viewBox="0 0 24 24" width="20" height="20" focusable="false" aria-hidden="true"><path d="M12 20.4s-7.6-4.7-7.6-10.3a4.4 4.4 0 0 1 7.6-3 4.4 4.4 0 0 1 7.6 3c0 5.6-7.6 10.3-7.6 10.3Z"/></svg>{saved ? "Added to Wishlist" : "Add to Wishlist"}</button><button type="button" className="pdp-shop" aria-label="Buy with Shop" onClick={buyNow}><span>Buy with</span><ShopWordmark/></button></div><ShareProduct slug={product.slug} name={product.name} image={gallery[0]?.src}/>        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
         <div className="detail-accordions">
           <details open><summary>Product Description</summary><RichProductCopy value={product.description}/></details>
           <details><summary>Product Specifications</summary><div className="details-table"><span>Setting</span><b>{product.setting}</b><span>Diamond</span><b>{carat} {product.shape}</b><span>Clarity / colour</span><b>{product.clarity} / {product.color || "E"}</b><span>Metal</span><b>{metal}</b></div></details>
