@@ -113,7 +113,7 @@ export function RepositoryNewsletterScreen() {
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return subscribers.filter((subscriber) => {
-      const matchesQuery = !needle || `${subscriber.email} ${subscriber.source}`.toLowerCase().includes(needle);
+      const matchesQuery = !needle || `${subscriber.email} ${subscriber.source} ${subscriber.phone ?? ""}`.toLowerCase().includes(needle);
       const matchesStatus = status === "all" || (status === "unsubscribed" ? subscriber.unsubscribed : !subscriber.unsubscribed);
       return matchesQuery && matchesStatus;
     });
@@ -140,7 +140,7 @@ export function RepositoryNewsletterScreen() {
   }
 
   function exportSubscribers() {
-    downloadAdminCsv("gemoire-newsletter-subscribers.csv", ["Email", "Added", "Source", "Status"], visible.map((subscriber) => [subscriber.email, subscriber.addedAt, subscriber.source, subscriber.unsubscribed ? "Unsubscribed" : "Subscribed"]));
+    downloadAdminCsv("gemoire-newsletter-subscribers.csv", ["Email", "Phone", "Added", "Source", "Status"], visible.map((subscriber) => [subscriber.email, subscriber.phone ?? "", subscriber.addedAt, subscriber.source, subscriber.unsubscribed ? "Unsubscribed" : "Subscribed"]));
     notify(`${visible.length} subscriber${visible.length === 1 ? "" : "s"} exported as CSV.`);
   }
 
@@ -164,7 +164,7 @@ export function RepositoryNewsletterScreen() {
     <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0">
         <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center">
-          <label className="min-w-0 flex-1 lg:max-w-md"><span className="sr-only">Search subscribers</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search email or source…" className="h-10 w-full rounded-md border border-[#d4d0cc] bg-white px-3 text-sm outline-none focus:border-[#236339] focus:ring-2 focus:ring-[#236339]/15" /></label>
+          <label className="min-w-0 flex-1 lg:max-w-md"><span className="sr-only">Search subscribers</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search email, phone or source…" className="h-10 w-full rounded-md border border-[#d4d0cc] bg-white px-3 text-sm outline-none focus:border-[#236339] focus:ring-2 focus:ring-[#236339]/15" /></label>
           <div className="flex max-w-full gap-1 overflow-x-auto pb-1">
             <FilterButton active={status === "all"} onClick={() => setStatus("all")}>All {subscribers.length}</FilterButton>
             <FilterButton active={status === "subscribed"} onClick={() => setStatus("subscribed")}>Subscribed {activeCount}</FilterButton>
@@ -173,11 +173,12 @@ export function RepositoryNewsletterScreen() {
         </div>
         <div className="overflow-hidden rounded-md border border-[#e3e0dc] bg-white">
           <div className="overflow-x-auto">
-            <table className="min-w-[680px] w-full text-left text-sm">
-              <thead className="bg-[#faf6ef] text-[10px] font-semibold uppercase tracking-[.1em] text-[#737373]"><tr><th className="px-4 py-3">Email</th><th className="px-4 py-3">Added</th><th className="px-4 py-3">Source</th><th className="px-4 py-3">Status</th><th className="px-4 py-3"><span className="sr-only">Actions</span></th></tr></thead>
+            <table className="min-w-[800px] w-full text-left text-sm">
+              <thead className="bg-[#faf6ef] text-[10px] font-semibold uppercase tracking-[.1em] text-[#737373]"><tr><th className="px-4 py-3">Email</th><th className="px-4 py-3">Phone</th><th className="px-4 py-3">Added</th><th className="px-4 py-3">Source</th><th className="px-4 py-3">Status</th><th className="px-4 py-3"><span className="sr-only">Actions</span></th></tr></thead>
               <tbody className="divide-y divide-[#eeeae5]">
-                {loading ? Array.from({ length: 7 }, (_, index) => <tr key={index}><td colSpan={5} className="px-4 py-4"><div className="h-6 animate-pulse rounded bg-[#f1eee9]" /></td></tr>) : pageRows.map((subscriber) => <tr key={subscriber.id}>
+                {loading ? Array.from({ length: 7 }, (_, index) => <tr key={index}><td colSpan={6} className="px-4 py-4"><div className="h-6 animate-pulse rounded bg-[#f1eee9]" /></td></tr>) : pageRows.map((subscriber) => <tr key={subscriber.id}>
                   <td className="px-4 py-3 font-medium text-[#253e2b]">{subscriber.email}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5f5a55]">{subscriber.phone || "–"}</td>
                   <td className="whitespace-nowrap px-4 py-3 text-xs text-[#5f5a55]">{formatDate(subscriber.addedAt)}</td>
                   <td className="px-4 py-3 text-xs text-[#5f5a55]">{subscriber.source}</td>
                   <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2 py-1 text-[10px] font-medium ${subscriber.unsubscribed ? "bg-[#f3f1ee] text-[#5f5a55]" : "bg-[#eaf5ee] text-[#236339]"}`}>{subscriber.unsubscribed ? "Unsubscribed" : "Subscribed"}</span></td>

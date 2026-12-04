@@ -35,7 +35,8 @@ export type Invoice = { id: string; number: string; orderId: string; customerId:
 export type CreditNote = { id: string; number: string; invoiceId: string; orderId: string; amount: number; reason: string; createdAt: string; baseCurrency?: "USD" };
 export type Collection = { id: string; name: string; slug: string; description: string; coverImage: string; productIds: string[]; homepage: boolean; homepageOrder: number; megaProductId?: string; revenue30d: number; baseCurrency?: "USD" };
 export type Discount = { id: string; code: string; type: "percentage" | "fixed" | "shipping"; value: number; scope: "sitewide" | "category" | "product"; scopeId?: string; expiresAt: string; usageCount: number; usageCap: number; status: "active" | "scheduled" | "expired"; baseCurrency?: "USD" };
-export type Subscriber = { id: string; email: string; addedAt: string; source: string; unsubscribed: boolean };
+// phone is set by the welcome offer popup (src/lib/welcome-offer.ts): "+" and 8 to 15 digits. Absent on every other record.
+export type Subscriber = { id: string; email: string; addedAt: string; source: string; unsubscribed: boolean; phone?: string };
 export type InstagramItem = { id: string; src: string; productId?: string; position: number; underReview: boolean };
 export type SeoPage = { id: string; pageType: "home" | "collection" | "product" | "faq" | "showroom" | "404" | "cart" | "checkout"; slug: string; title: string; description: string; canonical: string; ogImage: string; jsonLdType: "WebSite" | "Product" | "FAQPage" | "Event" | "Article"; status: "published" | "draft" };
 export type SeoSite = { id: "site"; titleTemplate: string; defaultOg: { image: string; siteName: string; description: string }; structuredData: { product: boolean; faq: boolean; breadcrumbs: boolean }; lastGenerated: string };
@@ -50,6 +51,17 @@ export type QuizQuestion = { id: string; question: string; answers: string[]; po
 export type QuizOutcome = { id: string; first: number; second: number; styles: string[] };
 export type ShippingRate = { id: "express" | "standard"; name: string; cost: number; minDays: number; maxDays: number };
 export type ShippingZone = { id: string; name: string; rates: ShippingRate[] };
+// The welcome offer popup (Admin → Welcome offer). The rules and the defaults are in src/lib/welcome-offer.ts.
+export type WelcomeOfferSettings = {
+  enabled: boolean;
+  discountId: string;      // the id of a Discount, or "" when none is chosen
+  heading: string;         // 60 characters at most
+  text: string;            // 140 characters at most
+  delaySeconds: number;    // a whole number from 5 to 600
+  exitIntent: boolean;
+  askPhone: boolean;
+  showAgainDays: number;   // a whole number from 1 to 90
+};
 export type StoreSettings = {
   id: "settings";
   storeName: string;
@@ -67,6 +79,7 @@ export type StoreSettings = {
   instagramConnected: boolean;
   quizPublished: boolean;
   instagramHandle: string;
+  welcomeOffer: WelcomeOfferSettings;
 };
 export type EntityName = "products" | "orders" | "customers" | "invoices" | "creditNotes" | "collections" | "discounts" | "subscribers" | "instagram" | "seoPages" | "redirects" | "faqs" | "reviews" | "blog" | "bookings" | "craft" | "quizQuestions" | "quizOutcomes";
 export type EntityMap = { products: AdminProduct; orders: Order; customers: Customer; invoices: Invoice; creditNotes: CreditNote; collections: Collection; discounts: Discount; subscribers: Subscriber; instagram: InstagramItem; seoPages: SeoPage; redirects: RedirectRule; faqs: Faq; reviews: Review; blog: BlogPost; bookings: Booking; craft: CraftStage; quizQuestions: QuizQuestion; quizOutcomes: QuizOutcome };

@@ -746,6 +746,7 @@ test("all requested admin destinations are implemented as App Router pages", () 
     "admin/inventory/page.tsx",
     "admin/discounts/page.tsx",
     "admin/newsletter/page.tsx",
+    "admin/welcome-offer/page.tsx",
     "admin/instagram/page.tsx",
     "admin/seo/page.tsx",
     "admin/faqs/page.tsx",
@@ -775,6 +776,7 @@ test("storefront integration routes cover checkout, navigation, settings and con
     "api/storefront/newsletter/route.ts",
     "api/storefront/quiz/route.ts",
     "api/storefront/settings/route.ts",
+    "api/storefront/welcome-offer/route.ts",
     "api/test-redirect/route.ts",
     "sitemap.ts",
     "robots.ts",
@@ -901,6 +903,127 @@ test("payment, shipping and refund mutations keep linked records in sync", () =>
   assert.match(repository, /trackingCode/, "shipment tracking generation is missing");
   assert.match(repository, /Only a cancelled order can be refunded/, "repository must enforce the refund eligibility rule");
   assert.match(adminRoute, /Use the payment or refund action/, "generic order writes must not bypass invoice invariants");
+});
+
+test("welcome offer settings are cleaned before they are saved, and a database from before the feature reads as the defaults", async () => {
+  const { WELCOME_OFFER_DEFAULTS, normalizeWelcomeOffer } = await import("../src/lib/welcome-offer.ts");
+  assert.deepEqual(WELCOME_OFFER_DEFAULTS, { enabled: false, discountId: "", heading: "A little something for your first piece", text: "Scratch the card to reveal your welcome offer.", delaySeconds: 40, exitIntent: true, askPhone: true, showAgainDays: 5 }, "it starts switched off, with no code chosen");
+  assert.deepEqual(normalizeWelcomeOffer(undefined, WELCOME_OFFER_DEFAULTS), WELCOME_OFFER_DEFAULTS, "a missing key reads as the defaults");
+  assert.deepEqual(normalizeWelcomeOffer({}, WELCOME_OFFER_DEFAULTS), WELCOME_OFFER_DEFAULTS);
+  const clean = input => normalizeWelcomeOffer(input, WELCOME_OFFER_DEFAULTS);
+  assert.equal(clean({ delaySeconds: 4 }).delaySeconds, 5);
+  assert.equal(clean({ delaySeconds: 601 }).delaySeconds, 600);
+  assert.equal(clean({ delaySeconds: 12.6 }).delaySeconds, 13, "a whole number of seconds");
+  assert.equal(clean({ showAgainDays: 0 }).showAgainDays, 1);
+  assert.equal(clean({ showAgainDays: 91 }).showAgainDays, 90);
+  assert.equal(clean({ heading: "h".repeat(61) }).heading, "h".repeat(60));
+  assert.equal(clean({ text: "t".repeat(141) }).text.length, 140);
+  assert.equal(clean({ text: "   " }).text, WELCOME_OFFER_DEFAULTS.text, "an empty text becomes the default");
+  assert.equal(clean({ heading: "" }).heading, WELCOME_OFFER_DEFAULTS.heading);
+  assert.equal(clean({ heading: "  Welcome\n to   GEMOIRE " }).heading, "Welcome to GEMOIRE", "one line of plain text");
+  const current = { ...WELCOME_OFFER_DEFAULTS, enabled: true, discountId: "discount-1", heading: "Mine", delaySeconds: 20, askPhone: false };
+  assert.deepEqual(normalizeWelcomeOffer({ enabled: "yes", discountId: 7, heading: null, delaySeconds: "30", askPhone: 0, showAgainDays: Number.NaN }, current), current, "a wrong type keeps the current value");
+  assert.deepEqual(Object.keys(normalizeWelcomeOffer({ code: "LEAK", extra: 1 }, current)).sort(), Object.keys(WELCOME_OFFER_DEFAULTS).sort(), "nothing but the eight settings is saved");
+
+  assert.match(repository, /welcomeOffer: WELCOME_OFFER_DEFAULTS/, "the seed has the defaults");
+  assert.match(repository, /welcomeOffer: normalizeWelcomeOffer\(stored\.welcomeOffer, settingsSeed\.welcomeOffer\)/, "settings saved before this feature have no welcomeOffer key");
+  assert.match(types, /welcomeOffer: WelcomeOfferSettings;/);
+});
+
+test("the welcome offer is live only with a code that checkout would accept, and says why when it is not", async () => {
+  const { WELCOME_OFFER_DEFAULTS, discountIsUsable, discountProblem, offerText, welcomeOfferConfig, welcomeOfferState } = await import("../src/lib/welcome-offer.ts");
+  const now = Date.parse("2026-12-04T10:00:00Z");
+  const code = { id: "discount-1", code: "WELCOME10", type: "percentage", value: 10, scope: "sitewide", expiresAt: "2027-12-31", usageCount: 3, usageCap: 100, status: "active" };
+  assert.equal(discountIsUsable(code, now), true, "active and in date");
+  assert.equal(discountProblem({ ...code, status: "scheduled" }, now), "inactive");
+  assert.equal(discountProblem({ ...code, status: "expired" }, now), "inactive");
+  assert.equal(discountProblem({ ...code, expiresAt: "2026-12-03" }, now), "expired", "an expiry of yesterday");
+  assert.equal(discountProblem({ ...code, usageCount: 100 }, now), "used-up", "usageCount === usageCap");
+  // An expiry date ends when that day begins in UTC, because that is how checkout reads it.
+  assert.equal(discountIsUsable({ ...code, expiresAt: "2026-12-04" }, now), false);
+  assert.equal(discountIsUsable({ ...code, expiresAt: "2026-12-05" }, now), true);
+  // The same three checks, written the same way, as the engine that prices a code.
+  assert.match(repository, /item\.status === "active" && item\.code\.toUpperCase\(\) === normalized/);
+  assert.match(repository, /new Date\(discount\.expiresAt\)\.getTime\(\) < Date\.now\(\)/);
+  assert.match(repository, /discount\.usageCount >= discount\.usageCap/);
+
+  const on = { ...WELCOME_OFFER_DEFAULTS, enabled: true, discountId: "discount-1" };
+  assert.deepEqual(welcomeOfferState(on, [code], now), { discount: code, live: true, problem: null });
+  assert.deepEqual(welcomeOfferState({ ...on, enabled: false }, [code], now), { discount: code, live: false, problem: null }, "switched off is not a problem");
+  assert.equal(welcomeOfferState({ ...on, discountId: "" }, [code], now).problem, "No discount code is chosen.");
+  assert.equal(welcomeOfferState({ ...on, discountId: "gone" }, [code], now).problem, "The chosen discount code no longer exists.");
+  assert.equal(welcomeOfferState(on, [{ ...code, status: "scheduled" }], now).problem, "WELCOME10 is not active.");
+  assert.equal(welcomeOfferState(on, [{ ...code, expiresAt: "2026-12-03" }], now).problem, "WELCOME10 expired on 2026-12-03.");
+  assert.equal(welcomeOfferState(on, [{ ...code, usageCount: 100 }], now).problem, "WELCOME10 has reached its usage limit (100 of 100).");
+  for (const broken of [{ ...code, status: "scheduled" }, { ...code, expiresAt: "2026-12-03" }, { ...code, usageCount: 100 }]) assert.equal(welcomeOfferState(on, [broken], now).live, false);
+
+  const money = usd => "$" + usd.toFixed(2);
+  assert.equal(offerText({ type: "percentage", value: 10 }, money), "10% off");
+  assert.equal(offerText({ type: "fixed", value: 50 }, money), "$50.00 off");
+  assert.equal(offerText({ type: "shipping", value: 0 }, money), "Free shipping");
+
+  // What the page is given: the words, the timing and the size of the offer. Never the code or the discount's id.
+  const config = welcomeOfferConfig(on, code);
+  assert.deepEqual(config, { heading: on.heading, text: on.text, offer: { type: "percentage", value: 10 }, delaySeconds: 40, exitIntent: true, askPhone: true, showAgainDays: 5 });
+  assert.doesNotMatch(JSON.stringify(config), /WELCOME10|discount-1/);
+});
+
+test("the welcome offer takes an email, then a phone number written one way", async () => {
+  const { WELCOME_DIAL_CODES, dialCodeForTimeZone, isValidEmail, isValidPhone, normalizePhone } = await import("../src/lib/welcome-offer.ts");
+  assert.equal(normalizePhone("+91", "98765 43210"), "+919876543210");
+  assert.equal(normalizePhone("+44", "07911 123456"), "+447911123456", "one leading 0 is dropped");
+  assert.equal(normalizePhone("+1", "+61 412 345 678"), "+61412345678", "a number typed with its own + is used as it is");
+  assert.equal(normalizePhone("+1", "(415) 555-0132"), "+14155550132");
+  assert.equal(normalizePhone("+91", "12345"), undefined);
+  assert.equal(normalizePhone("+91", ""), undefined);
+  assert.equal(normalizePhone("+91", "98765abc10"), undefined);
+  assert.equal(isValidPhone("+919876543210"), true);
+  for (const bad of ["12345", "919876543210", "+019876543210", "+1234567", "+1234567890123456", 919876543210, undefined]) assert.equal(isValidPhone(bad), false, String(bad));
+
+  assert.equal(dialCodeForTimeZone("Asia/Kolkata"), "+91");
+  assert.equal(dialCodeForTimeZone("Asia/Calcutta"), "+91");
+  assert.equal(dialCodeForTimeZone("Australia/Sydney"), "+61");
+  assert.equal(dialCodeForTimeZone("Europe/London"), "+44");
+  assert.equal(dialCodeForTimeZone("America/New_York"), "+1");
+  assert.equal(dialCodeForTimeZone(""), "+1");
+  assert.equal(dialCodeForTimeZone("constructor"), "+1");
+  assert.deepEqual(WELCOME_DIAL_CODES.map(item => item.code), ["+91", "+1", "+44", "+61", "+971", "+65", "+64", "+49", "+33", "+974", "+966"]);
+  for (const zone of ["Asia/Kolkata", "Europe/London", "Australia/Perth", "Asia/Dubai", "Asia/Singapore", "Pacific/Auckland", "Europe/Berlin", "Europe/Paris", "Asia/Qatar", "Asia/Riyadh", "Etc/Unknown"]) {
+    assert.ok(WELCOME_DIAL_CODES.some(item => item.code === dialCodeForTimeZone(zone)), zone + " opens on a code that is in the list");
+  }
+
+  assert.equal(isValidEmail("first@example.com"), true);
+  assert.equal(isValidEmail("abc"), false);
+  assert.equal(isValidEmail("a".repeat(250) + "@example.com"), false, "longer than 254 characters");
+});
+
+test("the browser remembers where a visitor is in the welcome offer, and the popup opens by itself only for a new visitor", async () => {
+  const { WELCOME_HIDDEN_PATHS, newWelcomeVisitor, parseVisitor, shouldAutoOpen, welcomeOfferAllowedOn } = await import("../src/lib/welcome-offer.ts");
+  const fresh = { v: 1, status: "new", step: "scratch", scratched: false };
+  assert.deepEqual(newWelcomeVisitor(), fresh);
+  assert.deepEqual(parseVisitor(null), fresh);
+  assert.deepEqual(parseVisitor("{broken"), fresh, "broken JSON");
+  assert.deepEqual(parseVisitor(JSON.stringify({ v: 1, status: "won", step: "scratch", scratched: true })), fresh, "an unknown status");
+  assert.deepEqual(parseVisitor(JSON.stringify({ v: 1, status: "minimized", step: "pay", scratched: true })), fresh, "an unknown step");
+  assert.deepEqual(parseVisitor(JSON.stringify({ v: 2, status: "minimized", step: "email", scratched: true })), fresh, "another version");
+  assert.deepEqual(parseVisitor(JSON.stringify({ v: 1, status: "claimed", step: "code", scratched: true })), fresh, "a claim without its code");
+  assert.deepEqual(parseVisitor("[1]"), fresh);
+  const claimed = { v: 1, status: "claimed", step: "code", scratched: true, subscriberId: "sub-1", code: "WELCOME10" };
+  assert.deepEqual(parseVisitor(JSON.stringify({ ...claimed, email: "first@example.com", phone: "+919876543210" })), claimed, "an email or a phone number is never read back from the browser");
+  assert.deepEqual(parseVisitor(JSON.stringify({ v: 1, status: "dismissed", step: "email", scratched: true, dismissedAt: 5 })), { v: 1, status: "dismissed", step: "email", scratched: true, dismissedAt: 5 });
+
+  const day = 24 * 60 * 60 * 1000;
+  const now = Date.parse("2026-12-04T10:00:00Z");
+  assert.equal(shouldAutoOpen(fresh, now, 5), true);
+  for (const status of ["minimized", "claimed", "used"]) assert.equal(shouldAutoOpen({ ...fresh, status }, now, 5), false, status);
+  assert.equal(shouldAutoOpen({ ...fresh, status: "dismissed", dismissedAt: now - 5 * day + 60000 }, now, 5), false, "one minute before the five days are up");
+  assert.equal(shouldAutoOpen({ ...fresh, status: "dismissed", dismissedAt: now - 5 * day }, now, 5), true);
+  assert.equal(shouldAutoOpen({ ...fresh, status: "dismissed", dismissedAt: now - 5 * day }, now, 6), false, "the admin's number of days is used");
+
+  assert.deepEqual([...WELCOME_HIDDEN_PATHS].sort(), ["/account", "/admin", "/cart", "/checkout", "/invoice", "/login"]);
+  for (const path of ["/admin", "/admin/welcome-offer", "/login", "/cart", "/checkout", "/invoice/INV-GM-2026-0001", "/account"]) assert.equal(welcomeOfferAllowedOn(path), false, path);
+  for (const path of ["/", "/collections/engagement", "/products/aaria-classic-solitaire", "/cartier", "/accounting"]) assert.equal(welcomeOfferAllowedOn(path), true, path);
+  assert.equal(welcomeOfferAllowedOn(null), false);
 });
 
 test("a shared product link is the product's own address, and each share button opens the right place with it", async () => {

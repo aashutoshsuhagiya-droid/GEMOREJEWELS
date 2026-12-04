@@ -18,6 +18,7 @@ import type { Metal } from "@/data/products";
 import { engravingError, engravingText, normalizeEngraving } from "@/lib/engraving";
 import { isRingSize, ringSizeText } from "@/lib/ring-sizes";
 import type { SiteImageOverride, SiteImageOverrides } from "@/lib/site-images";
+import { WELCOME_OFFER_DEFAULTS, normalizeWelcomeOffer, welcomeOfferState } from "@/lib/welcome-offer";
 
 type Sqlite = Database.Database;
 declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; }
@@ -43,7 +44,8 @@ const settingsSeed: StoreSettings = {
   quizPublished: true, instagramHandle: "@GEMOIREJEWELSLLP",
   instagramConnected: false,
   igi: { issuer: "International Gemological Institute", certificateUrl: "https://www.igi.org/verify-your-report" },
-  billing: { prefix: "INV-GM-", gstin: "06ABCDE1234F1Z5", cin: "U74999MH2026PLC000001", gstRate: 18, splitGst: true, ringHsn: "7113", earringHsn: "7113", braceletHsn: "7113", autoEmail: true, footer: "Crafting begins on the date shared in your tracker." }
+  billing: { prefix: "INV-GM-", gstin: "06ABCDE1234F1Z5", cin: "U74999MH2026PLC000001", gstRate: 18, splitGst: true, ringHsn: "7113", earringHsn: "7113", braceletHsn: "7113", autoEmail: true, footer: "Crafting begins on the date shared in your tracker." },
+  welcomeOffer: WELCOME_OFFER_DEFAULTS
 };
 function invoiceBillingSnapshot(settings: StoreSettings): InvoiceBillingSnapshot {
   return {
@@ -334,7 +336,7 @@ function siteImageOverrides(): SiteImageOverrides {
 
 function currentSettings(): StoreSettings {
   const stored = getMeta<Partial<StoreSettings> & Pick<StoreSettings, "id" | "billing">>("settings");
-  return { ...settingsSeed, ...stored, billing: { ...settingsSeed.billing, ...stored.billing }, bankDetails: { ...settingsSeed.bankDetails, ...stored.bankDetails }, igi: { ...settingsSeed.igi, ...stored.igi }, shippingZones: stored.shippingZones?.length ? stored.shippingZones : settingsSeed.shippingZones };
+  return { ...settingsSeed, ...stored, billing: { ...settingsSeed.billing, ...stored.billing }, bankDetails: { ...settingsSeed.bankDetails, ...stored.bankDetails }, igi: { ...settingsSeed.igi, ...stored.igi }, welcomeOffer: normalizeWelcomeOffer(stored.welcomeOffer, settingsSeed.welcomeOffer), shippingZones: stored.shippingZones?.length ? stored.shippingZones : settingsSeed.shippingZones };
 }
 
 function synchronizeProductReviewSummary(productId: string) {
@@ -517,7 +519,9 @@ export const adminRepository = {
   listCustomers() { return entityList("customers").sort((a, b) => b.totalSpent - a.totalSpent); },
   listInvoices() { return entityList("invoices").sort((a, b) => b.issuedAt.localeCompare(a.issuedAt)); },
   getSettings() { return currentSettings(); },
-  updateSettings(patch: Partial<StoreSettings>) { const current = currentSettings(); return setMeta("settings", { ...current, ...patch, billing: patch.billing ? { ...current.billing, ...patch.billing } : current.billing, bankDetails: patch.bankDetails ? { ...current.bankDetails, ...patch.bankDetails } : current.bankDetails, igi: patch.igi ? { ...current.igi, ...patch.igi } : current.igi }); },
+  updateSettings(patch: Partial<StoreSettings>) { const current = currentSettings(); return setMeta("settings", { ...current, ...patch, billing: patch.billing ? { ...current.billing, ...patch.billing } : current.billing, bankDetails: patch.bankDetails ? { ...current.bankDetails, ...patch.bankDetails } : current.bankDetails, igi: patch.igi ? { ...current.igi, ...patch.igi } : current.igi, welcomeOffer: patch.welcomeOffer ? normalizeWelcomeOffer(patch.welcomeOffer, current.welcomeOffer) : current.welcomeOffer }); },
+  // The welcome offer popup: its settings, the discount it gives, whether it shows on the storefront, and if not, why.
+  getWelcomeOffer() { const settings = currentSettings().welcomeOffer; return { settings, ...welcomeOfferState(settings, entityList("discounts")) }; },
   getSeoSite() { return getMeta<SeoSite>("seo-site"); },
   updateSeoSite(patch: Partial<SeoSite>) { return setMeta("seo-site", { ...getMeta<SeoSite>("seo-site"), ...patch }); },
   getSeoAnalytics() { return getMeta<SeoAnalytics>("seo-analytics"); },

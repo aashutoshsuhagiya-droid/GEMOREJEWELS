@@ -4,6 +4,7 @@ import { adminRepository } from "@/lib/admin-repository";
 import { isJewelryType } from "@/lib/jewelry-type";
 import { diamondSizeError } from "@/lib/diamond-sizes";
 import { metalError } from "@/lib/product-options";
+import { discountIsUsable, normalizeWelcomeOffer } from "@/lib/welcome-offer";
 import type { EntityName, RedirectRule } from "@/shared/admin-types";
 
 const entities = new Set<EntityName>([
@@ -14,6 +15,18 @@ const entities = new Set<EntityName>([
 
 type AdminBody = { action?: string; id?: string; value?: Record<string, unknown> };
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+// What Admin → Welcome offer and the storefront preview read. Only a signed-in admin gets here, and the answer still
+// leaves the code out: the screen shows it from the Discounts list.
+function welcomeOfferAnswer() {
+  const { settings, discount, live, problem } = adminRepository.getWelcomeOffer();
+  return {
+    settings, live, problem,
+    offer: discount ? { type: discount.type, value: discount.value } : null,
+    // True where sqliteDatabasePath() falls back to the temp folder, so sign-ups can be lost on a restart.
+    storageIsTemporary: process.env.VERCEL === "1" && !process.env.GEMOIRE_DATA_DIR?.trim(),
+  };
+}
 
 async function authorized() {
   return Boolean(await getAdminSession());
@@ -112,6 +125,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ res
     const { quizPublished, instagramHandle } = adminRepository.getSettings();
     return NextResponse.json({ quizPublished, instagramHandle });
   }
+  if (resource === "welcome-offer") return NextResponse.json(welcomeOfferAnswer());
   if (resource === "seo-site") return NextResponse.json(adminRepository.getSeoSite());
   if (resource === "seo-analytics") return NextResponse.json(adminRepository.getSeoAnalytics());
   if (!entities.has(resource as EntityName)) return NextResponse.json({ error: "Unknown resource" }, { status: 404 });
@@ -132,6 +146,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
         instagramHandle: typeof body.value.instagramHandle === "string" ? body.value.instagramHandle : current.instagramHandle,
       };
       return NextResponse.json(adminRepository.updateSettings(patch));
+    }
+    if (resource === "welcome-offer") {
+      if (!isRecord(body.value)) return NextResponse.json({ error: "Invalid admin mutation" }, { status: 400 });
+      const welcomeOffer = normalizeWelcomeOffer(body.value, adminRepository.getSettings().welcomeOffer);
+      const discount = welcomeOffer.discountId ? adminRepository.get("discounts", welcomeOffer.discountId) : undefined;
+      if (welcomeOffer.enabled && !(discount && discountIsUsable(discount))) {
+        return NextResponse.json({ error: "Choose an active discount code before switching the offer on." }, { status: 400 });
+      }
+      adminRepository.updateSettings({ welcomeOffer });
+      return NextResponse.json(welcomeOfferAnswer());
     }
     if ((resource === "settings" || body.action === "reset") && session.role !== "Admin") {
       return NextResponse.json({ error: "Admin role required" }, { status: 403 });
