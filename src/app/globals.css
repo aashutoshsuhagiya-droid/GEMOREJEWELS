@@ -887,6 +887,24 @@ summary::-webkit-details-marker {
   white-space: nowrap;
 }
 
+/* The chart has three columns, so on a phone it fits the screen instead of scrolling sideways:
+   no minimum width, less padding, and a heading may wrap onto a second line. */
+@media (max-width: 600px) {
+  .rs-chart-table {
+    min-width: 0;
+  }
+
+  .rs-chart-table th,
+  .rs-chart-table td {
+    padding-inline: 10px;
+  }
+
+  .rs-chart-table th {
+    letter-spacing: .06em;
+    white-space: normal;
+  }
+}
+
 .rs-chart-table tbody tr:last-child td {
   border-bottom: 0;
 }

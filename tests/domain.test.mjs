@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { cardMetalOptions, caratChoices, cartLineKey, diamondShapes, metalChoices, metalError, metalOptions, metalSurcharge, parseMetal, parseShape, productHref, productPrice, purityLabels } from "../src/lib/product-options.ts";
 import { DIAMOND_SIZES, caratValue, diamondSizeChoices, diamondSizeError } from "../src/lib/diamond-sizes.ts";
-import { RING_SIZES, isRingSize, ringSizeText } from "../src/lib/ring-sizes.ts";
+import { RING_SIZES, RING_SIZE_CHART, isRingSize, ringSizeText } from "../src/lib/ring-sizes.ts";
 import { TYPEAHEAD_RESET_MS, typeaheadMatch } from "../src/lib/option-select.ts";
 import { ENGRAVING_MAX_LENGTH, engravingError, engravingText, normalizeEngraving } from "../src/lib/engraving.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
@@ -1434,13 +1434,23 @@ test("a deployed site never signs cookies or admits sign-ins with the demo key a
   assert.match(read("src/app/login/page.tsx"), /\{demoHint && /, "a production build must not show the demo password");
 });
 
-test("rings offer the India sizes of the ring size guide, written the same way everywhere", () => {
+test("rings offer the US sizes of the ring size guide, written the same way everywhere", () => {
   const guide = read("src/app/ring-sizing/page.tsx");
-  assert.deepEqual([...RING_SIZES], [...guide.matchAll(/\{ india: (\d+),/g)].map(match => match[1]), "the product page and the size guide must list the same India sizes");
-  assert.equal(RING_SIZES.length, 13);
-  assert.ok(isRingSize("12"));
-  for (const value of [12, "12.5", "5", "19", "", " 12", undefined, null]) assert.equal(isRingSize(value), false, JSON.stringify(value));
-  assert.equal(ringSizeText("12"), "Ring size 12 (India)");
+  assert.match(guide, /\{RING_SIZE_CHART\.map\(\(row\) => \(\s*<tr key=\{row\.us\}>\s*<td className="rs-chart-size">\{row\.us\}<\/td>\s*<td>\{row\.diameter\}<\/td>\s*<td className="rs-chart-circumference">\{row\.circumference\}<\/td>/, "the size guide prints the chart the product page's sizes come from");
+  assert.doesNotMatch(guide, /India|<th>UK<\/th>/, "the guide no longer reads off India sizes");
+  assert.deepEqual([...RING_SIZES], RING_SIZE_CHART.map(row => row.us));
+  assert.deepEqual([...RING_SIZES], Array.from({ length: 21 }, (_, index) => String(3 + index / 2)), "US 3 to 13 in half sizes");
+  for (const row of RING_SIZE_CHART) {
+    // A US size is an inside diameter of 11.63 mm plus 0.8128 mm per size.
+    const diameter = 11.63 + 0.8128 * Number(row.us);
+    assert.equal(row.diameter, diameter.toFixed(1), `US ${row.us} diameter`);
+    assert.equal(row.circumference, (Math.PI * diameter).toFixed(1), `US ${row.us} circumference`);
+  }
+  assert.deepEqual(RING_SIZE_CHART.find(row => row.us === "7"), { us: "7", diameter: "17.3", circumference: "54.4" });
+  for (const value of ["3", "6.5", "12", "13"]) assert.ok(isRingSize(value), value);
+  for (const value of [12, 6.5, "2.5", "13.5", "6.25", "7.0", "18", "", " 12", undefined, null]) assert.equal(isRingSize(value), false, JSON.stringify(value));
+  assert.equal(ringSizeText("6.5"), "Ring size 6.5 (US)");
+  assert.match(read("src/components/commerce/product-detail.tsx"), /<span id=\{ringSizeLabelId\}>Ring size \(US\)<\/span>/);
 });
 
 test("the product page asks rings for a size where the Setting buttons were, and drops the Setting choice", () => {
@@ -1489,7 +1499,8 @@ test("the diamond size and the ring size are dropdowns that work with a keyboard
 });
 
 test("typing on an option dropdown moves to the row that starts with what was typed", () => {
-  const sizes = ["Select", ...RING_SIZES];
+  // A list of its own: the search is about rows of text, whatever sizes the rings are offered in.
+  const sizes = ["Select", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18"];
   const at = size => sizes.indexOf(size);
   assert.equal(typeaheadMatch(sizes, "1", 0), at("10"), "one key finds the first row that starts with it");
   assert.equal(typeaheadMatch(sizes, "12", at("10")), at("12"), "keys typed together are one word");

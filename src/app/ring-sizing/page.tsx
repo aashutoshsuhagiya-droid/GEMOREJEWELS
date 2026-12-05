@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { Metadata } from "next";
+import { RING_SIZE_CHART } from "@/lib/ring-sizes";
 import { metadataForPath } from "@/lib/seo";
 import { siteImage } from "@/lib/site-image-store";
 import { imageNeedsUnoptimized } from "@/lib/site-images";
@@ -10,23 +11,8 @@ export function generateMetadata(): Metadata {
   return metadataForPath("/ring-sizing", "Ring sizing guide", "Measure your ring size at home in five simple steps — with our full ring size chart and fitting tips.");
 }
 
-type SizeRow = { india: number; uk: string; us: number; diameter: string; circumference: string };
-
-const sizeChart: SizeRow[] = [
-  { india: 6, uk: "L", us: 3, diameter: "14.7", circumference: "46.1" },
-  { india: 7, uk: "N", us: 4, diameter: "15.0", circumference: "47.1" },
-  { india: 8, uk: "P", us: 5, diameter: "15.3", circumference: "48.0" },
-  { india: 9, uk: "R", us: 6, diameter: "15.7", circumference: "49.3" },
-  { india: 10, uk: "T", us: 7, diameter: "16.0", circumference: "50.2" },
-  { india: 11, uk: "V", us: 8, diameter: "16.3", circumference: "51.2" },
-  { india: 12, uk: "X", us: 9, diameter: "16.7", circumference: "52.5" },
-  { india: 13, uk: "Z1", us: 10, diameter: "17.0", circumference: "53.4" },
-  { india: 14, uk: "Z3", us: 11, diameter: "17.3", circumference: "54.5" },
-  { india: 15, uk: "Z5", us: 12, diameter: "17.7", circumference: "55.6" },
-  { india: 16, uk: "Z7", us: 13, diameter: "18.0", circumference: "56.5" },
-  { india: 17, uk: "Z9", us: 14, diameter: "18.3", circumference: "57.6" },
-  { india: 18, uk: "Z+1", us: 15, diameter: "18.7", circumference: "58.7" },
-];
+// The chart is the list of sizes the product page offers (RING_SIZE_CHART in src/lib/ring-sizes.ts), so the
+// two cannot differ.
 
 // image is the key of the step's photo in Admin → Site images, which also holds its alt text.
 const steps = [
@@ -51,7 +37,7 @@ const steps = [
   {
     number: "04",
     title: "Match the chart",
-    body: "Find your measurement in the circumference column of our ring size chart below. The corresponding India size is your perfect fit.",
+    body: "Find your measurement in the circumference column of our ring size chart below. The corresponding US size is your perfect fit.",
     image: "ring-sizing.step4",
   },
 ];
@@ -150,7 +136,7 @@ export default function RingSizingPage() {
           <div className="section-heading center">
             <p className="eyebrow">Reference guide</p>
             <h2>Ring size chart</h2>
-            <p className="lede">Match your finger circumference to your India ring size below.</p>
+            <p className="lede">Match your finger circumference to your US ring size below.</p>
           </div>
 
           <div className="rs-chart-wrapper">
@@ -158,19 +144,15 @@ export default function RingSizingPage() {
               <table className="rs-chart-table">
                 <thead>
                   <tr>
-                    <th>India</th>
-                    <th>UK</th>
-                    <th>US</th>
+                    <th>US size</th>
                     <th>Diameter (mm)</th>
                     <th>Circumference (mm)</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {sizeChart.map((row) => (
-                    <tr key={row.india}>
-                      <td className="rs-chart-size">{row.india}</td>
-                      <td>{row.uk}</td>
-                      <td>{row.us}</td>
+                  {RING_SIZE_CHART.map((row) => (
+                    <tr key={row.us}>
+                      <td className="rs-chart-size">{row.us}</td>
                       <td>{row.diameter}</td>
                       <td className="rs-chart-circumference">{row.circumference}</td>
                     </tr>
@@ -178,7 +160,7 @@ export default function RingSizingPage() {
                 </tbody>
               </table>
             </div>
-            <p className="rs-chart-note">Sizes shown in Indian standard. Measurements are approximate and may vary slightly by manufacturer.</p>
+            <p className="rs-chart-note">Sizes shown in US standard. Measurements are approximate and may vary slightly by manufacturer.</p>
           </div>
         </div>
       </section>
