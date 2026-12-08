@@ -8,9 +8,9 @@
 //
 // Keep this module free of runtime imports so tests/domain.test.mjs can load it directly.
 
-export type SiteImageGroup = "Homepage" | "Diamond shapes" | "Collection page tiles" | "Ring size guide" | "Ring styles page" | "Showroom page" | "Welcome offer popup";
+export type SiteImageGroup = "Homepage" | "Diamond shapes" | "Shape filter tiles" | "Collection page tiles" | "Ring size guide" | "Ring styles page" | "Showroom page" | "Welcome offer popup";
 
-export const siteImageGroups: readonly SiteImageGroup[] = ["Homepage", "Diamond shapes", "Collection page tiles", "Ring size guide", "Ring styles page", "Showroom page", "Welcome offer popup"];
+export const siteImageGroups: readonly SiteImageGroup[] = ["Homepage", "Diamond shapes", "Shape filter tiles", "Collection page tiles", "Ring size guide", "Ring styles page", "Showroom page", "Welcome offer popup"];
 
 export type SiteImageSlot = {
   key: string;
@@ -41,6 +41,7 @@ const CENTRE_TIP = "Keep the piece in the middle: the edges are cropped on some 
 const HOME_HERO_TIP = "A wide photo with the subject in the middle or just left of it. On desktop the heading covers the right side, and phones show only the middle strip.";
 const PAGE_HERO_TIP = "A wide photo with the subject in the middle. The heading is drawn over the darkened lower part, and phones show only the middle strip.";
 const SHAPE_TIP = "A ring cut-out on a pure white background (#FFFFFF), centred, with a little space around it.";
+const SHAPE_TILE_TIP = "A square picture of the diamond shape on a transparent or pure white background (#FFFFFF), filling most of the square. It is shown small, so fine detail is lost.";
 
 const homeCategories = [
   { id: "engagement", name: "Engagement Rings", photo: RING },
@@ -83,6 +84,8 @@ const ringStyles = [
 const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 
 export const shapeImageKey = (shape: string) => `shape.${slug(shape)}`;
+// The small picture on a shape's button in the shape filter row. Not the ring photo above.
+export const shapeTileImageKey = (shape: string) => `shape-tile.${slug(shape)}`;
 
 export const siteImageSlots: readonly SiteImageSlot[] = [
   // ── Homepage, in page order ──
@@ -102,6 +105,10 @@ export const siteImageSlots: readonly SiteImageSlot[] = [
 
   // ── Diamond shapes: one ring photo per shape ──
   ...shapes.map((shape): SiteImageSlot => ({ key: shapeImageKey(shape), group: "Diamond shapes", label: `${shape} ring`, where: shape === "Heart" ? "Shape row at the top of the Engagement Rings collection page" : "\"Shop by diamond shape\" on the homepage, and the shape row on the Engagement Rings collection page", width: 800, height: 600, fit: "contain", tip: SHAPE_TIP, src: shape === "Heart" ? "" : `/images/shapes/${slug(shape)}.png` })),
+
+  // ── Shape filter tiles: the row of shape buttons on collection pages that have no picture strip. Every slot starts
+  // empty, and a button without a picture keeps its drawn line icon (ShapeIcon). ──
+  ...shapes.map((shape): SiteImageSlot => ({ key: shapeTileImageKey(shape), group: "Shape filter tiles", label: `${shape} tile`, where: "The row of shape buttons at the top of collection pages such as Fine Jewellery, Sale, Best Sellers and Gifts. Until you upload a picture, the button shows its line icon.", width: 400, height: 400, fit: "contain", tip: SHAPE_TILE_TIP, src: "" })),
 
   // ── Ring size guide (/ring-sizing) ──
   { key: "ring-sizing.hero", group: "Ring size guide", label: "Hero banner", where: "The banner at the top of the ring size guide", width: 2400, height: 1000, fit: "cover", tip: PAGE_HERO_TIP, src: "/images/ring-sizing/step4-chart.jpg", alt: "Ring size chart — find your perfect fit" },
@@ -146,6 +153,8 @@ export function subcategorySlots(groups: SubcategoryGroups): SiteImageSlot[] {
 // ── Images managed on other admin screens. Listed here so the sizes are stated in one place. ──
 export const PRODUCT_IMAGE_SIZE = { width: 1600, height: 1600 } as const;
 export const BLOG_COVER_SIZE = { width: 1600, height: 900 } as const;
+// A collection's image is its share preview (Open Graph), so it has the shape link previews are drawn in.
+export const COLLECTION_IMAGE_SIZE = { width: 1200, height: 630 } as const;
 
 // ── What an image address may be ──
 

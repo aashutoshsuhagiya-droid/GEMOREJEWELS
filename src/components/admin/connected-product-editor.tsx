@@ -7,6 +7,7 @@ import type { AdminProduct, Collection, ProductImage, SeoPage } from "@/shared/a
 import { siteUrl } from "@/shared/site-config";
 import { STATIC_USD_RATES } from "@/lib/currency";
 import { jewelryTypeOptions } from "@/lib/jewelry-type";
+import { collectionKind } from "@/lib/collection-rules";
 import { DIAMOND_SIZES, caratValue, diamondSizeError, isDiamondSizePrice, type DiamondSize, type DiamondSizePrices } from "@/lib/diamond-sizes";
 import { metalChoices, metalError, metalOptions, type MetalChoice, type MetalPrices } from "@/lib/product-options";
 import type { Metal } from "@/data/products";
@@ -48,7 +49,7 @@ function plainText(value: string) {
   return value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function RichTextField({ id, label, value, onChange, rows = 5 }: { id: string; label: string; value: string; onChange: (value: string) => void; rows?: number }) {
+export function RichTextField({ id, label, value, onChange, rows = 5 }: { id: string; label: string; value: string; onChange: (value: string) => void; rows?: number }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   function format(command: RichTextCommand) {
@@ -162,12 +163,18 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
 
   const primaryImage = images.find((image) => image.isPrimary) ?? images[0];
   const primaryCollection = selectedCollectionIds[0] ?? "aaria";
+  // Only a collection that is filled by hand can be ticked. An automatic one takes the product in by its conditions
+  // when the product is saved, and the site's built-in pages choose their own products. Ids that are not shown
+  // stay in selectedCollectionIds and are sent as they are: the server decides what a product save may change.
+  const manualCollections = collections.filter((collection) => collectionKind(collection) === "manual");
+  const automaticNames = collections.filter((collection) => collectionKind(collection) === "automatic" && collection.productIds.includes(productId)).map((collection) => collection.name);
+  const handPickedCount = collectionsLoading ? selectedCollectionIds.length : selectedCollectionIds.filter((id) => manualCollections.some((collection) => collection.id === id)).length;
   // The size equal to the product's own carat is priced by the main price field, so it is never sent.
   // Prices stay saved while the switch is off, minus any that would not pass, so turning it back on restores them.
   const enteredSizePrices: DiamondSizePrices = Object.fromEntries(DIAMOND_SIZES.flatMap(size => sizePrices[size].trim() && caratValue(size) !== caratValue(carat) ? [[size, Number(sizePrices[size])]] : []));
   const diamondSizePrices: DiamondSizePrices = sizesOn ? enteredSizePrices : Object.fromEntries(Object.entries(enteredSizePrices).filter(([, price]) => isDiamondSizePrice(price)));
   const sizeError = diamondSizeError({ carat, priceUsd: Number(priceUsd), diamondSizeOptions: sizesOn, diamondSizePrices });
-  const detailsValid = Boolean(name.trim() && slug.trim() && Number(priceUsd) > 0 && primaryImage?.src.trim() && selectedCollectionIds.length && metal.length);
+  const detailsValid = Boolean(name.trim() && slug.trim() && Number(priceUsd) > 0 && primaryImage?.src.trim() && handPickedCount && metal.length);
   // Only the ticked metals are sent. An empty box is missing, not 0.
   const metalPrices: MetalPrices = Object.fromEntries(metal.flatMap((name) => metalAmounts[name]?.trim() ? [[name, Number(metalAmounts[name])]] : []));
   const metalsError = metalError({ metal, metalPrices, priceUsd: Number(priceUsd), diamondSizeOptions: sizesOn, diamondSizePrices });
@@ -265,6 +272,10 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
     const collectionName = customCollectionName.trim();
     if (!collectionName) return;
     const existing = collections.find((collection) => collection.name.toLowerCase() === collectionName.toLowerCase());
+    if (existing && collectionKind(existing) !== "manual") {
+      setNotice(`${existing.name} chooses its products by itself, so it cannot be ticked here.`);
+      return;
+    }
     if (existing) {
       setSelectedCollectionIds((current) => current.includes(existing.id) ? current : [...current, existing.id]);
       setCustomCollectionName("");
@@ -374,19 +385,6 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
         body: JSON.stringify({ value })
       });
 
-      const membershipUpdates = collections.flatMap((collection) => {
-        const selected = selectedCollectionIds.includes(collection.id);
-        const included = collection.productIds.includes(productId);
-        if (selected === included) return [];
-        const productIds = selected ? [...collection.productIds, productId] : collection.productIds.filter((id) => id !== productId);
-        return [requestJson<Collection>("/api/admin/collections", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ value: { ...collection, productIds } })
-        })];
-      });
-      await Promise.all(membershipUpdates);
-
       const seoValue: SeoPage = {
         id: `seo-${value.id}`,
         pageType: "product",
@@ -486,10 +484,11 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
           <p className="mt-1 text-xs text-[#737373]">Choose every collection this product belongs to. Membership is saved on both records.</p>
           {collectionsLoading ? <div className="mt-4 h-16 animate-pulse rounded-md bg-[#f1eee9]" /> : <fieldset className="mt-4">
             <legend className="sr-only">Product collections</legend>
-            <div className="grid gap-2 sm:grid-cols-2">{collections.map((collection) => <label key={collection.id} className={`flex cursor-pointer items-center gap-3 rounded-md border px-3 py-3 text-sm ${selectedCollectionIds.includes(collection.id) ? "border-[#236339] bg-[#eef5ef]" : "border-[#d4d0cc]"}`}>
+            <div className="grid gap-2 sm:grid-cols-2">{manualCollections.map((collection) => <label key={collection.id} className={`flex cursor-pointer items-center gap-3 rounded-md border px-3 py-3 text-sm ${selectedCollectionIds.includes(collection.id) ? "border-[#236339] bg-[#eef5ef]" : "border-[#d4d0cc]"}`}>
               <input type="checkbox" checked={selectedCollectionIds.includes(collection.id)} onChange={() => toggleCollection(collection.id)} />
               <span><strong className="block text-[#253e2b]">{collection.name}</strong><span className="text-[11px] text-[#737373]">{collection.productIds.length} products</span></span>
             </label>)}</div>
+            {automaticNames.length ? <p className="mt-3 text-xs leading-5 text-[#5f5a55]" data-automatic-collections>Also in, by their conditions: <strong className="font-medium text-[#253e2b]">{automaticNames.join(", ")}</strong>. Automatic collections are worked out again each time the product is saved.</p> : null}
           </fieldset>}
           <div className="mt-4 rounded-md bg-[#faf6ef] p-3">
             <label htmlFor="custom-collection" className="text-xs font-medium">Create a custom collection</label>

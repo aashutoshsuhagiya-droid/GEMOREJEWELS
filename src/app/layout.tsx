@@ -37,7 +37,9 @@ export const dynamic = "force-dynamic";
 export function generateMetadata(): Metadata { return metadataForPath("/", "Fine lab-grown diamond jewellery", "Fine lab-grown diamond jewellery, considered for a lifetime."); }
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const collectionRecords = adminRepository.list("collections").sort((a, b) => a.homepageOrder - b.homepageOrder);
+  // The mega menu lists the collections whose "Show in the header menu" is on (Admin → Collections) and that are not
+  // hidden, in the menu order set there. Only those can supply the featured tile.
+  const collectionRecords = adminRepository.list("collections").filter(collection => collection.homepage && !collection.hidden).sort((a, b) => a.homepageOrder - b.homepageOrder);
   const collections = collectionRecords.map(({ id, name, slug }) => ({ id, name, slug }));
   const products = adminRepository.listProducts().filter(product => product.status === "active");
   const featureId = collectionRecords.find(collection => collection.megaProductId)?.megaProductId;

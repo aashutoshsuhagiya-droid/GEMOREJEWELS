@@ -11,11 +11,13 @@ import { TYPEAHEAD_RESET_MS, typeaheadMatch } from "../src/lib/option-select.ts"
 import { ENGRAVING_MAX_LENGTH, engravingError, engravingText, normalizeEngraving } from "../src/lib/engraving.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
+import { builtInCollections, builtInSlugs, isBuiltInSlug, selectBuiltInProducts } from "../src/data/built-in-collections.ts";
+import { COLLECTION_LIMITS, applyManualMembers, collectionHandleError, collectionKind, handPickedIds, handleFromTitle, hasHandPicked, matchesRule, readCollectionInput, readSeoInput, reconcileMembership, ruleError, ruleFields } from "../src/lib/collection-rules.ts";
 import { PRODUCTS_PER_PAGE, clampPage, pageCount, paginationItems, parsePage } from "../src/lib/pagination.ts";
 import { collectionSearch, parseSort, readFilters } from "../src/lib/collection-url.ts";
 import { MIN_SESSION_SECRET_LENGTH, adminPassword, sessionSecret, usesDemoPassword } from "../src/lib/auth-config.ts";
 import { sqliteDatabasePath } from "../src/lib/sqlite-storage.ts";
-import { BLOG_COVER_SIZE, PRODUCT_IMAGE_SIZE, imageNeedsUnoptimized, isAllowedImageSrc, isMediaId, mediaIdFromSrc, resolveSiteImage, resolveSiteImages, shapeImageKey, siteImageGroups, siteImageSlots, sizeLabel, sizeVerdict, subcategoryImageKey, subcategorySlots, uploadDimensions } from "../src/lib/site-images.ts";
+import { BLOG_COVER_SIZE, COLLECTION_IMAGE_SIZE, PRODUCT_IMAGE_SIZE, imageNeedsUnoptimized, isAllowedImageSrc, isMediaId, mediaIdFromSrc, resolveSiteImage, resolveSiteImages, shapeImageKey, shapeTileImageKey, siteImageGroups, siteImageSlots, sizeLabel, sizeVerdict, subcategoryImageKey, subcategorySlots, uploadDimensions } from "../src/lib/site-images.ts";
 import { MAX_IMAGE_SIDE, MAX_UPLOAD_BYTES, imageInfo } from "../src/lib/image-info.ts";
 import { DEFAULT_CURRENCY, STATIC_USD_RATES, STATIC_RATES_UPDATED_AT, currencyAmount, currencyOptions, currencySymbol, formatCurrencyAmount, isCurrencyCode } from "../src/lib/currency.ts";
 import { inferJewelryType, isJewelryType, migrateProductJewelryTypes } from "../src/lib/jewelry-type.ts";
@@ -454,8 +456,22 @@ test("storefront pages read their pictures from the site image registry", () => 
   assert.ok(used.length >= 35, "found the keys the pages use (" + used.length + ")");
   for (const key of used) assert.ok(keys.has(key), '"' + key + '" is read by a page but is not a slot in src/lib/site-images.ts');
   // Every fixed slot is shown somewhere, apart from the shape rings, which the two shape rows read by shape name.
-  for (const slot of siteImageSlots) if (!slot.key.startsWith("shape.")) assert.ok(used.includes(slot.key), slot.key + " is a slot that no page reads");
+  // and the shape filter tiles, which the collection page reads the same way.
+  for (const slot of siteImageSlots) if (!/^shape(?:-tile)?\./.test(slot.key)) assert.ok(used.includes(slot.key), slot.key + " is a slot that no page reads");
   assert.match(files.home, /images\[shapeImageKey\(shape\)\]/, "the homepage shape picker gets each shape's slot");
+  const collectionPage = read("src/app/collections/[slug]/page.tsx");
+  assert.match(collectionPage, /for \(const shape of diamondShapes\) \{ const src = siteImage\(shapeTileImageKey\(shape\)\)\.src; if \(src\) shapeImages\[shape\] = src; \}/, "the shape filter row reads each shape's tile slot");
+  assert.match(collectionPage, /<CollectionClient [^>]*shapeImages=\{shapeImages\}/, "and hands the pictures to the row");
+  for (const shape of diamondShapes) {
+    const slot = siteImageSlots.find(candidate => candidate.key === shapeTileImageKey(shape));
+    assert.ok(slot, shape + " has no shape filter tile slot");
+    assert.equal(slot.src, "", shape + ": a tile without an upload keeps its line icon, so the slot starts empty");
+    assert.equal(slot.alt, undefined, shape + ": the tile picture is decorative, the button is named by the shape under it");
+    assert.equal(slot.fit, "contain");
+  }
+  const selector = read("src/components/commerce/shape-selector.tsx");
+  assert.match(selector, /\{image \? <ShapeTilePicture shape=\{shape\} image=\{image\} key=\{image\}\/> : <ShapeIcon shape=\{shape\}\/>\}/, "a shape without a picture shows its line icon");
+  assert.match(selector, /if \(broken\) return <ShapeIcon shape=\{shape\}\/>;/, "a picture that does not load falls back to the line icon");
   assert.match(read("src/app/collections/[slug]/page.tsx"), /siteImage\(subcategoryImageKey\(slug, item\.name\)\)/, "collection strips read each tile's slot");
   assert.match(files.showroomPage, /export const dynamic = "force-dynamic";/, "a statically built page would keep showing the old photo");
 });
@@ -1231,10 +1247,9 @@ test("collection pagination reads the page parameter, counts pages and lists at 
 });
 
 test("collection descriptions and FAQs are plain text, belong to a real collection page and never repeat", () => {
-  // The built-in collection pages are the keys of `copy` in the page file. Aaria, Kavya and Mira are the seeded admin collections.
-  const page = read("src/app/collections/[slug]/page.tsx");
-  const builtIn = [...page.matchAll(/^ {2}"?([a-z0-9-]+)"?: \{ title: "/gm)].map(match => match[1]);
-  assert.ok(builtIn.length >= 16 && builtIn.includes("engagement") && builtIn.includes("fine-jewelry"), "could not read the collection slugs from the page file");
+  // The built-in collection pages are listed in src/data/built-in-collections.ts. Aaria, Kavya and Mira are the seeded admin collections.
+  const builtIn = builtInSlugs;
+  assert.ok(builtIn.length >= 16 && builtIn.includes("engagement") && builtIn.includes("fine-jewelry"), "could not read the collection slugs from the built-in table");
   const slugs = new Set([...builtIn, "aaria", "kavya", "mira"]);
 
   const plain = (text, label) => {
@@ -1269,6 +1284,322 @@ test("collection descriptions and FAQs are plain text, belong to a real collecti
   const pairs = entries.flatMap(([, content]) => (content.faqs ?? []).map(faq => `${faq.question}\n${faq.answer}`.toLowerCase()));
   assert.equal(new Set(pairs).size, pairs.length, "the same question and answer may be marked up as FAQ data on one page only");
 });
+
+// ── Collections: conditions, built-in pages, membership and the server rules ──
+test("an automatic collection reads eight product fields, and a rule that cannot be read is refused", () => {
+  // An older record: metal names from before 10K and 14K, a shape and a setting typed with stray spaces and capitals.
+  const ring = { jewelryType: "ring", shape: "radiant ", setting: " Halo", metal: ["18ct Yellow Gold", "18ct White Gold"], priceUsd: 2500, readyToShip: true, badges: ["Bestseller"], name: "Kavya Radiant Bloom" };
+  const cases = [
+    ["jewelryType", "is", "ring", true], ["jewelryType", "is", "earring", false], ["jewelryType", "is-not", "ring", false], ["jewelryType", "is-not", "earring", true],
+    ["shape", "is", "Radiant", true], ["shape", "is", "Oval", false], ["shape", "is-not", "Radiant", false], ["shape", "is-not", "Oval", true],
+    ["setting", "is", "halo", true], ["setting", "is", " HALO ", true], ["setting", "is", "Bezel", false], ["setting", "is-not", "Halo", false], ["setting", "is-not", "Bezel", true],
+    ["metal", "includes", "18K Yellow Gold", true], ["metal", "includes", "14K Yellow Gold", false], ["metal", "does-not-include", "18K Yellow Gold", false], ["metal", "does-not-include", "14K Yellow Gold", true],
+    ["priceUsd", "greater-than", "2000", true], ["priceUsd", "greater-than", "2500", false], ["priceUsd", "less-than", "3000", true], ["priceUsd", "less-than", "2500", false],
+    ["readyToShip", "is", "yes", true], ["readyToShip", "is", "no", false],
+    ["badge", "includes", "Bestseller", true], ["badge", "includes", "Sale", false], ["badge", "does-not-include", "Sale", true], ["badge", "does-not-include", "Bestseller", false],
+    ["title", "contains", "radiant", true], ["title", "contains", " BLOOM ", true], ["title", "contains", "trilogy", false], ["title", "does-not-contain", "trilogy", true], ["title", "does-not-contain", "Kavya", false],
+  ];
+  for (const [field, relation, value, expected] of cases) {
+    const rule = { match: "all", conditions: [{ field, relation, value }] };
+    assert.equal(ruleError(rule), null, `${field} ${relation} ${value} is a condition the editor can save`);
+    assert.equal(matchesRule(ring, rule), expected, `${field} ${relation} "${value}"`);
+  }
+  // Every field is tried with every relation it offers.
+  assert.deepEqual(ruleFields.map(field => field.label), ["Product type", "Diamond shape", "Setting", "Metal", "Price (USD)", "Ready to ship", "Badge", "Title"]);
+  for (const field of ruleFields) for (const relation of field.relations) assert.ok(cases.some(([id, tried]) => id === field.id && tried === relation.id), `${field.label} ${relation.label} is not tried`);
+  assert.deepEqual(ruleFields.find(field => field.id === "shape").options.map(option => option.value), [...diamondShapes]);
+  assert.deepEqual(ruleFields.find(field => field.id === "metal").options.map(option => option.value), metalOptions.map(option => option.name));
+  assert.deepEqual(ruleFields.find(field => field.id === "badge").options.map(option => option.value), ["New", "Bestseller", "Sale"]);
+
+  // A record saved with metal prices offers only the metals it lists.
+  const priced = { ...ring, metal: ["14K Rose Gold"], metalPrices: { "14K Rose Gold": 0 } };
+  assert.equal(matchesRule(priced, { match: "all", conditions: [{ field: "metal", relation: "includes", value: "14K Rose Gold" }] }), true);
+  assert.equal(matchesRule(priced, { match: "all", conditions: [{ field: "metal", relation: "includes", value: "18K Yellow Gold" }] }), false);
+  assert.equal(matchesRule({ ...ring, readyToShip: false }, { match: "all", conditions: [{ field: "readyToShip", relation: "is", value: "no" }] }), true);
+
+  // All conditions against any condition.
+  const two = [{ field: "jewelryType", relation: "is", value: "ring" }, { field: "shape", relation: "is", value: "Oval" }];
+  assert.equal(matchesRule(ring, { match: "all", conditions: two }), false);
+  assert.equal(matchesRule(ring, { match: "any", conditions: two }), true);
+  assert.equal(matchesRule(ring, { match: "all", conditions: [two[0], { field: "shape", relation: "is", value: "Radiant" }] }), true);
+
+  // What cannot be saved, and matches nothing if it is met anyway.
+  const one = { field: "jewelryType", relation: "is", value: "ring" };
+  const refused = [
+    [{ match: "all", conditions: [] }, "a rule with no conditions"],
+    [{ match: "all", conditions: [{ field: "status", relation: "is", value: "active" }] }, "a field a condition cannot read"],
+    [{ match: "all", conditions: [{ field: "productType", relation: "is", value: "ring" }] }, "an unknown field with a value another field would take"],
+    [{ match: "all", conditions: [{ field: "shape", relation: "contains", value: "Radiant" }] }, "a relation the field does not offer"],
+    [{ match: "all", conditions: [{ field: "priceUsd", relation: "less-than", value: "-1" }] }, "a negative price"],
+    [{ match: "all", conditions: [{ field: "priceUsd", relation: "less-than", value: "cheap" }] }, "a price that is not a number"],
+    [{ match: "all", conditions: [{ field: "shape", relation: "is", value: "Trillion" }] }, "a shape that is not offered"],
+    [{ match: "all", conditions: [{ field: "title", relation: "contains", value: "   " }] }, "an empty text"],
+    [{ match: "all", conditions: Array.from({ length: 11 }, () => one) }, "an eleventh condition"],
+    [{ match: "some", conditions: [one] }, "neither all nor any"],
+    [{ conditions: [one] }, "no all or any"],
+    [null, "no rule"],
+  ];
+  for (const [rule, label] of refused) {
+    assert.equal(typeof ruleError(rule), "string", `${label} must be refused`);
+    assert.equal(matchesRule(ring, rule), false, `${label} must match nothing`);
+  }
+  assert.equal(COLLECTION_LIMITS.conditions, 10);
+  assert.equal(ruleError({ match: "any", conditions: Array.from({ length: 10 }, () => one) }), null, "ten conditions are allowed");
+  assert.equal(ruleError({ match: "all", conditions: [{ field: "priceUsd", relation: "greater-than", value: "0" }] }), null, "a price of 0 is allowed");
+});
+
+test("the sixteen built-in collection pages are one list that the page, the admin and the server rules read", () => {
+  assert.deepEqual(builtInSlugs, ["engagement", "wedding", "fine-jewelry", "ready-to-ship", "sale", "loose-stones", "best-sellers", "gifts", "gift-for-her", "gift-for-him", "under-100", "under-200", "under-300", "earrings", "bracelets", "necklaces"]);
+  assert.equal(new Set(builtInSlugs).size, 16, "every slug is listed once");
+  for (const slug of builtInSlugs) {
+    const page = builtInCollections[slug];
+    for (const key of ["title", "eyebrow", "description", "products"]) {
+      assert.equal(typeof page[key], "string", `${slug}: ${key}`);
+      assert.ok(page[key].trim() === page[key] && page[key].length > 0, `${slug}: ${key} is not empty and has no space at either end`);
+    }
+    assert.match(page.products, /^[A-Z].*\.$/, `${slug}: the admin's sentence is a full sentence`);
+    assert.equal(isBuiltInSlug(slug), true);
+  }
+  for (const value of ["aaria", "radiant-cut-engagement-rings", "", "toString", "constructor", "__proto__", undefined, 7]) assert.equal(isBuiltInSlug(value), false, `${String(value)} is not a built-in page`);
+  assert.equal(builtInCollections.engagement.eyebrow, "A lifetime moment");
+  assert.equal(builtInCollections["ready-to-ship"].eyebrow, "Ready when you are");
+
+  // The rules themselves, on products as the storefront sees them.
+  const piece = (id, extra = {}) => ({ id, jewelryType: "ring", setting: "Solitaire", category: "engagement", usdPrice: 1000, readyToShip: false, reviewCount: 0, rating: 0, ...extra });
+  const products = [
+    piece("a", { usdPrice: 300 }), piece("b", { usdPrice: 100, setting: "Band", readyToShip: true }), piece("c", { usdPrice: 101, jewelryType: "earring", category: "fine-jewelry" }),
+    piece("d", { usdPrice: 5000, jewelryType: "loose-stone", category: "loose-stones" }), piece("e", { usdPrice: 90, jewelryType: "necklace", category: "fine-jewelry", tag: "Bestseller" }),
+    piece("f", { setting: "Three-Stone", category: "wedding", reviewCount: 40 }), piece("g", { setting: "Signet", reviewCount: 12, rating: 5 }), piece("h", { reviewCount: 12, rating: 4 }), piece("i"), piece("j", { jewelryType: "bracelet" }),
+  ];
+  const ids = slug => selectBuiltInProducts(slug, products).map(product => product.id);
+  assert.deepEqual(ids("sale"), ["e", "b", "c", "a", "f", "g", "h", "i", "j", "d"], "sale: every product, lowest price first");
+  assert.deepEqual(ids("ready-to-ship"), ["b"]);
+  assert.deepEqual(ids("best-sellers"), ["e", "f", "g", "h", "a", "b", "c", "d"], "best sellers: the badge first, then reviews, then rating, eight at most");
+  assert.deepEqual(ids("under-100"), ["b", "e"], "up to and including the price");
+  assert.deepEqual(ids("under-200"), ["b", "c", "e"]);
+  assert.deepEqual(ids("gift-for-her"), ["c", "e"]);
+  assert.deepEqual(ids("gift-for-him"), ["b", "g"]);
+  assert.deepEqual(ids("loose-stones"), ["d"]);
+  assert.deepEqual(ids("earrings"), ["c"]);
+  assert.deepEqual(ids("bracelets"), ["j"]);
+  assert.deepEqual(ids("necklaces"), ["e"]);
+  assert.deepEqual(ids("wedding"), ["f"]);
+  assert.deepEqual(ids("fine-jewelry"), ["c", "e"]);
+  assert.deepEqual(ids("gifts"), ids("fine-jewelry"));
+  assert.deepEqual(ids("engagement"), ["a", "b", "g", "h", "i", "j"]);
+  assert.deepEqual(ids("aaria"), [], "a slug that is not a built-in page selects nothing");
+
+  const page = read("src/app/collections/[slug]/page.tsx");
+  assert.doesNotMatch(page, /const copy\b/, "the table lives in src/data/built-in-collections.ts, not in the page");
+  assert.match(page, /const builtIn = builtInCollection\(slug\);/);
+  // A built-in page always uses its rule, with or without a record. Any other collection shows its active members.
+  assert.match(page, /const collection = builtIn \? selectBuiltInProducts\(slug, activeProducts\.map\(toStorefrontProduct\)\) : activeProducts\.filter\(product => memberIds\.has\(product\.id\)\)\.map\(toStorefrontProduct\);/);
+  assert.match(page, /eyebrow: record\?\.eyebrow\?\.trim\(\) \|\| builtIn\?\.eyebrow \|\| "A GEMOIRE collection",/);
+  assert.match(page, /\{details\.description \? <p className="lede">\{details\.description\}<\/p> : null\}/, "an empty intro renders no paragraph");
+  assert.match(page, /if \(!builtIn && \(!record \|\| record\.hidden\)\) return undefined;/, "a hidden collection has no page");
+});
+
+test("a collection's title, URL handle, texts and image are checked before it is saved", () => {
+  for (const handle of ["radiant-cut-engagement-rings", "a", "ring2", "2026-edit", "x".repeat(80)]) assert.equal(collectionHandleError(handle), null, `${handle.slice(0, 30)} is a handle`);
+  for (const handle of ["Radiant", "-rings", "rings-", "cut--rings", "cut rings", "cut_rings", "ringé", "a/b", "x".repeat(81), "", undefined, 5]) assert.equal(typeof collectionHandleError(handle), "string", `${String(handle).slice(0, 30)} must be refused`);
+  assert.equal(COLLECTION_LIMITS.handle, 80);
+
+  assert.equal(handleFromTitle("Radiant Cut Diamond Engagement Rings"), "radiant-cut-diamond-engagement-rings");
+  assert.equal(handleFromTitle("  Café & Co.  "), "cafe-co");
+  assert.equal(handleFromTitle("!!!"), "");
+  const long = handleFromTitle("Seventy nine letters and then a break ".repeat(4));
+  assert.ok(long.length <= 80 && collectionHandleError(long) === null, "a long title still gives a handle that can be saved");
+
+  const base = { id: "radiant", name: "  Radiant Rings ", slug: "radiant-rings", description: " A line. ", coverImage: "", productIds: ["p1", "p1", 7, "p2"], homepage: true };
+  const { input } = readCollectionInput(base);
+  assert.deepEqual({ name: input.name, description: input.description, productIds: input.productIds, hidden: input.hidden, about: input.about, rule: input.rule, eyebrow: input.eyebrow }, { name: "Radiant Rings", description: "A line.", productIds: ["p1", "p2"], hidden: false, about: undefined, rule: undefined, eyebrow: "" });
+  assert.equal(readCollectionInput({ ...base, about: "" }).input.about, "", "an emptied Description is kept as empty, not as never set");
+  assert.equal(readCollectionInput({ ...base, about: "One\r\n\r\nTwo" }).input.about, "One\n\nTwo");
+  assert.equal(readCollectionInput({ ...base, coverImage: "/media/0123456789abcdef01234567.webp" }).input.coverImage, "/media/0123456789abcdef01234567.webp");
+  assert.equal(readCollectionInput({ ...base, name: "x".repeat(120), description: "x".repeat(300), eyebrow: "x".repeat(60), about: "x".repeat(20000) }).error, undefined, "the longest texts that are allowed");
+  assert.deepEqual(readCollectionInput({ ...base, rule: { match: "any", conditions: [{ field: "priceUsd", relation: "less-than", value: " 0500.50 ", extra: true }] } }).input.rule, { match: "any", conditions: [{ field: "priceUsd", relation: "less-than", value: "500.5" }] });
+
+  const refused = [
+    [{ name: "   " }, "a title of spaces"], [{ name: "x".repeat(121) }, "a title of 121 characters"], [{ name: "Two\nlines" }, "a title on two lines"],
+    [{ slug: "Radiant-Rings" }, "a handle in capitals"], [{ slug: "x".repeat(81) }, "a handle of 81 characters"],
+    [{ description: "x".repeat(301) }, "an intro of 301 characters"], [{ description: "Two\nlines" }, "an intro on two lines"],
+    [{ eyebrow: "x".repeat(61) }, "a small line of 61 characters"],
+    [{ about: "x".repeat(20001) }, "a Description of 20,001 characters"], [{ about: "Bell\u0007" }, "a control character in the Description"], [{ about: 7 }, "a Description that is not text"],
+    [{ coverImage: "javascript:alert(1)" }, "a script as the image"], [{ coverImage: "http://example.com/a.jpg" }, "an image that is not https"],
+    [{ rule: { match: "all", conditions: [] } }, "a rule with no conditions"],
+    [{ id: "" }, "no id"], [{ id: "a b" }, "an id with a space"],
+  ];
+  for (const [patch, label] of refused) assert.equal(typeof readCollectionInput({ ...base, ...patch }).error, "string", `${label} must be refused`);
+  assert.equal(typeof readCollectionInput(null).error, "string");
+
+  // The two search listing fields: one line each, and nothing when the request did not send them.
+  assert.equal(readSeoInput(undefined), null);
+  assert.deepEqual(readSeoInput({ title: "  Radiant\nrings ", description: 7 }), { title: "Radiant rings", description: "" });
+});
+
+test("a product's collections and a collection's products always say the same thing", () => {
+  const radiantRing = { match: "all", conditions: [{ field: "jewelryType", relation: "is", value: "ring" }, { field: "shape", relation: "is", value: "Radiant" }] };
+  const collections = [
+    { id: "aaria", slug: "aaria", productIds: ["p1", "p2"], megaProductId: "p1" },
+    { id: "kavya", slug: "kavya", productIds: ["p3", "p2"], megaProductId: "p9" },
+    { id: "zz-radiant", slug: "radiant-rings", productIds: [], rule: radiantRing },
+    { id: "all-rings", slug: "all-rings", productIds: ["p9"], rule: { match: "all", conditions: [radiantRing.conditions[0]] } },
+    // The record of a built-in page: its list means nothing and is left alone.
+    { id: "ready-to-ship", slug: "ready-to-ship", productIds: ["gone"], megaProductId: "gone" },
+  ];
+  const piece = (id, collectionIds, extra = {}) => ({ id, collectionIds, jewelryType: "ring", shape: "Oval", setting: "Solitaire", metal: ["Platinum"], priceUsd: 1000, readyToShip: false, badges: [], name: id, ...extra });
+  const products = [
+    piece("p1", ["aaria"], { shape: " radiant" }),
+    piece("p2", ["kavya", "aaria"]),
+    // A draft is a member too. Its automatic id was stored first, which must never reach a shopper.
+    piece("p3", ["zz-radiant", "kavya", "deleted-collection", "ready-to-ship"], { shape: "Radiant", status: "draft" }),
+    piece("p4", ["aaria"], { jewelryType: "earring" }),
+  ];
+  assert.deepEqual(collections.map(collectionKind), ["manual", "manual", "automatic", "automatic", "built-in"]);
+
+  const first = reconcileMembership(products, collections);
+  const ids = (state, id) => state.products.find(product => product.id === id).collectionIds;
+  const members = (state, id) => state.collections.find(collection => collection.id === id).productIds;
+  assert.deepEqual(ids(first, "p1"), ["aaria", "all-rings", "zz-radiant"], "hand-picked first, then the automatic ones");
+  assert.deepEqual(ids(first, "p2"), ["kavya", "aaria", "all-rings"], "hand-picked ids keep the order they had");
+  assert.deepEqual(ids(first, "p3"), ["kavya", "ready-to-ship", "all-rings", "zz-radiant"], "an automatic id never comes first, and the id of a deleted collection goes");
+  assert.deepEqual(ids(first, "p4"), ["aaria"]);
+  assert.equal(first.products[3], products[3], "a product that already agrees is not written again");
+  assert.deepEqual(members(first, "aaria"), ["p1", "p2", "p4"], "a product that carries the id joins the list");
+  assert.deepEqual(members(first, "kavya"), ["p3", "p2"]);
+  assert.deepEqual(members(first, "zz-radiant"), ["p1", "p3"], "the rule decides, whatever the product's status");
+  assert.deepEqual(members(first, "all-rings"), ["p1", "p2", "p3"], "an id the rule does not select is dropped");
+  assert.equal(first.collections[4], collections[4], "a built-in record is left as it is");
+  assert.equal(first.collections.find(collection => collection.id === "aaria").megaProductId, "p1");
+  assert.equal(first.collections.find(collection => collection.id === "kavya").megaProductId, undefined, "a featured tile that is not a member is cleared");
+
+  // Reconciled once, everything agrees: a second pass changes nothing.
+  const again = reconcileMembership(first.products, first.collections);
+  first.products.forEach((product, index) => assert.equal(again.products[index], product));
+  first.collections.forEach((collection, index) => assert.equal(again.collections[index], collection));
+
+  // A product changes and is saved: it leaves the automatic collection on both sides, and returns when it changes back.
+  const oval = reconcileMembership(first.products.map(product => product.id === "p1" ? { ...product, shape: "Oval" } : product), first.collections);
+  assert.deepEqual(ids(oval, "p1"), ["aaria", "all-rings"]);
+  assert.deepEqual(members(oval, "zz-radiant"), ["p3"]);
+  const back = reconcileMembership(oval.products.map(product => product.id === "p1" ? { ...product, shape: "Radiant" } : product), oval.collections);
+  assert.deepEqual(ids(back, "p1"), ["aaria", "all-rings", "zz-radiant"]);
+  assert.deepEqual(members(back, "zz-radiant"), ["p3", "p1"]);
+  for (const state of [first, oval, back]) assert.equal(ids(state, "p1")[0], "aaria", "the first id, which shoppers see as the product's collection, never changes");
+
+  // A product save chooses the hand-picked collections only.
+  assert.deepEqual(handPickedIds(["zz-radiant", "kavya", "aaria", "kavya", "nowhere", 7], ["aaria"], first.collections), ["kavya", "aaria"], "a request cannot add an automatic id, and keeps the order it sent");
+  assert.deepEqual(handPickedIds(["aaria"], ["aaria", "ready-to-ship", "all-rings"], first.collections), ["aaria", "ready-to-ship"], "the id of a built-in record stays as it was stored");
+  assert.deepEqual(handPickedIds(["aaria", "ready-to-ship"], ["aaria"], first.collections), ["aaria"], "and a request cannot add one");
+  assert.deepEqual(handPickedIds("aaria", undefined, first.collections), []);
+  // p4 is an earring. Its request asks for both automatic collections, and p1's request leaves them out.
+  const asked = first.products.map(product => product.id === "p4" ? { ...product, collectionIds: handPickedIds(["aaria", "zz-radiant", "all-rings"], product.collectionIds, first.collections) } : product.id === "p1" ? { ...product, collectionIds: handPickedIds(["aaria"], product.collectionIds, first.collections) } : product);
+  const afterRequests = reconcileMembership(asked, first.collections);
+  assert.deepEqual(ids(afterRequests, "p4"), ["aaria"], "a request cannot add an automatic membership");
+  assert.deepEqual(ids(afterRequests, "p1"), ["aaria", "all-rings", "zz-radiant"], "and cannot remove one");
+  assert.deepEqual(members(afterRequests, "zz-radiant"), ["p1", "p3"]);
+  assert.equal(hasHandPicked(["aaria", "zz-radiant"], first.collections), true);
+  assert.equal(hasHandPicked(["zz-radiant", "all-rings", "ready-to-ship", "nowhere"], first.collections), false, "a product needs a collection that was chosen for it by hand");
+
+  // Saving a manual collection makes the products follow.
+  const listed = applyManualMembers(first.products, "kavya", ["p4", "p2"]);
+  assert.deepEqual(listed.map(product => product.collectionIds.includes("kavya")), [false, true, false, true]);
+  assert.equal(listed[1], first.products[1], "a product that already agrees is the same object");
+  const saved = reconcileMembership(listed, first.collections.map(collection => collection.id === "kavya" ? { ...collection, productIds: ["p4", "p2"] } : collection));
+  assert.deepEqual(members(saved, "kavya"), ["p4", "p2"]);
+  assert.deepEqual(ids(saved, "p3"), ["ready-to-ship", "all-rings", "zz-radiant"]);
+
+  // A deleted collection: its id leaves every product.
+  const removed = reconcileMembership(first.products, first.collections.filter(collection => collection.id !== "aaria"));
+  assert.ok(removed.products.every(product => !product.collectionIds.includes("aaria")));
+});
+
+test("a collection's Description is shown as safe headings and paragraphs", async () => {
+  const { richTextBlocks } = await import("../src/lib/safe-rich-text.ts");
+  assert.deepEqual(richTextBlocks("First <strong>bold</strong> line\nsecond line\r\n\r\n<h3>Made to last</h3>\nA <a href=\"/ring-sizing\">guide</a> and <em>more</em>.\n\n\n\nLast."), [
+    { kind: "paragraph", html: "First <strong>bold</strong> line<br />second line" },
+    { kind: "heading", html: "Made to last" },
+    { kind: "paragraph", html: "A <a href=\"/ring-sizing\" rel=\"noreferrer\">guide</a> and <em>more</em>." },
+    { kind: "paragraph", html: "Last." },
+  ]);
+  assert.deepEqual(richTextBlocks("  \n\n "), [], "an empty Description shows no About section");
+  const hostile = richTextBlocks("<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n<a href=\"javascript:alert(1)\">x</a>\n\n<h3><script>1</script></h3>");
+  const html = hostile.map(block => block.html).join("\n");
+  assert.doesNotMatch(html, /<script|<img|javascript:|onerror=alert\(1\)>/i, "markup that could run is shown as text or as a harmless link");
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(html, /<a href="#" rel="noreferrer">x<\/a>/);
+
+  const section = read("src/components/commerce/collection-content.tsx");
+  assert.match(section, /const blocks = about === undefined \? \[\] : richTextBlocks\(about\);/, "the page never shows the Description without making it safe");
+  assert.match(section, /const description = about === undefined \? content\?\.description \?\? \[\] : \[\];/, "a record with a Description replaces the paragraphs written in code");
+  assert.match(read("src/app/collections/[slug]/page.tsx"), /<CollectionContent title=\{details\.title\} content=\{content\} about=\{record\?\.about\}\/>/);
+});
+
+test("collection saves, the header menu and old collection addresses go through the collection rules", () => {
+  // The collection page asks for a redirect before it answers 404: the catch-all route never sees /collections/….
+  const page = read("src/app/collections/[slug]/page.tsx");
+  const asks = page.indexOf("adminRepository.resolveRedirect(`/collections/${slug}`)");
+  assert.ok(asks > 0 && asks < page.indexOf("notFound();"), "the page looks for a redirect before notFound()");
+  assert.match(page, /if \(rule\?\.type === 301\) permanentRedirect\(rule\.to\);\s+if \(rule\?\.type === 302\) redirect\(rule\.to\);\s+notFound\(\);/);
+
+  // The header menu lists the collections that are switched into it and are not hidden, in both places that build it.
+  assert.match(read("src/app/layout.tsx"), /adminRepository\.list\("collections"\)\.filter\(collection => collection\.homepage && !collection\.hidden\)\.sort\(\(a, b\) => a\.homepageOrder - b\.homepageOrder\)/);
+  assert.match(read("src/app/api/storefront/navigation/route.ts"), /adminRepository\.list\("collections"\)\.filter\(item => item\.homepage && !item\.hidden && Boolean\(item\.megaProductId\)\)/);
+
+  // The product editor sends the product and nothing else: the server makes the collections follow.
+  const editor = read("src/components/admin/connected-product-editor.tsx");
+  assert.doesNotMatch(editor, /membershipUpdates/);
+  const productSave = editor.slice(editor.indexOf('await requestJson<AdminProduct>("/api/admin/products"'), editor.indexOf('await requestJson<SeoPage>("/api/admin/seoPages"'));
+  assert.ok(productSave.length > 0 && !productSave.includes("/api/admin/collections"), "no collection record is posted after a product save");
+  assert.equal(editor.split('"/api/admin/collections"').length - 1, 2, "the editor reads the collections and can create one, nothing more");
+  assert.match(editor, /const manualCollections = collections\.filter\(\(collection\) => collectionKind\(collection\) === "manual"\);/);
+  assert.match(editor, /\{manualCollections\.map\(\(collection\) => <label key=\{collection\.id\}/, "tick boxes for collections that are filled by hand only");
+  assert.match(editor, /primaryImage\?\.src\.trim\(\) && handPickedCount && metal\.length\)/, "at least one collection means one chosen by hand");
+  assert.match(read("src/components/admin/repository-discounts-screen.tsx"), /collections\.filter\(item => !isBuiltInSlug\(item\.slug\)\)\.map/, "a discount cannot be tied to a built-in page's record");
+
+  // Every write of a collection or a product passes the rules, inside the repository's one transaction.
+  assert.match(repository, /if \(kind === "collections"\) \{ value = saveCollection\(db, value as Collection, options\) as EntityMap\[K\]; return; \}/);
+  // Since inventory and collections were combined, the stock rules (saveProduct) wrap the membership write.
+  assert.match(repository, /if \(kind === "products"\) \{\s*const id = \(value as AdminProduct\)\.id;\s*saveProduct\(db, value as AdminProduct, options\.actor \?\? "Admin", product => \{ saveProductMembership\(db, product\); \}\);\s*value = entityGet\("products", id\) as EntityMap\[K\];\s*synchronizeProductSeo\(value as AdminProduct\);\s*return;\s*\}/);
+  assert.match(repository, /function saveProductMembership\(db: Sqlite, product: AdminProduct\): AdminProduct \{/);
+  assert.match(repository, /if \(kind === "collections"\) \{ removeCollection\(db, id\); return; \}/);
+  assert.doesNotMatch(repository, /synchronizeCollection\(/, "the old sync wrote a second search listing for a built-in page");
+  const save = repository.slice(repository.indexOf("function saveCollection("), repository.indexOf("function removeCollection("));
+  for (const [rule, pattern] of [
+    ["the fields are read by the shared check", /const read = readCollectionInput\(value\);\s+if \(read\.error !== undefined\) throw new Error\(read\.error\);/],
+    ["a built-in page's record keeps its handle", /if \(previous && isBuiltInSlug\(previous\.slug\)\) \{\s+if \(input\.slug !== previous\.slug\) throw new Error\(/],
+    ["no other collection takes a built-in page's handle", /\} else if \(isBuiltInSlug\(input\.slug\) && !\(options\.builtIn && !previous\)\) \{\s+throw new Error\(/],
+    ["handles are unique", /if \(stored\.collections\.some\(collection => collection\.id !== input\.id && collection\.slug === input\.slug\)\) throw new Error\(/],
+    ["a built-in page cannot be hidden", /if \(builtIn && input\.hidden\) throw new Error\(/],
+    ["a built-in page cannot have conditions", /if \(builtIn && input\.rule\) throw new Error\(/],
+    ["an automatic list is worked out on the server", /productIds: builtIn \|\| input\.rule \? previous\?\.productIds \?\? \[\] : input\.productIds\.filter\(id => known\.has\(id\)\),/],
+    ["both sides are reconciled", /const next = reconcileMembership\(products, collections\);/],
+    ["the search listing follows", /synchronizeCollectionSeo\(db, saved, previous, options\.seo \?\? null\);/],
+    ["the old address can redirect", /synchronizeCollectionRedirects\(db, saved, previous, options\.redirect === true\);/],
+  ]) assert.match(save, pattern, rule);
+  const listing = repository.slice(repository.indexOf("function synchronizeCollectionSeo("), repository.indexOf("function synchronizeCollectionRedirects("));
+  assert.match(listing, /const listings = entityList\("seoPages"\)\.filter\(page => page\.slug === path \|\| page\.slug === oldPath\);/, "the listing is found by its path, whatever its id");
+  assert.match(listing, /for \(const other of listings\) if \(other !== page\) db\.prepare\("DELETE FROM entity_store WHERE kind='seoPages' AND id=\?"\)\.run\(other\.id\);/, "one search listing per address");
+  assert.match(listing, /status: collection\.hidden \? "draft" : "published"/, "a hidden collection is noindex and out of the sitemap");
+  const removal = repository.slice(repository.indexOf("function removeCollection("), repository.indexOf("type StorefrontLineInput ="));
+  assert.match(removal, /if \(isBuiltInSlug\(collection\.slug\)\) throw new Error\(/);
+  assert.match(removal, /filter\(discount => discount\.scope === "category" && discount\.scopeId === id\)\.map\(discount => discount\.code\);\s+if \(codes\.length\) throw new Error\(/, "a collection a discount code is tied to is not deleted");
+
+  // The route hands a collection save its options, and still answers 401 before it reads a body.
+  const route = read("src/app/api/admin/[resource]/route.ts");
+  assert.match(route, /adminRepository\.upsert\("collections", body\.value as never, \{ builtIn: body\.builtIn === true, create: body\.create === true, seo: readSeoInput\(body\.seo\), redirect: body\.redirect === true \}\)/);
+  for (const method of ["POST", "DELETE"]) {
+    const handler = route.slice(route.indexOf(`export async function ${method}(`));
+    assert.ok(handler.indexOf('{ status: 401 }') > 0 && handler.indexOf('{ status: 401 }') < handler.indexOf("request.json()"), `${method} answers 401 before it reads the body`);
+  }
+  assert.match(route, /normalizeRedirect\(body\.value, adminRepository\.list\("redirects"\)\)/, "Admin → SEO redirects pass the same checks as a collection's own redirect");
+
+  for (const file of ["src/app/admin/collections/page.tsx", "src/app/admin/collections/new/page.tsx", "src/app/admin/collections/[id]/page.tsx"]) assert.equal(existsSync(resolve(root, file)), true, `${file} is missing`);
+  assert.doesNotMatch(read("src/components/admin/repository-catalog-extras.tsx"), /RepositoryCollectionsScreen/, "the old drawer screen is replaced");
+  assert.equal(COLLECTION_IMAGE_SIZE.width + "x" + COLLECTION_IMAGE_SIZE.height, "1200x630", "the collection image has the shape of a share preview");
+});
+
+// ── end of the collection tests ──
 
 test("collection URLs carry the filters, the shape and the sort, and read old quiz links", () => {
   const read = query => readFilters(new URLSearchParams(query));
@@ -1551,7 +1882,7 @@ test("a product write keeps the stored quantities, and a new product's opening s
   assert.equal(kept.name, "Renamed");
   assert.equal(kept.continueSelling, true);
   assert.deepEqual(keepStoredStock({ stock: 0 }, { stock: 6 }, ["18K Yellow Gold", "Platinum (950)"], ["18K Yellow Gold"]).stockByMetal, { "18K Yellow Gold": 6, "Platinum (950)": 6 }, "a record from before stock per metal keeps its number in each metal it offered");
-  assert.match(repository, /if \(kind === "products"\) value = saveProduct\(db, value as AdminProduct, actor, product => put\(db, "products", product\)\) as EntityMap\[K\];\s*else put\(db, kind, value\);/, "every product write goes through saveProduct");
+  assert.match(repository, /if \(kind === "products"\) \{\s*const id = \(value as AdminProduct\)\.id;\s*saveProduct\(db, value as AdminProduct, options\.actor \?\? "Admin", product => \{ saveProductMembership\(db, product\); \}\);/, "every product write goes through saveProduct");
   assert.match(inventoryStore, /if \(stored\) \{\s*const record = keepStoredStock\(posted, stored, offeredMetals\(stored\), offered\);\s*put\(record\);\s*return record;\s*\}/, "a saved product is written with its stored quantities and no history entry");
   assert.match(inventoryStore, /put\(\{ \.\.\.posted, stock: 0, stockByMetal: Object\.fromEntries\(offered\.map\(metal => \[metal, 0\]\)\) \}\);\s*changeStock\(db, \{ event: "Opening stock", actor \}/, "a new product's opening stock goes through changeStock");
 

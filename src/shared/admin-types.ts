@@ -41,7 +41,20 @@ export type InvoiceLine = { desc: string; hsn: string; qty: number; rate: number
 export type InvoiceBillingSnapshot = { storeName: string; gstin: string; cin: string; gstRate: number; splitGst: boolean; footer: string; bankDetails: { accountName: string; bankName: string; accountNumber: string; bic: string } };
 export type Invoice = { id: string; number: string; orderId: string; customerId: string; issuedAt: string; dueAt: string; lines: InvoiceLine[]; subtotal: number; cgst: number; sgst: number; shipping: number; totalAud: number; totalUsd: number; status: InvoiceStatus; stampDate?: string; creditNoteId?: string; method?: string; discountCode?: string; discountAmount?: number; billingSnapshot?: InvoiceBillingSnapshot; baseCurrency?: "USD" };
 export type CreditNote = { id: string; number: string; invoiceId: string; orderId: string; amount: number; reason: string; createdAt: string; baseCurrency?: "USD" };
-export type Collection = { id: string; name: string; slug: string; description: string; coverImage: string; productIds: string[]; homepage: boolean; homepageOrder: number; megaProductId?: string; revenue30d: number; baseCurrency?: "USD" };
+// A condition an automatic collection reads from a product. The fields, their relations and what a value may be are in
+// src/lib/collection-rules.ts, which is the only place that decides whether a product matches.
+export type CollectionCondition = { field: string; relation: string; value: string };
+export type CollectionRule = { match: "all" | "any"; conditions: CollectionCondition[] };
+// description is the one-line intro under the page title, coverImage the share image, and homepage the "Show in the
+// header menu" switch. A record whose slug is one of src/data/built-in-collections.ts is that built-in page's own
+// record: its products come from the rule in the code and its productIds mean nothing.
+export type Collection = {
+  id: string; name: string; slug: string; description: string; coverImage: string; productIds: string[]; homepage: boolean; homepageOrder: number; megaProductId?: string; revenue30d: number; baseCurrency?: "USD";
+  eyebrow?: string;       // the small line above the title
+  about?: string;         // limited rich text for the About section. Absent: never set. "": deliberately empty
+  hidden?: boolean;       // absent or false: visible
+  rule?: CollectionRule;  // present: automatic. Absent: products are chosen by hand
+};
 export type Discount = { id: string; code: string; type: "percentage" | "fixed" | "shipping"; value: number; scope: "sitewide" | "category" | "product"; scopeId?: string; expiresAt: string; usageCount: number; usageCap: number; status: "active" | "scheduled" | "expired"; baseCurrency?: "USD" };
 // phone is set by the welcome offer popup (src/lib/welcome-offer.ts): "+" and 8 to 15 digits. Absent on every other record.
 export type Subscriber = { id: string; email: string; addedAt: string; source: string; unsubscribed: boolean; phone?: string };

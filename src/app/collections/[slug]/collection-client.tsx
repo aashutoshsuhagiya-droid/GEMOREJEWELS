@@ -6,14 +6,14 @@ import type { Product } from "@/data/products";
 import { ProductCard } from "@/components/commerce/product-card";
 import { FilterSidebar } from "@/components/commerce/filter-sidebar";
 import { Pagination } from "@/components/commerce/pagination";
-import { ShapeSelector } from "@/components/commerce/shape-selector";
+import { ShapeSelector, type ShapeTileImages } from "@/components/commerce/shape-selector";
 import { collectionSearch, parseSort, readFilters, type SortValue } from "@/lib/collection-url";
 import { PRODUCTS_PER_PAGE, clampPage, pageCount as countPages, parsePage } from "@/lib/pagination";
 import { parseShape, type DiamondShape } from "@/lib/product-options";
 
 type View = { filters: string[]; shape: DiamondShape | undefined; sort: SortValue; page: number };
 
-export function CollectionClient({ products, defaultSort = "featured", hasStrip = false }: { products: Product[]; defaultSort?: SortValue; hasStrip?: boolean }) {
+export function CollectionClient({ products, defaultSort = "featured", hasStrip = false, shapeImages }: { products: Product[]; defaultSort?: SortValue; hasStrip?: boolean; shapeImages?: ShapeTileImages }) {
   const pathname = usePathname();
   const query = useSearchParams().toString();
   // The URL owns everything that decides the list: ?filter= (repeated), ?shape=, ?sort= and ?page=. Nothing of it is
@@ -72,7 +72,7 @@ export function CollectionClient({ products, defaultSort = "featured", hasStrip 
   }, [page]);
   return <>
     {!hasStrip && <section className="shell collection-shapes" aria-label="Choose a diamond shape">
-      <ShapeSelector selected={shape} onSelect={value => change({ shape: shape === value ? undefined : value })}/>
+      <ShapeSelector selected={shape} images={shapeImages} onSelect={value => change({ shape: shape === value ? undefined : value })}/>
     </section>}
     <div className="shell collection-toolbar" ref={toolbar}>
       {hasStrip && <h2 className="sr-only">Products</h2>}

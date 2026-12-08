@@ -1,6 +1,12 @@
 "use client";
 
+import Image from "next/image";
+import { useState } from "react";
 import { diamondShapes, type DiamondShape } from "@/lib/product-options";
+import { imageNeedsUnoptimized } from "@/lib/site-images";
+
+// A picture per shape, set in Admin → Site images ("Shape filter tiles"). A shape that is not in it shows its line icon.
+export type ShapeTileImages = Partial<Record<DiamondShape, string>>;
 
 export function ShapeIcon({ shape }: { shape: DiamondShape }) {
   const outlines: Partial<Record<DiamondShape, string>> = {
@@ -18,8 +24,26 @@ export function ShapeIcon({ shape }: { shape: DiamondShape }) {
   </svg>;
 }
 
-export function ShapeSelector({ selected, onSelect }: { selected?: DiamondShape; onSelect: (shape: DiamondShape) => void }) {
-  return <div className="shape-grid" role="group" aria-label="Shop by diamond shape">
-    {diamondShapes.map(shape => <button type="button" className={`shape-card${selected === shape ? " active" : ""}`} aria-pressed={selected === shape} onClick={() => onSelect(shape)} key={shape}><ShapeIcon shape={shape}/><span>{shape}</span></button>)}
+// The picture is decorative: the button's name is the shape written under it. If the file does not load, the button
+// goes back to its line icon, so it is never left with a broken image.
+function ShapeTilePicture({ shape, image }: { shape: DiamondShape; image: string }) {
+  const [broken, setBroken] = useState(false);
+  if (broken) return <ShapeIcon shape={shape}/>;
+  return <Image
+    className="shape-card-image" src={image} alt="" width={56} height={56} loading="eager" unoptimized={imageNeedsUnoptimized(image)}
+    onError={() => setBroken(true)}
+    // A file that failed before the page became interactive fires no error event here, so look at the element too.
+    ref={element => { if (element?.complete && element.naturalWidth === 0) setBroken(true); }}
+  />;
+}
+
+export function ShapeSelector({ selected, onSelect, images = {} }: { selected?: DiamondShape; onSelect: (shape: DiamondShape) => void; images?: ShapeTileImages }) {
+  // With a picture on any button, every button keeps the picture's height, so icons and pictures line up in one row.
+  const hasPictures = diamondShapes.some(shape => images[shape]);
+  return <div className={`shape-grid${hasPictures ? " shape-grid--pictures" : ""}`} role="group" aria-label="Shop by diamond shape">
+    {diamondShapes.map(shape => {
+      const image = images[shape];
+      return <button type="button" className={`shape-card${selected === shape ? " active" : ""}`} aria-pressed={selected === shape} onClick={() => onSelect(shape)} key={shape}>{image ? <ShapeTilePicture shape={shape} image={image} key={image}/> : <ShapeIcon shape={shape}/>}<span>{shape}</span></button>;
+    })}
   </div>;
 }

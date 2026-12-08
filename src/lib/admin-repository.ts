@@ -22,6 +22,9 @@ import { WELCOME_OFFER_DEFAULTS, normalizeWelcomeOffer, welcomeOfferState } from
 import { CHECKOUT_ACTOR, checkoutStockProblem, isOpenOrder, productAvailability, soldOutMetals, storedAvailable, type AdjustmentRequest, type InventoryEvent, type ProductAvailability } from "@/lib/inventory";
 import { adjustStock, changeStock, clearInventoryLog, createInventoryLog, inventoryHistory, inventoryHistoryProducts, inventoryList, offeredMetals, orderStock, recordProductDeleted, saveProduct, startInventoryTracking, type HistoryFilter } from "@/lib/inventory-store";
 import { productDeleteProblem } from "@/lib/purchase-order-store";
+import { isBuiltInSlug, selectBuiltInProducts } from "@/data/built-in-collections";
+import { applyManualMembers, handPickedIds, hasHandPicked, readCollectionInput, reconcileMembership } from "@/lib/collection-rules";
+import { normalizeRedirect } from "@/lib/redirect-rules";
 
 type Sqlite = Database.Database;
 // __gemoireInventoryDbV2: the history table gained the Incoming and purchase order columns. A server that was already
@@ -397,26 +400,179 @@ function synchronizeProductFieldsFromSeo(page: SeoPage) {
   });
 }
 
-function synchronizeCollection(collection: Collection) {
-  const db = database();
-  entityList("products").forEach(product => {
-    const included = collection.productIds.includes(product.id);
-    const hasCollection = product.collectionIds.includes(collection.id);
-    if (included === hasCollection) return;
-    put(db, "products", { ...product, collectionIds: included ? [...product.collectionIds, collection.id] : product.collectionIds.filter(id => id !== collection.id) });
-  });
-  const existing = entityGet("seoPages", `seo-collection-${collection.id}`);
+// ── Collections ──
+// Every write of a collection or a product passes through adminRepository.upsert and remove, which call the functions
+// below inside one transaction. So these rules hold for the collection editor, the product editor and a hand-made
+// request alike. The checks that need no database are in src/lib/collection-rules.ts.
+
+export type CollectionSaveOptions = {
+  // Marks the first save of a built-in page's own record (src/data/built-in-collections.ts). Without it no collection
+  // can take a built-in page's URL handle. Later saves are known by the record's id.
+  builtIn?: boolean;
+  // The editor's Page title and Meta description. Left out, the search listing keeps the texts it has.
+  seo?: { title: string; description: string } | null;
+  // Leave a 301 redirect at the old address when the URL handle changes.
+  redirect?: boolean;
+  // The request means a new collection, so it must not land on a record that exists.
+  create?: boolean;
+};
+
+type Membership = { products: AdminProduct[]; collections: Collection[] };
+
+// A record that only follows another record's save keeps its updated_at. Lists are read newest first, so a normal
+// write would move a product to the top of the storefront because a collection was edited.
+function putQuietly<T extends { id: string }>(db: Sqlite, kind: string, value: T) {
+  const result = db.prepare("UPDATE entity_store SET json=? WHERE kind=? AND id=?").run(JSON.stringify(value), kind, value.id);
+  if (!result.changes) put(db, kind, value);
+}
+
+// The ids of the products a built-in page shows now: its rule in the code, run over the active products.
+function builtInProductIds(slug: string, products: AdminProduct[] = entityList("products")): string[] {
+  return selectBuiltInProducts(slug, products.filter(product => product.status === "active").map(toStorefrontProduct)).map(product => product.id);
+}
+
+// Writes what reconcileMembership changed. `saved` is the record this save is about, written as a normal save.
+// Everything else is written only when it changed, and quietly.
+function writeMembership(db: Sqlite, stored: Membership, next: Membership, saved: { kind: "products" | "collections"; id: string } | null) {
+  const storedProducts = new Map(stored.products.map(product => [product.id, product]));
+  const storedCollections = new Map(stored.collections.map(collection => [collection.id, collection]));
+  for (const product of next.products) {
+    if (saved?.kind === "products" && product.id === saved.id) put(db, "products", product);
+    else if (product !== storedProducts.get(product.id)) putQuietly(db, "products", product);
+  }
+  for (const collection of next.collections) {
+    if (saved?.kind === "collections" && collection.id === saved.id) put(db, "collections", collection);
+    else if (collection !== storedCollections.get(collection.id)) putQuietly(db, "collections", collection);
+  }
+}
+
+// Saving a product makes the collections follow. The request chooses the hand-picked collections. It cannot add or
+// remove an automatic one: those are worked out again from every collection's conditions.
+function saveProductMembership(db: Sqlite, product: AdminProduct): AdminProduct {
+  const stored: Membership = { products: entityList("products"), collections: entityList("collections") };
+  const previous = stored.products.find(item => item.id === product.id);
+  const collectionIds = handPickedIds(product.collectionIds, previous?.collectionIds, stored.collections);
+  if (!hasHandPicked(collectionIds, stored.collections)) throw new Error("Products require at least one collection chosen by hand. Automatic collections add themselves and do not count.");
+  const candidate: AdminProduct = { ...product, collectionIds };
+  const products = previous ? stored.products.map(item => item.id === product.id ? candidate : item) : [candidate, ...stored.products];
+  const next = reconcileMembership(products, stored.collections);
+  writeMembership(db, stored, next, { kind: "products", id: product.id });
+  return next.products.find(item => item.id === product.id) ?? candidate;
+}
+
+// One search listing per address. The collection's listing is the SEO page that already has its path, whatever that
+// page's id (the built-in pages were seeded as seo-plp-<slug>), and a new one is made only when there is none. When
+// the URL handle changes, the listing moves to the new path.
+function synchronizeCollectionSeo(db: Sqlite, collection: Collection, previous: Collection | undefined, seo: { title: string; description: string } | null) {
+  const path = `/collections/${collection.slug}`;
+  const oldPath = previous && previous.slug !== collection.slug ? `/collections/${previous.slug}` : undefined;
+  const listings = entityList("seoPages").filter(page => page.slug === path || page.slug === oldPath);
+  const page = listings.find(item => item.slug === oldPath) ?? listings[0];
+  for (const other of listings) if (other !== page) db.prepare("DELETE FROM entity_store WHERE kind='seoPages' AND id=?").run(other.id);
+  // An empty Page title or Meta description means "use the collection's title" or "use its intro line". The text is
+  // stored, so Admin → SEO shows a complete listing, and it keeps following the collection until one is typed.
+  const title = seo ? seo.title : page && !(previous && page.title === previous.name) ? page.title : "";
+  const description = seo ? seo.description : page && !(previous && page.description === previous.description) ? page.description : "";
+  // The share image follows the collection's image unless Admin → SEO holds a different one for this page.
+  const imageFollows = !page?.ogImage || !previous || page.ogImage === previous.coverImage;
   put(db, "seoPages", {
-    id: `seo-collection-${collection.id}`,
+    id: page?.id ?? `seo-collection-${collection.id}`,
     pageType: "collection",
-    slug: `/collections/${collection.slug}`,
-    title: existing?.title || `${collection.name} collection`,
-    description: existing?.description || collection.description,
-    canonical: existing?.canonical && existing.slug === `/collections/${collection.slug}` ? existing.canonical : siteUrl(`/collections/${collection.slug}`),
-    ogImage: existing?.ogImage || collection.coverImage,
-    jsonLdType: existing?.jsonLdType ?? "WebSite",
-    status: "published"
+    slug: path,
+    title: title || collection.name,
+    description: description || collection.description,
+    canonical: page?.canonical && page.slug === path ? page.canonical : siteUrl(path),
+    ogImage: imageFollows ? collection.coverImage : page.ogImage,
+    jsonLdType: page?.jsonLdType ?? "WebSite",
+    status: collection.hidden ? "draft" : "published"
   } satisfies SeoPage);
+}
+
+// When a collection arrives at an address (it is new, or its URL handle changed), an active redirect away from that
+// address is switched off, so a collection that is renamed back is not shadowed by the redirect its first rename left.
+// With `leaveRedirect`, the old address then answers with a 301 to the new one.
+function synchronizeCollectionRedirects(db: Sqlite, collection: Collection, previous: Collection | undefined, leaveRedirect: boolean) {
+  if (previous && previous.slug === collection.slug) return;
+  const path = `/collections/${collection.slug}`;
+  for (const rule of entityList("redirects")) if (rule.active && rule.from === path) put(db, "redirects", { ...rule, active: false });
+  if (!previous || !leaveRedirect) return;
+  const oldPath = `/collections/${previous.slug}`;
+  const rules = entityList("redirects");
+  const existing = rules.find(rule => rule.from === oldPath);
+  put(db, "redirects", normalizeRedirect({ id: existing?.id ?? `redirect-${crypto.randomUUID()}`, from: oldPath, to: path, type: 301, hits: existing?.hits ?? 0, active: true }, rules));
+}
+
+function saveCollection(db: Sqlite, value: Collection, options: CollectionSaveOptions = {}): Collection {
+  const read = readCollectionInput(value);
+  if (read.error !== undefined) throw new Error(read.error);
+  const input = read.input;
+  const stored: Membership = { products: entityList("products"), collections: entityList("collections") };
+  const previous = stored.collections.find(collection => collection.id === input.id);
+  if (previous && options.create) throw new Error("A collection with this id exists already. Reload the page and try again.");
+  // /admin/collections/new is the empty editor, and a built-in page's slug as an id opens that page.
+  if (!previous && (input.id === "new" || (isBuiltInSlug(input.id) && input.slug !== input.id))) throw new Error(`A collection cannot have the id "${input.id}". Choose another name.`);
+
+  // Built-in addresses are reserved. A save is "the built-in page's own record" when the record with this id already
+  // holds that page's slug, or, the first time, when the request says so (options.builtIn) and no record holds it yet.
+  if (previous && isBuiltInSlug(previous.slug)) {
+    if (input.slug !== previous.slug) throw new Error(`${previous.name} is one of the site's own pages, so its URL handle cannot change.`);
+  } else if (isBuiltInSlug(input.slug) && !(options.builtIn && !previous)) {
+    throw new Error(`/collections/${input.slug} is one of the site's own pages. Choose another URL handle.`);
+  }
+  if (stored.collections.some(collection => collection.id !== input.id && collection.slug === input.slug)) throw new Error(`Another collection already uses the URL handle "${input.slug}".`);
+  const builtIn = isBuiltInSlug(input.slug);
+  if (builtIn && input.hidden) throw new Error("One of the site's own pages cannot be hidden.");
+  if (builtIn && input.rule) throw new Error("One of the site's own pages chooses its products by itself, so it cannot have conditions.");
+
+  const known = new Set(stored.products.map(product => product.id));
+  // A collection keeps its place in the header menu. One that is new, or newly switched into the menu, goes to the end.
+  const joinsMenu = !previous || (input.homepage && !previous.homepage);
+  const record: Collection = {
+    id: input.id,
+    name: input.name,
+    slug: input.slug,
+    description: input.description,
+    coverImage: input.coverImage,
+    // By hand: the request's list. Automatic: worked out below, whatever the request sent. Built-in: left as it is.
+    productIds: builtIn || input.rule ? previous?.productIds ?? [] : input.productIds.filter(id => known.has(id)),
+    homepage: input.homepage,
+    homepageOrder: joinsMenu ? Math.max(-1, ...stored.collections.filter(collection => collection.id !== input.id).map(collection => collection.homepageOrder)) + 1 : previous.homepageOrder,
+    megaProductId: input.megaProductId,
+    revenue30d: previous?.revenue30d ?? 0,
+    baseCurrency: "USD",
+    ...(input.eyebrow ? { eyebrow: input.eyebrow } : {}),
+    ...(input.about !== undefined ? { about: input.about } : {}),
+    ...(input.hidden ? { hidden: true } : {}),
+    ...(input.rule ? { rule: input.rule } : {})
+  };
+
+  // Saving a collection makes the products follow.
+  const products = builtIn || record.rule ? stored.products : applyManualMembers(stored.products, record.id, record.productIds);
+  const collections = previous ? stored.collections.map(collection => collection.id === record.id ? record : collection) : [record, ...stored.collections];
+  const next = reconcileMembership(products, collections);
+  // The featured tile is a member of the collection. For a built-in page: a product its rule selects.
+  if (builtIn && record.megaProductId && !builtInProductIds(record.slug, next.products).includes(record.megaProductId)) {
+    next.collections = next.collections.map(collection => collection.id === record.id ? { ...collection, megaProductId: undefined } : collection);
+  }
+  writeMembership(db, stored, next, { kind: "collections", id: record.id });
+  const saved = next.collections.find(collection => collection.id === record.id) ?? record;
+  synchronizeCollectionSeo(db, saved, previous, options.seo ?? null);
+  synchronizeCollectionRedirects(db, saved, previous, options.redirect === true);
+  return saved;
+}
+
+function removeCollection(db: Sqlite, id: string) {
+  const stored: Membership = { products: entityList("products"), collections: entityList("collections") };
+  const collection = stored.collections.find(item => item.id === id);
+  if (!collection) return;
+  if (isBuiltInSlug(collection.slug)) throw new Error(`${collection.name} is one of the site's own pages and cannot be deleted.`);
+  const codes = entityList("discounts").filter(discount => discount.scope === "category" && discount.scopeId === id).map(discount => discount.code);
+  if (codes.length) throw new Error(`The discount code ${codes.join(", ")} is tied to this collection, so the collection cannot be deleted while that code exists.`);
+  db.prepare("DELETE FROM entity_store WHERE kind='collections' AND id=?").run(id);
+  const path = `/collections/${collection.slug}`;
+  for (const page of entityList("seoPages")) if (page.slug === path || page.id === `seo-collection-${id}`) db.prepare("DELETE FROM entity_store WHERE kind='seoPages' AND id=?").run(page.id);
+  // Its products lose the membership. They are not deleted.
+  writeMembership(db, stored, reconcileMembership(stored.products, stored.collections.filter(item => item.id !== id)), null);
 }
 
 type StorefrontLineInput = { slug: string; quantity: number; usdPrice?: number; metal?: string; carat?: string; ringSize?: string; engraving?: string };
@@ -485,8 +641,9 @@ function hsnForProduct(product: AdminProduct, settings: StoreSettings) {
 export const adminRepository = {
   list: entityList,
   get: entityGet,
-  // actor is the signed-in admin's email. It is who the history names for a new product's opening stock.
-  upsert<K extends EntityName>(kind: K, value: EntityMap[K], actor = "Admin") {
+  // options: a collection save's options, and actor, the signed-in admin's email, which the inventory history names for
+  // a new product's opening stock.
+  upsert<K extends EntityName>(kind: K, value: EntityMap[K], options: CollectionSaveOptions & { actor?: string } = {}) {
     const db = database();
     const previousReview = kind === "reviews" ? entityGet("reviews", value.id) : undefined;
     if (kind === "products") {
@@ -494,11 +651,18 @@ export const adminRepository = {
       value = { ...product, jewelryType: product.jewelryType ?? entityGet("products", product.id)?.jewelryType ?? "ring" } as EntityMap[K];
     }
     db.transaction(() => {
-      // A product write never changes the quantities of a saved product: saveProduct keeps the stored ones.
-      if (kind === "products") value = saveProduct(db, value as AdminProduct, actor, product => put(db, "products", product)) as EntityMap[K];
-      else put(db, kind, value);
-      if (kind === "products") synchronizeProductSeo(value as AdminProduct);
-      if (kind === "collections") synchronizeCollection(value as Collection);
+      // Collections and products are checked and written by the collection rules above, with their membership.
+      if (kind === "collections") { value = saveCollection(db, value as Collection, options) as EntityMap[K]; return; }
+      // A product write never changes the quantities of a saved product: saveProduct (src/lib/inventory-store.ts) keeps the
+      // stored ones and records a new product's opening stock. saveProductMembership does the write, with its collections.
+      if (kind === "products") {
+        const id = (value as AdminProduct).id;
+        saveProduct(db, value as AdminProduct, options.actor ?? "Admin", product => { saveProductMembership(db, product); });
+        value = entityGet("products", id) as EntityMap[K];
+        synchronizeProductSeo(value as AdminProduct);
+        return;
+      }
+      put(db, kind, value);
       if (kind === "seoPages") synchronizeProductFieldsFromSeo(value as SeoPage);
       if (kind === "reviews") {
         const review = value as Review;
@@ -512,6 +676,8 @@ export const adminRepository = {
     const db = database();
     const removedReview = kind === "reviews" ? entityGet("reviews", id) : undefined;
     db.transaction(() => {
+      // Refused for a built-in page's record and while a discount code is tied to the collection.
+      if (kind === "collections") { removeCollection(db, id); return; }
       // A product with pieces still to come on a purchase order is kept: they would be received into nothing.
       const incomingProblem = kind === "products" ? productDeleteProblem(db, id) : null;
       if (incomingProblem) throw new Error(incomingProblem);
@@ -525,14 +691,21 @@ export const adminRepository = {
           if (collection.productIds.includes(id)) put(db, "collections", { ...collection, productIds: collection.productIds.filter(productId => productId !== id), megaProductId: collection.megaProductId === id ? undefined : collection.megaProductId });
         });
       }
-      if (kind === "collections") {
-        db.prepare("DELETE FROM entity_store WHERE kind='seoPages' AND id=?").run(`seo-collection-${id}`);
-        entityList("products").forEach(product => {
-          if (product.collectionIds.includes(id)) put(db, "products", { ...product, collectionIds: product.collectionIds.filter(collectionId => collectionId !== id) });
-        });
-      }
     })();
   },
+  // The order of the collections in the header's mega menu: the listed ids first, in this order, then the rest.
+  setCollectionMenuOrder(ids: string[]) {
+    const db = database();
+    db.transaction(() => {
+      const collections = entityList("collections");
+      const listed = [...new Set(ids)].flatMap(id => collections.filter(collection => collection.id === id));
+      const rest = collections.filter(collection => !listed.includes(collection)).sort((a, b) => a.homepageOrder - b.homepageOrder);
+      [...listed, ...rest].forEach((collection, homepageOrder) => { if (collection.homepageOrder !== homepageOrder) putQuietly(db, "collections", { ...collection, homepageOrder }); });
+    })();
+    return entityList("collections");
+  },
+  // The ids of the products a built-in collection page shows now (src/data/built-in-collections.ts).
+  builtInProductIds(slug: string) { return builtInProductIds(slug); },
   listProducts() { return entityList("products"); },
   getProduct(slug: string) { return entityList("products").find(product => product.slug === slug); },
   listOrders() { return entityList("orders").sort((a, b) => b.createdAt.localeCompare(a.createdAt)); },

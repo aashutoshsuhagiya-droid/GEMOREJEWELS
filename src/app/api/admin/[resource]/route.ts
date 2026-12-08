@@ -6,7 +6,9 @@ import { diamondSizeError } from "@/lib/diamond-sizes";
 import { metalError } from "@/lib/product-options";
 import { orderWriteError } from "@/lib/inventory";
 import { discountIsUsable, normalizeWelcomeOffer } from "@/lib/welcome-offer";
-import type { EntityName, RedirectRule } from "@/shared/admin-types";
+import { readSeoInput } from "@/lib/collection-rules";
+import { normalizeRedirect } from "@/lib/redirect-rules";
+import type { EntityName } from "@/shared/admin-types";
 
 const entities = new Set<EntityName>([
   "products", "orders", "customers", "invoices", "creditNotes", "collections", "discounts", "subscribers",
@@ -14,7 +16,9 @@ const entities = new Set<EntityName>([
   "quizOutcomes",
 ]);
 
-type AdminBody = { action?: string; id?: string; value?: Record<string, unknown>; restock?: unknown };
+// builtIn, seo and redirect belong to a collection save, ids to the header menu order (see the collection rules in
+// src/lib/admin-repository.ts), and restock to cancelling an order.
+type AdminBody = { action?: string; id?: string; value?: Record<string, unknown>; restock?: unknown; builtIn?: unknown; create?: unknown; seo?: unknown; redirect?: unknown; ids?: unknown };
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 // What Admin → Welcome offer and the storefront preview read. Only a signed-in admin gets here, and the answer still
@@ -69,47 +73,6 @@ function mutationError(resource: EntityName, value: Record<string, unknown>) {
   return null;
 }
 
-function normalizeRedirect(value: Record<string, unknown>): RedirectRule {
-  const cleanPath = (raw: unknown) => String(raw ?? "").trim().replace(/\/{2,}/g, "/");
-  const from = cleanPath(value.from);
-  const to = cleanPath(value.to);
-  const type = Number(value.type);
-
-  if (!from.startsWith("/") || from === "/" || from.includes("..") || /[\\?#\u0000-\u001f\u007f]/.test(from)) {
-    throw new Error("Redirect sources must be internal paths such as /old-page.");
-  }
-  if (!to.startsWith("/") || to.includes("..") || /[\\?#\u0000-\u001f\u007f]/.test(to)) {
-    throw new Error("Redirect destinations must be safe internal paths.");
-  }
-  if (from === to) throw new Error("A redirect cannot point to itself.");
-  if (type !== 301 && type !== 302) throw new Error("Redirect type must be 301 or 302.");
-
-  const id = String(value.id);
-  const existing = adminRepository.list("redirects");
-  const active = typeof value.active === "boolean" ? value.active : true;
-  if (existing.some(rule => rule.id !== id && rule.from === from)) throw new Error("A redirect already uses that source path.");
-  if (active) {
-    const visited = new Set<string>();
-    let cursor = to;
-    while (!visited.has(cursor)) {
-      if (cursor === from) throw new Error("That redirect would create a loop.");
-      visited.add(cursor);
-      const next = existing.find(rule => rule.id !== id && rule.active && rule.from === cursor);
-      if (!next) break;
-      cursor = next.to;
-    }
-  }
-
-  return {
-    id,
-    from,
-    to,
-    type,
-    hits: typeof value.hits === "number" && value.hits >= 0 ? Math.floor(value.hits) : 0,
-    active,
-  };
-}
-
 export async function GET(_request: Request, { params }: { params: Promise<{ resource: string }> }) {
   const session = await getAdminSession();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -157,6 +120,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
     if ((resource === "settings" || body.action === "reset") && session.role !== "Admin") {
       return NextResponse.json({ error: "Admin role required" }, { status: 403 });
     }
+    if (resource === "collections" && body.action === "menu-order") {
+      if (!Array.isArray(body.ids) || body.ids.some(id => typeof id !== "string")) return NextResponse.json({ error: "Invalid admin mutation" }, { status: 400 });
+      return NextResponse.json(adminRepository.setCollectionMenuOrder(body.ids as string[]));
+    }
     if (body.action === "mark-paid" && body.id) return NextResponse.json(adminRepository.markOrderPaid(body.id));
     if (body.action === "mark-shipped" && body.id) return NextResponse.json(adminRepository.markShipped(body.id, session.email));
     // Cancel order: the pieces go back into stock unless the admin unticked the box.
@@ -182,8 +149,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
         const stockError = orderWriteError(existing, body.value);
         if (stockError) return NextResponse.json({ error: stockError }, { status: 400 });
       }
-      const value = entity === "redirects" ? normalizeRedirect(body.value) : body.value;
-      return NextResponse.json(adminRepository.upsert(entity, value as never, session.email));
+      // A collection is checked in full by the collection rules in the repository, with its products and its search listing.
+      if (entity === "collections") {
+        return NextResponse.json(adminRepository.upsert("collections", body.value as never, { builtIn: body.builtIn === true, create: body.create === true, seo: readSeoInput(body.seo), redirect: body.redirect === true }));
+      }
+      const value = entity === "redirects" ? normalizeRedirect(body.value, adminRepository.list("redirects")) : body.value;
+      // actor: who the inventory history names for a new product's opening stock.
+      return NextResponse.json(adminRepository.upsert(entity, value as never, { actor: session.email }));
     }
     return NextResponse.json({ error: "Invalid admin mutation" }, { status: 400 });
   } catch (error) {
@@ -198,7 +170,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ r
   const { id } = await request.json().catch(() => ({})) as { id?: string };
   if (resource === "orders") return NextResponse.json({ error: "Orders cannot be deleted" }, { status: 405 });
   if (!id || !entities.has(resource as EntityName)) return NextResponse.json({ error: "Invalid delete" }, { status: 400 });
-  // A refused delete (a product with pieces still to come on a purchase order) answers with its reason.
+  // A refused delete answers with its reason: a collection that is a built-in page's record or has a discount code
+  // tied to it, or a product with pieces still to come on a purchase order.
   try {
     adminRepository.remove(resource as EntityName, id, session.email);
   } catch (error) {

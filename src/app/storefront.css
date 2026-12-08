@@ -537,6 +537,27 @@ button:disabled {
   padding-top: 24px;
 }
 
+/* A shape button showing a picture from Admin → Site images ("Shape filter tiles") in
+   place of its line icon. Multiply lets the button colour show through a white
+   background, so the chosen button's tint is not broken by a white box. */
+.shape-card-image {
+  height: 56px;
+  mix-blend-mode: multiply;
+  object-fit: contain;
+  transition: transform .3s ease;
+  width: 56px;
+}
+
+.shape-card:hover .shape-card-image {
+  transform: scale(1.1);
+}
+
+/* Some buttons have a picture and some do not: the 32px icons take the same 56px
+   box, so every name sits on one line across the row. */
+.shape-grid--pictures .shape-card svg {
+  margin: 12px;
+}
+
 /* ===== COLLECTION SUBCATEGORY STRIP =====
    Image-and-name tiles under the collection page header, driven by
    src/data/collection-subcategories.ts. Base rules first, then media queries from
@@ -3790,6 +3811,25 @@ button.video-play-badge:hover {
 
 .collection-about-copy p + p {
   margin-top: 14px;
+}
+
+/* A Description written in Admin → Collections can hold headings and links. */
+.collection-about-copy h3 {
+  color: var(--cullen-forest);
+  font-family: var(--display);
+  font-size: 1.3rem;
+  line-height: 1.3;
+  margin: 28px 0 8px;
+}
+
+.collection-about-copy h3:first-child {
+  margin-top: 0;
+}
+
+.collection-about-copy a {
+  color: var(--cullen-forest);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* With no description above it, the FAQ follows the product list on the same
