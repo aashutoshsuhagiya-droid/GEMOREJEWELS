@@ -90,6 +90,7 @@ type OperationsContextValue = {
   updateOrder: (id: string, update: Partial<Order>) => void;
   markOrderPaid: (id: string) => Invoice | undefined;
   markShipped: (id: string) => string | undefined;
+  cancelOrder: (id: string, restock: boolean) => Promise<Order>;
   refundInvoice: (id: string) => CreditNote | undefined;
   updateCustomer: (id: string, update: Partial<Customer>) => void;
   mergeCustomers: (sourceId: string, targetId: string) => void;
@@ -178,6 +179,15 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
     return trackingCode;
   };
 
+  // Cancel order waits for the server, which decides whether the order can still be cancelled and moves the stock.
+  const cancelOrder = async (id: string, restock: boolean) => {
+    const response = await fetch("/api/admin/orders", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "cancel", id, restock }) });
+    const saved = await response.json().catch(() => ({})) as Order & { error?: string };
+    if (!response.ok) throw new Error(saved.error || "The order could not be cancelled.");
+    setOrders((current) => current.map((order) => order.id === id ? saved : order));
+    return saved;
+  };
+
   const refundInvoice = (id: string) => {
     const invoice = invoices.find((item) => item.id === id);
     if (!invoice || invoice.status === "refunded") return undefined;
@@ -219,7 +229,7 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
     void fetch("/api/admin/customers", { method: "DELETE", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: sourceId }) }).catch(() => undefined);
   };
 
-  const value = useMemo<OperationsContextValue>(() => ({ products, orders, customers, invoices, creditNotes, getCustomer, updateOrder, markOrderPaid, markShipped, refundInvoice, updateCustomer, mergeCustomers }), [products, orders, customers, invoices, creditNotes]);
+  const value = useMemo<OperationsContextValue>(() => ({ products, orders, customers, invoices, creditNotes, getCustomer, updateOrder, markOrderPaid, markShipped, cancelOrder, refundInvoice, updateCustomer, mergeCustomers }), [products, orders, customers, invoices, creditNotes]);
   return <OperationsContext.Provider value={value}>{children}</OperationsContext.Provider>;
 }
 

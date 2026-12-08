@@ -19,7 +19,7 @@ import { engravingError, engravingText, normalizeEngraving } from "@/lib/engravi
 import { isRingSize, ringSizeText } from "@/lib/ring-sizes";
 import type { SiteImageOverride, SiteImageOverrides } from "@/lib/site-images";
 import { WELCOME_OFFER_DEFAULTS, normalizeWelcomeOffer, welcomeOfferState } from "@/lib/welcome-offer";
-import { CHECKOUT_ACTOR, checkoutStockProblem, isOpenOrder, storedAvailable, type AdjustmentRequest, type InventoryEvent } from "@/lib/inventory";
+import { CHECKOUT_ACTOR, checkoutStockProblem, isOpenOrder, productAvailability, soldOutMetals, storedAvailable, type AdjustmentRequest, type InventoryEvent, type ProductAvailability } from "@/lib/inventory";
 import { adjustStock, changeStock, clearInventoryLog, createInventoryLog, inventoryHistory, inventoryHistoryProducts, inventoryList, offeredMetals, orderStock, recordProductDeleted, saveProduct, startInventoryTracking, type HistoryFilter } from "@/lib/inventory-store";
 
 type Sqlite = Database.Database;
@@ -722,8 +722,11 @@ export type StorefrontProduct = {
   metal: Metal; metals: MetalChoice[];
   audPrice: number; usdPrice: number; rating: number; reviewCount: number; tag?: "New" | "Bestseller";
   image: string; imageAlt: string; images: AdminProduct["images"]; hoverImage?: string;
-  description: string; details: string; igeCertNo: string; id: string; stock: number; readyToShip: boolean;
+  description: string; details: string; igeCertNo: string; id: string; readyToShip: boolean;
   diamondSizes?: DiamondSizeChoice[];
+  // The storefront is told which metals cannot be bought and the schema.org availability of the piece, never how many
+  // there are. /api/catalog is public.
+  soldOutMetals: Metal[]; availability: ProductAvailability;
 };
 
 export function toStorefrontProduct(product: AdminProduct): StorefrontProduct {
@@ -759,8 +762,9 @@ export function toStorefrontProduct(product: AdminProduct): StorefrontProduct {
     description: product.description,
     details: product.details ?? "",
     igeCertNo: product.igeCertNo,
-    stock: product.stock,
     readyToShip: product.readyToShip,
-    diamondSizes: diamondSizeChoices(product)
+    diamondSizes: diamondSizeChoices(product),
+    soldOutMetals: soldOutMetals(product, metals.map(choice => choice.name)),
+    availability: productAvailability(product, metals.map(choice => choice.name))
   };
 }

@@ -1135,7 +1135,7 @@ test("a shared product link is the product's own address, and each share button 
 test("the product page has a Share this product row between the Add to cart button and the delivery estimator", () => {
   const detail = read("src/components/commerce/product-detail.tsx");
   const share = read("src/components/commerce/share-product.tsx");
-  assert.match(detail, /aria-pressed=\{saved\}[^\n]*<\/button><\/div>[^\n]*<ShareProduct slug=\{product\.slug\} name=\{product\.name\} image=\{gallery\[0\]\?\.src\}\/>\s*<div className="delivery-estimator">/, "after the Add to cart row, before the delivery estimator");
+  assert.match(detail, /aria-pressed=\{saved\}[^\n]*<\/button>\}<\/div>[^\n]*<ShareProduct slug=\{product\.slug\} name=\{product\.name\} image=\{gallery\[0\]\?\.src\}\/>\s*<div className="delivery-estimator">/, "after the Add to cart row, before the delivery estimator");
   assert.equal(detail.split("<ShareProduct ").length - 1, 1);
   assert.match(share, /<span className="share-product-label" id=\{labelId\}>Share this product:<\/span>/);
   assert.match(share, /<ul className="share-product-list" aria-labelledby=\{labelId\}>/);
@@ -1166,7 +1166,7 @@ test("the product page has a Share this product row between the Add to cart butt
 
 test("the product page's buy buttons are Add to cart, Add to Wishlist and Buy with Shop, each the full width", () => {
   const detail = read("src/components/commerce/product-detail.tsx");
-  assert.match(detail, /<div className="pdp-buttons"><button type="button" className="button pdp-add" onClick=\{addToBag\}>Add to cart<\/button><button type="button" className=\{`pdp-wishlist \$\{saved \? "saved" : ""\}`\} aria-pressed=\{saved\}[^\n]*\{saved \? "Added to Wishlist" : "Add to Wishlist"\}<\/button><button type="button" className="pdp-shop" aria-label="Buy with Shop" onClick=\{buyNow\}><span>Buy with<\/span><ShopWordmark\/><\/button><\/div>/, "three buttons in this order");
+  assert.match(detail, /<div className="pdp-buttons"><button type="button" className="button pdp-add" disabled=\{soldOut\} onClick=\{addToBag\}>\{soldOut \? "Sold out" : "Add to cart"\}<\/button>\{soldOut && otherMetalAvailable \? <p className="pdp-sold-out-note"[^\n]*?<\/p> : null\}<button type="button" className=\{`pdp-wishlist \$\{saved \? "saved" : ""\}`\} aria-pressed=\{saved\}[^\n]*\{saved \? "Added to Wishlist" : "Add to Wishlist"\}<\/button>\{soldOut \? null : <button type="button" className="pdp-shop" aria-label="Buy with Shop" onClick=\{buyNow\}><span>Buy with<\/span><ShopWordmark\/><\/button>\}<\/div>/, "three buttons in this order");
   assert.doesNotMatch(detail, /Customi[sz]e Now|heart-large/i, "no Customize Now button, and the round heart is gone");
   assert.match(detail, /const ready = !\(isRing && !ringSize\) && !engravingProblem;/, "Buy with Shop stops where Add to cart stops");
   assert.match(detail, /if \(!ready \|\| !inBag\) addToBag\(\);\s*if \(!ready\) return;\s*setOpen\(false\);\s*router\.push\("\/checkout"\);/, "a piece already in the bag is not added twice, and the shopper lands on checkout");
@@ -1609,6 +1609,30 @@ test("orders move stock only through the order actions, and the history is only 
   assert.match(text, /function ensureInventory\(db: Sqlite\) \{\s*if \(global\.__gemoireInventoryDb === db\) return;/);
   assert.equal(text.split("ensureInventory(").length - 1, 3, "a server that was already running gets the table and the starting balances too");
   assert.match(text, /clearInventoryLog\(db\); seed\(db\); migrateStoredCurrencyToUsd\(db\); migrateProductJewelryTypes\(db\); startInventoryTracking\(db\);/, "Reset demo data writes the starting balances again, after the seed");
+});
+
+test("the storefront shows a metal that cannot be bought as sold out, and is never told a quantity", () => {
+  const detail = read("src/components/commerce/product-detail.tsx");
+  assert.match(detail, /const soldOutMetals = product\.soldOutMetals \?\? \[\];\s*const soldOut = soldOutMetals\.includes\(metal\);/);
+  assert.match(detail, /<button type="button" className="button pdp-add" disabled=\{soldOut\} onClick=\{addToBag\}>\{soldOut \? "Sold out" : "Add to cart"\}<\/button>/, "the button is disabled and reads Sold out");
+  assert.match(detail, /\{soldOut && otherMetalAvailable \? <p className="pdp-sold-out-note" role="status">Sold out in \{metal\}\. Choose another metal\.<\/p> : null\}/);
+  assert.match(detail, /\{soldOut \? null : <button type="button" className="pdp-shop" aria-label="Buy with Shop"/, "Buy with Shop is not offered");
+  assert.match(detail, /function addToBag\(\) \{\s*if \(soldOut\) return;/);
+  assert.match(detail, /function buyNow\(\) \{\s*if \(soldOut\) return;/);
+  assert.match(detail, /useState<Metal>\(initialMetal && product\.metals\.some\(choice => choice\.name === initialMetal\) \? initialMetal : product\.metal\)/, "the page opens on the metal it always did, sold out or not");
+  assert.match(detail, /\{puritySoldOut\(purity\) \? <span className="sr-only">, sold out<\/span> : null\}/);
+  assert.match(read("src/components/commerce/metal-swatches.tsx"), /aria-label=\{gone \? `\$\{option\.name\}, sold out` : option\.name\}/, "a sold-out tone says so to a screen reader");
+  const css = storefrontCss.replace(/\r\n/g, "\n");
+  assert.match(css, /\n\.metal-swatch\.sold-out::before \{\n  background: var\(--cullen-charcoal\);/, "and is crossed through, not only recoloured");
+  assert.match(css, /\n\.variant-choice\.sold-out \.variant-choice-name \{\n  color: var\(--cullen-muted\);\n  text-decoration: line-through;\n\}/);
+  assert.match(read("src/components/commerce/product-card.tsx"), /const soldOut = product\.metals\.length > 0 && product\.metals\.every\(choice => product\.soldOutMetals\?\.includes\(choice\.name\)\);[\s\S]*\{soldOut \? <span className="product-tag product-tag-sold-out">Sold out<\/span> : product\.tag && <span className="product-tag">\{product\.tag\}<\/span>\}/, "the card says Sold out only when no metal can be bought");
+
+  const text = repository.replace(/\r\n/g, "\n");
+  const storefront = text.slice(text.indexOf("export type StorefrontProduct = {"));
+  assert.doesNotMatch(storefront, /\bstock\b|stockByMetal|lowStockAt/, "the public product carries no quantity");
+  assert.match(storefront, /soldOutMetals: soldOutMetals\(product, metals\.map\(choice => choice\.name\)\),\s*availability: productAvailability\(product, metals\.map\(choice => choice\.name\)\)/);
+  assert.match(read("src/lib/seo.ts"), /availability: `https:\/\/schema\.org\/\$\{product\.availability \?\? "InStock"\}`,/);
+  assert.match(read("src/app/api/admin/seo-source/route.ts"), /availability: toStorefrontProduct\(product\)\.availability,/, "Admin → SEO previews the same availability as the page");
 });
 
 test("an engraving takes up to 30 letters, numbers, spaces and simple punctuation, and is written the same way everywhere", () => {

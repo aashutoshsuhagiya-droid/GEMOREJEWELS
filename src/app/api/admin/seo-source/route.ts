@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getAdminSession } from "@/lib/admin-auth";
-import { adminRepository } from "@/lib/admin-repository";
+import { adminRepository, toStorefrontProduct } from "@/lib/admin-repository";
 import { richTextToPlainText } from "@/lib/safe-rich-text";
 import { jsonLdForPath, metadataForPath, serializeJsonLd } from "@/lib/seo";
 
@@ -24,7 +24,8 @@ export async function GET(request: Request) {
     usdPrice: product.priceUsd,
     rating: product.rating,
     reviewCount: product.reviewCount,
-    stock: product.stock,
+    // The same answer the product page gives.
+    availability: toStorefrontProduct(product).availability,
   } : undefined;
   const structuredData = jsonLdForPath(pathname, productSchema);
   const metadata = metadataForPath(pathname, page?.title || product?.name || "GEMOIREJEWELSLLP", page?.description || (product ? richTextToPlainText(product.description) : "Fine jewellery, considered for a lifetime."));

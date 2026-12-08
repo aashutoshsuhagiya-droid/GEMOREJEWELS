@@ -589,6 +589,12 @@ h3 {
   padding: 4px 8px;
   z-index: 2;
 }
+/* No metal of the piece can be bought: this takes the place of the New or Bestseller tag. */
+.product-tag-sold-out {
+  background-color: var(--cullen-charcoal);
+  border-color: var(--cullen-charcoal);
+  color: var(--cullen-white);
+}
 .wish-button {
   position: absolute;
   top: 12px;

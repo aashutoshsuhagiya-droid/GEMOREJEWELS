@@ -1,4 +1,5 @@
 import { jsonLdForPath, serializeJsonLd } from "@/lib/seo";
+import type { ProductAvailability } from "@/lib/inventory";
 
 type ProductSchemaInput = {
   name: string;
@@ -7,7 +8,7 @@ type ProductSchemaInput = {
   usdPrice: number;
   rating: number;
   reviewCount: number;
-  stock?: number;
+  availability?: ProductAvailability;
 };
 
 export function StorefrontStructuredData({ pathname, product, faqs }: { pathname: string; product?: ProductSchemaInput; faqs?: ReadonlyArray<{ question: string; answer: string }> }) {

@@ -39,6 +39,8 @@ export type Product = {
   color?: string;
   // Set when the admin offers diamond sizes for this product: every size the page lists, smallest first.
   diamondSizes?: DiamondSizeChoice[];
+  // The offered metals that cannot be bought now (src/lib/inventory.ts). Absent means every metal can be.
+  soldOutMetals?: Metal[];
 };
 
 const placeholderImages = [

@@ -3,6 +3,7 @@ import "server-only";
 import type { Metadata } from "next";
 import { adminRepository } from "./admin-repository";
 import { normalizeSiteCanonical, siteUrl } from "@/shared/site-config";
+import type { ProductAvailability } from "@/lib/inventory";
 type JsonLdNode = Record<string, unknown>;
 
 export function metadataForPath(pathname: string, fallbackTitle: string, fallbackDescription: string): Metadata {
@@ -54,7 +55,7 @@ function breadcrumbNode(pathname: string, finalLabel?: string): JsonLdNode | nul
 
 export function jsonLdForPath(
   pathname: string,
-  product?: { name: string; description: string; image: string; usdPrice: number; rating: number; reviewCount: number; stock?: number },
+  product?: { name: string; description: string; image: string; usdPrice: number; rating: number; reviewCount: number; availability?: ProductAvailability },
   faqs?: ReadonlyArray<{ question: string; answer: string }>,
 ) {
   const site = adminRepository.getSeoSite();
@@ -83,7 +84,8 @@ export function jsonLdForPath(
         "@type": "Offer",
         priceCurrency: "USD",
         price: product.usdPrice,
-        availability: product.stock === 0 ? "https://schema.org/OutOfStock" : "https://schema.org/InStock",
+        // InStock when any offered metal has stock, BackOrder for a made-to-order piece with none, otherwise OutOfStock.
+        availability: `https://schema.org/${product.availability ?? "InStock"}`,
       },
       ...(product.reviewCount > 0 ? { aggregateRating: {
         "@type": "AggregateRating",

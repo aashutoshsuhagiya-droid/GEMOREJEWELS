@@ -478,6 +478,22 @@ button:disabled {
   outline: 1.5px solid var(--cullen-charcoal);
 }
 
+/* A sold-out tone on the product page: a dark line with a white edge across the dot, which
+   shows on every metal colour. Its name also says "sold out" (metal-swatches.tsx). */
+.metal-swatch.sold-out::before {
+  background: var(--cullen-charcoal);
+  box-shadow: 0 0 0 1px #fff;
+  content: "";
+  height: 1.5px;
+  left: 50%;
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(-45deg);
+  width: calc(100% - 2 * var(--swatch-pad, 0px) + 2px);
+  z-index: 1;
+}
+
 /* A card can show five swatches (yellow, rose and white gold, silver, platinum).
    On the two-up phone grid five 28px boxes do not fit a card narrower than about
    400px, and the fifth wraps onto a second row. */
@@ -4016,6 +4032,13 @@ button.video-play-badge:hover {
   color: var(--cullen-forest);
 }
 
+/* A purity whose tones are all sold out. The name is crossed through, so it does not rely
+   on colour, and the button says "sold out" to a screen reader. It can still be chosen. */
+.variant-choice.sold-out .variant-choice-name {
+  color: var(--cullen-muted);
+  text-decoration: line-through;
+}
+
 /* Product option dropdowns: the diamond size and the ring size
    (src/components/commerce/option-select.tsx). The button is the same box as the
    postcode field. The list hangs under it, or above it when there is more room
@@ -4275,6 +4298,22 @@ button.video-play-badge:hover {
 .pdp-buttons .pdp-add:hover {
   box-shadow: none;
   transform: none;
+}
+
+/* The chosen metal cannot be bought: the button reads "Sold out" and is switched off.
+   #5f5a55 on #e7e3dd is 5.2:1. */
+.pdp-buttons .pdp-add:disabled {
+  background: #e7e3dd;
+  border-color: #e7e3dd;
+  color: #5f5a55;
+  cursor: not-allowed;
+}
+
+.pdp-sold-out-note {
+  color: #b42318;
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
 }
 
 .pdp-wishlist {
