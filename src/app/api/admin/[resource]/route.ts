@@ -198,6 +198,11 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ r
   const { id } = await request.json().catch(() => ({})) as { id?: string };
   if (resource === "orders") return NextResponse.json({ error: "Orders cannot be deleted" }, { status: 405 });
   if (!id || !entities.has(resource as EntityName)) return NextResponse.json({ error: "Invalid delete" }, { status: 400 });
-  adminRepository.remove(resource as EntityName, id, session.email);
+  // A refused delete (a product with pieces still to come on a purchase order) answers with its reason.
+  try {
+    adminRepository.remove(resource as EntityName, id, session.email);
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : "The record could not be deleted." }, { status: 400 });
+  }
   return NextResponse.json({ ok: true });
 }

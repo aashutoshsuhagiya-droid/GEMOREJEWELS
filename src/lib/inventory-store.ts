@@ -7,8 +7,9 @@ import { metalChoices, metalOptions, parseMetal } from "@/lib/product-options";
 import {
   SYSTEM_ACTOR, applyStockChanges, checkAdjustment, committedByProduct, committedHolds, inventoryKey, inventoryRows, keepStoredStock,
   mergeStockChanges, openingStockError, orderLineMetal, orderQuantities, stockSettingsError, storedAvailable,
-  type AdjustmentRequest, type CommittedHold, type InventoryEvent, type InventoryListRow, type InventoryLogEntry, type OrderQuantity, type StockChange,
+  type AdjustmentRequest, type CommittedHold, type IncomingHoldRow, type InventoryEvent, type InventoryListRow, type InventoryLogEntry, type OrderQuantity, type StockChange,
 } from "@/lib/inventory";
+import { PURCHASE_ORDER_KIND, SUPPLIER_KIND, incomingByProduct, incomingHolds, purchaseOrderNumberText, type PurchaseOrder, type Supplier } from "@/lib/purchase-orders";
 
 // The server side of stock per metal: the history table, the one function that changes a quantity (changeStock),
 // and what Admin → Inventory reads. The rules themselves are in src/lib/inventory.ts. Every function takes the
@@ -30,9 +31,18 @@ export function createInventoryLog(db: Sqlite) {
     event TEXT NOT NULL, reason TEXT, note TEXT, order_id TEXT, order_code TEXT, actor TEXT NOT NULL,
     available_change INTEGER NOT NULL, available_after INTEGER NOT NULL,
     committed_change INTEGER NOT NULL, committed_after INTEGER NOT NULL,
-    on_hand_change INTEGER NOT NULL, on_hand_after INTEGER NOT NULL
+    on_hand_change INTEGER NOT NULL, on_hand_after INTEGER NOT NULL,
+    incoming_change INTEGER NOT NULL DEFAULT 0, incoming_after INTEGER NOT NULL DEFAULT 0,
+    purchase_order_id TEXT, purchase_order_number TEXT
   );
   CREATE INDEX IF NOT EXISTS inventory_log_row ON inventory_log (product_id, metal, id);`);
+  // A table made before purchase orders existed lacks the Incoming and purchase order columns, and CREATE TABLE IF
+  // NOT EXISTS leaves it as it is. Its entries read Incoming 0, which is what it was then.
+  const columns = new Set((db.prepare("PRAGMA table_info(inventory_log)").all() as Array<{ name: string }>).map(column => column.name));
+  if (!columns.has("incoming_change")) db.exec("ALTER TABLE inventory_log ADD COLUMN incoming_change INTEGER NOT NULL DEFAULT 0");
+  if (!columns.has("incoming_after")) db.exec("ALTER TABLE inventory_log ADD COLUMN incoming_after INTEGER NOT NULL DEFAULT 0");
+  if (!columns.has("purchase_order_id")) db.exec("ALTER TABLE inventory_log ADD COLUMN purchase_order_id TEXT");
+  if (!columns.has("purchase_order_number")) db.exec("ALTER TABLE inventory_log ADD COLUMN purchase_order_number TEXT");
 }
 
 const readAll = <T>(db: Sqlite, kind: string) => (db.prepare("SELECT json FROM entity_store WHERE kind=?").all(kind) as Array<{ json: string }>).map(row => JSON.parse(row.json) as T);
@@ -50,7 +60,9 @@ function snapshot(db: Sqlite) {
   const byId = new Map(products.map(product => [product.id, product]));
   const orders = readAll<Order>(db, "orders");
   const metalOf = (item: OrderItem) => { const product = byId.get(item.productId); return orderLineMetal(item, parseMetal, product ? offeredMetals(product)[0] : undefined); };
-  return { products, byId, orders, metalOf, committed: committedByProduct(orders, metalOf) };
+  // Incoming is computed from the purchase orders, the way Committed is computed from the orders.
+  const purchaseOrders = readAll<PurchaseOrder>(db, PURCHASE_ORDER_KIND);
+  return { products, byId, orders, metalOf, committed: committedByProduct(orders, metalOf), purchaseOrders, incoming: incomingByProduct(purchaseOrders) };
 }
 
 // What an order holds of each product and metal.
@@ -60,17 +72,20 @@ export function orderStock(db: Sqlite, order: Pick<Order, "items">): OrderQuanti
 
 type LogInput = {
   at: string; product: Pick<AdminProduct, "id" | "name" | "sku">; metal: string; event: InventoryEvent; actor: string;
-  reason?: string; note?: string; orderId?: string; orderCode?: string;
+  reason?: string; note?: string; orderId?: string; orderCode?: string; purchaseOrderId?: string; purchaseOrderNumber?: string;
   availableChange: number; availableAfter: number; committedChange: number; committedAfter: number;
+  incomingChange: number; incomingAfter: number;
 };
 function log(db: Sqlite, entry: LogInput) {
   db.prepare(`INSERT INTO inventory_log (at, product_id, product_name, sku, metal, event, reason, note, order_id, order_code, actor,
-    available_change, available_after, committed_change, committed_after, on_hand_change, on_hand_after)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    available_change, available_after, committed_change, committed_after, on_hand_change, on_hand_after,
+    incoming_change, incoming_after, purchase_order_id, purchase_order_number)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     entry.at, entry.product.id, String(entry.product.name ?? ""), String(entry.product.sku ?? ""), entry.metal, entry.event,
     entry.reason ?? null, entry.note || null, entry.orderId ?? null, entry.orderCode ?? null, entry.actor,
     entry.availableChange, entry.availableAfter, entry.committedChange, entry.committedAfter,
     entry.availableChange + entry.committedChange, entry.availableAfter + entry.committedAfter,
+    entry.incomingChange, entry.incomingAfter, entry.purchaseOrderId ?? null, entry.purchaseOrderNumber ?? null,
   );
 }
 
@@ -82,14 +97,14 @@ export function startInventoryTracking(db: Sqlite) {
   if (started()) return;
   db.transaction(() => {
     if (started()) return;
-    const { products, committed } = snapshot(db);
+    const { products, committed, incoming } = snapshot(db);
     const at = new Date().toISOString();
     for (const product of products) {
       const offered = offeredMetals(product);
       const record = applyStockChanges(product, offered, []);
       keepInPlace(db, record);
-      for (const row of inventoryRows(record, offered, committed.get(product.id))) {
-        log(db, { at, product, metal: row.metal, event: "Starting balance", actor: SYSTEM_ACTOR, availableChange: 0, availableAfter: row.available, committedChange: 0, committedAfter: row.committed });
+      for (const row of inventoryRows(record, offered, committed.get(product.id), incoming.get(product.id))) {
+        log(db, { at, product, metal: row.metal, event: "Starting balance", actor: SYSTEM_ACTOR, availableChange: 0, availableAfter: row.available, committedChange: 0, committedAfter: row.committed, incomingChange: 0, incomingAfter: row.incoming });
       }
     }
     db.prepare("INSERT INTO meta_store (key, json, updated_at) VALUES (?, ?, ?)").run(TRACKING_KEY, JSON.stringify({ startedAt: at }), at);
@@ -101,18 +116,19 @@ export function clearInventoryLog(db: Sqlite) {
   db.exec("DELETE FROM inventory_log");
 }
 
-export type StockEvent = { event: InventoryEvent; actor: string; reason?: string; note?: string; orderId?: string; orderCode?: string };
+export type StockEvent = { event: InventoryEvent; actor: string; reason?: string; note?: string; orderId?: string; orderCode?: string; purchaseOrderId?: string; purchaseOrderNumber?: string };
 
 // THE function that changes stock. Checkout, shipping, cancelling, adjusting and a new product's opening stock all
 // call it, and nothing else writes stockByMetal or stock. For each product it writes the new record once, with every
 // metal's change in it, and one history entry per metal, in the caller's transaction. `available` and `committed`
 // are changes, not totals. Committed itself is never stored: the caller writes the order first, and the "after"
-// quantity is read back from the open orders.
+// quantity is read back from the open orders. Incoming works the same way with the purchase orders, and a change to
+// Incoming alone (a purchase order placed, changed or closed) is still a change that gets its entry.
 export function changeStock(db: Sqlite, event: StockEvent, changes: readonly StockChange[]) {
-  const merged = mergeStockChanges(changes).filter(change => change.available !== 0 || change.committed !== 0);
+  const merged = mergeStockChanges(changes).filter(change => change.available !== 0 || change.committed !== 0 || (change.incoming ?? 0) !== 0);
   if (!merged.length) return;
   db.transaction(() => {
-    const { byId, committed } = snapshot(db);
+    const { byId, committed, incoming } = snapshot(db);
     const at = new Date().toISOString();
     for (const productId of new Set(merged.map(change => change.productId))) {
       const product = byId.get(productId);
@@ -123,7 +139,7 @@ export function changeStock(db: Sqlite, event: StockEvent, changes: readonly Sto
       keepInPlace(db, record);
       const available = storedAvailable(record, offered);
       for (const change of own) {
-        log(db, { ...event, at, product, metal: change.metal, availableChange: change.available, availableAfter: available[change.metal] ?? 0, committedChange: change.committed, committedAfter: committed.get(productId)?.[change.metal] ?? 0 });
+        log(db, { ...event, at, product, metal: change.metal, availableChange: change.available, availableAfter: available[change.metal] ?? 0, committedChange: change.committed, committedAfter: committed.get(productId)?.[change.metal] ?? 0, incomingChange: change.incoming ?? 0, incomingAfter: incoming.get(productId)?.[change.metal] ?? 0 });
       }
     }
   })();
@@ -152,30 +168,41 @@ export function saveProduct(db: Sqlite, posted: AdminProduct, actor: string, put
 // Before a product is deleted: one closing entry for each metal that still had pieces Available. Its earlier
 // entries stay in the history.
 export function recordProductDeleted(db: Sqlite, productId: string, actor: string) {
-  const { byId, committed } = snapshot(db);
+  const { byId, committed, incoming } = snapshot(db);
   const product = byId.get(productId);
   if (!product) return;
   const at = new Date().toISOString();
-  for (const row of inventoryRows(product, offeredMetals(product), committed.get(productId))) {
-    if (row.available !== 0) log(db, { at, product, metal: row.metal, event: "Product deleted", actor, availableChange: -row.available, availableAfter: 0, committedChange: 0, committedAfter: row.committed });
+  for (const row of inventoryRows(product, offeredMetals(product), committed.get(productId), incoming.get(productId))) {
+    if (row.available !== 0) log(db, { at, product, metal: row.metal, event: "Product deleted", actor, availableChange: -row.available, availableAfter: 0, committedChange: 0, committedAfter: row.committed, incomingChange: 0, incomingAfter: row.incoming });
   }
 }
 
-function listRows(product: AdminProduct, committed: Partial<Record<Metal, number>> | undefined, holds: Map<string, CommittedHold[]>): InventoryListRow[] {
+type Holds = { committed: Map<string, CommittedHold[]>; incoming: Map<string, IncomingHoldRow[]> };
+function listRows(product: AdminProduct, committed: Partial<Record<Metal, number>> | undefined, incoming: Partial<Record<Metal, number>> | undefined, holds: Holds): InventoryListRow[] {
   const image = product.images?.find(item => item.isPrimary)?.src ?? product.images?.[0]?.src ?? "";
-  return inventoryRows(product, offeredMetals(product), committed)
+  return inventoryRows(product, offeredMetals(product), committed, incoming)
     .sort((a, b) => metalPosition(a.metal) - metalPosition(b.metal))
-    .map(row => ({ ...row, id: inventoryKey(product.id, row.metal), productId: product.id, productName: product.name, slug: product.slug, sku: product.sku, image, productStatus: product.status, holds: holds.get(inventoryKey(product.id, row.metal)) ?? [] }));
+    .map(row => { const key = inventoryKey(product.id, row.metal); return { ...row, id: key, productId: product.id, productName: product.name, slug: product.slug, sku: product.sku, image, productStatus: product.status, holds: holds.committed.get(key) ?? [], incomingHolds: holds.incoming.get(key) ?? [] }; });
+}
+
+// The open purchase orders behind each row's Incoming, with the supplier's name.
+function incomingHoldRows(db: Sqlite, purchaseOrders: PurchaseOrder[]): Map<string, IncomingHoldRow[]> {
+  const suppliers = new Map(readAll<Supplier>(db, SUPPLIER_KIND).map(supplier => [supplier.id, supplier.company]));
+  const rows = new Map<string, IncomingHoldRow[]>();
+  for (const [key, holds] of incomingHolds(purchaseOrders)) {
+    rows.set(key, holds.map(hold => ({ purchaseOrderId: hold.purchaseOrderId, number: purchaseOrderNumberText(hold.number), supplier: (hold.supplierId && suppliers.get(hold.supplierId)) || "No supplier", quantity: hold.quantity, estimatedArrival: hold.estimatedArrival ?? null })));
+  }
+  return rows;
 }
 
 // Admin → Inventory: one row per product and metal, by product name and then in the order of metalOptions.
 export function inventoryList(db: Sqlite, productId?: string): InventoryListRow[] {
-  const { products, orders, metalOf, committed } = snapshot(db);
-  const holds = committedHolds(orders, metalOf);
+  const { products, orders, metalOf, committed, purchaseOrders, incoming } = snapshot(db);
+  const holds = { committed: committedHolds(orders, metalOf), incoming: incomingHoldRows(db, purchaseOrders) };
   return products
     .filter(product => !productId || product.id === productId)
     .sort((a, b) => a.name.localeCompare(b.name, "en") || a.id.localeCompare(b.id))
-    .flatMap(product => listRows(product, committed.get(product.id), holds));
+    .flatMap(product => listRows(product, committed.get(product.id), incoming.get(product.id), holds));
 }
 
 export type AdjustmentOutcome =
@@ -205,6 +232,7 @@ type LogRow = {
   id: number; at: string; product_id: string; product_name: string; sku: string; metal: string; event: InventoryEvent;
   reason: string | null; note: string | null; order_id: string | null; order_code: string | null; actor: string;
   available_change: number; available_after: number; committed_change: number; committed_after: number; on_hand_change: number; on_hand_after: number;
+  incoming_change: number; incoming_after: number; purchase_order_id: string | null; purchase_order_number: string | null;
 };
 
 // The history, newest first. `page` is left out for the CSV export, which takes every entry the filters leave.
@@ -230,6 +258,8 @@ export function inventoryHistory(db: Sqlite, filter: HistoryFilter, page?: { lim
       available: { change: row.available_change, after: row.available_after },
       committed: { change: row.committed_change, after: row.committed_after },
       onHand: { change: row.on_hand_change, after: row.on_hand_after },
+      incoming: { change: row.incoming_change ?? 0, after: row.incoming_after ?? 0 },
+      purchaseOrderId: row.purchase_order_id ?? null, purchaseOrderNumber: row.purchase_order_number ?? null,
     })),
   };
 }

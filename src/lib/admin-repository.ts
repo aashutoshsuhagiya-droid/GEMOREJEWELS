@@ -21,9 +21,12 @@ import type { SiteImageOverride, SiteImageOverrides } from "@/lib/site-images";
 import { WELCOME_OFFER_DEFAULTS, normalizeWelcomeOffer, welcomeOfferState } from "@/lib/welcome-offer";
 import { CHECKOUT_ACTOR, checkoutStockProblem, isOpenOrder, productAvailability, soldOutMetals, storedAvailable, type AdjustmentRequest, type InventoryEvent, type ProductAvailability } from "@/lib/inventory";
 import { adjustStock, changeStock, clearInventoryLog, createInventoryLog, inventoryHistory, inventoryHistoryProducts, inventoryList, offeredMetals, orderStock, recordProductDeleted, saveProduct, startInventoryTracking, type HistoryFilter } from "@/lib/inventory-store";
+import { productDeleteProblem } from "@/lib/purchase-order-store";
 
 type Sqlite = Database.Database;
-declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; var __gemoireInventoryDb: Sqlite | undefined; }
+// __gemoireInventoryDbV2: the history table gained the Incoming and purchase order columns. A server that was already
+// running set the first marker before they existed, so the marker was renamed to make it add them.
+declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; var __gemoireInventoryDbV2: Sqlite | undefined; }
 
 const imagePool = [
   "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85",
@@ -189,9 +192,9 @@ function database(): Sqlite {
 // open, so a server that was already running before this code was added still gets the table and the starting
 // balances. The starting balances are written once for a database, after the seed, because they count open orders.
 function ensureInventory(db: Sqlite) {
-  if (global.__gemoireInventoryDb === db) return;
-  global.__gemoireInventoryDb = db;
-  try { createInventoryLog(db); startInventoryTracking(db); } catch (error) { global.__gemoireInventoryDb = undefined; throw error; }
+  if (global.__gemoireInventoryDbV2 === db) return;
+  global.__gemoireInventoryDbV2 = db;
+  try { createInventoryLog(db); startInventoryTracking(db); } catch (error) { global.__gemoireInventoryDbV2 = undefined; throw error; }
 }
 function put<T extends { id: string }>(db: Sqlite, kind: string, value: T) { db.prepare("INSERT INTO entity_store (kind,id,json,updated_at) VALUES (@kind,@id,@json,@updatedAt) ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json,updated_at=excluded.updated_at").run({ kind, id: value.id, json: JSON.stringify(value), updatedAt: new Date().toISOString() }); }
 function putMeta<T>(db: Sqlite, key: string, value: T) { db.prepare("INSERT INTO meta_store (key,json,updated_at) VALUES (@key,@json,@updatedAt) ON CONFLICT(key) DO UPDATE SET json=excluded.json,updated_at=excluded.updated_at").run({ key, json: JSON.stringify(value), updatedAt: new Date().toISOString() }); }
@@ -509,6 +512,9 @@ export const adminRepository = {
     const db = database();
     const removedReview = kind === "reviews" ? entityGet("reviews", id) : undefined;
     db.transaction(() => {
+      // A product with pieces still to come on a purchase order is kept: they would be received into nothing.
+      const incomingProblem = kind === "products" ? productDeleteProblem(db, id) : null;
+      if (incomingProblem) throw new Error(incomingProblem);
       if (kind === "products") recordProductDeleted(db, id, actor);
       db.prepare("DELETE FROM entity_store WHERE kind=? AND id=?").run(kind, id);
       if (removedReview) synchronizeProductReviewSummary(removedReview.productId);
@@ -693,6 +699,8 @@ export const adminRepository = {
   listInventory(productId?: string) { return inventoryList(database(), productId); },
   adjustInventory(request: AdjustmentRequest & { productId?: unknown; metal?: unknown }, actor: string) { return adjustStock(database(), request, actor); },
   listInventoryHistory(filter: HistoryFilter, page?: { limit: number; offset: number }) { const db = database(); return { ...inventoryHistory(db, filter, page), products: inventoryHistoryProducts(db) }; },
+  // Admin → Purchase orders (src/lib/purchase-order-store.ts), with the database opened the same way as the rest.
+  purchasing<T>(work: (db: Sqlite) => T): T { return work(database()); },
   refundInvoice(id: string) { const invoice = entityGet("invoices", id); if (!invoice) throw new Error("Invoice not found"); if (invoice.status === "refunded") return { invoice, credit: invoice.creditNoteId ? entityGet("creditNotes", invoice.creditNoteId) : undefined, order: entityGet("orders", invoice.orderId) }; const order = entityGet("orders", invoice.orderId); if (!order) throw new Error("Order not found"); if (order.status !== "Cancelled") throw new Error("Only a cancelled order can be refunded."); const refundedAt = new Date().toISOString(); const credit: CreditNote = { id: `credit-${crypto.randomUUID()}`, number: `CN-GM-2026-${String(entityList("creditNotes").length + 1).padStart(4, "0")}`, invoiceId: invoice.id, orderId: invoice.orderId, amount: invoice.totalUsd, reason: "Refunded by demo administrator", createdAt: refundedAt, baseCurrency: "USD" }; const refunded: Invoice = { ...invoice, status: "refunded", stampDate: refundedAt, creditNoteId: credit.id }; const refundedOrder: Order = { ...order, status: "Cancelled", paymentStatus: "Refunded", timeline: [...order.timeline, { stage: "Refunded", at: refundedAt }] }; put(database(), "creditNotes", credit); put(database(), "invoices", refunded); put(database(), "orders", refundedOrder); return { invoice: refunded, credit, order: refundedOrder }; },
   resolveRedirect(source: string) { const rule = entityList("redirects").find(item => item.active && item.from === source); if (!rule) return undefined; const changed = { ...rule, hits: rule.hits + 1 }; put(database(), "redirects", changed); return changed; },
   getSiteImageOverrides: siteImageOverrides,

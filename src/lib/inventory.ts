@@ -21,7 +21,8 @@ export const NOTE_MAX_LENGTH = 200;
 export type InventoryStatus = "No longer offered" | "Made to order" | "Out of stock" | "Low" | "In stock";
 export type StockSettings = { continueSelling?: unknown; lowStockAt?: unknown };
 export type StockRecord = StockSettings & { stock?: unknown; stockByMetal?: unknown };
-export type InventoryRow = { metal: Metal; offered: boolean; available: number; committed: number; onHand: number; status: InventoryStatus };
+// incoming: pieces on open purchase orders that have not arrived (src/lib/purchase-orders.ts). Not part of On hand.
+export type InventoryRow = { metal: Metal; offered: boolean; available: number; committed: number; onHand: number; incoming: number; status: InventoryStatus };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const isWhole = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value);
@@ -63,12 +64,13 @@ export function canBuy(available: number, continueSelling: unknown): boolean {
 
 // One row for each metal the product is offered in, in the order given. Then one for each metal it is no longer
 // offered in that still has pieces Available or Committed, so nothing is written off silently.
-export function inventoryRows(product: StockRecord, offered: readonly Metal[], committed: Partial<Record<Metal, number>> = {}): InventoryRow[] {
+// A removed metal with pieces still Incoming stays a row too, so pieces received into it are not hidden.
+export function inventoryRows(product: StockRecord, offered: readonly Metal[], committed: Partial<Record<Metal, number>> = {}, incoming: Partial<Record<Metal, number>> = {}): InventoryRow[] {
   const stored = storedAvailable(product, offered);
-  const removed = ([...new Set([...Object.keys(stored), ...Object.keys(committed)])] as Metal[])
-    .filter(metal => !offered.includes(metal) && ((stored[metal] ?? 0) !== 0 || (committed[metal] ?? 0) !== 0));
+  const removed = ([...new Set([...Object.keys(stored), ...Object.keys(committed), ...Object.keys(incoming)])] as Metal[])
+    .filter(metal => !offered.includes(metal) && ((stored[metal] ?? 0) !== 0 || (committed[metal] ?? 0) !== 0 || (incoming[metal] ?? 0) !== 0));
   return [...offered, ...removed].map(metal => {
-    const row = { metal, offered: offered.includes(metal), available: stored[metal] ?? 0, committed: committed[metal] ?? 0 };
+    const row = { metal, offered: offered.includes(metal), available: stored[metal] ?? 0, committed: committed[metal] ?? 0, incoming: incoming[metal] ?? 0 };
     return { ...row, onHand: row.available + row.committed, status: inventoryStatus(row, product) };
   });
 }
@@ -126,6 +128,8 @@ export function orderQuantities(items: readonly OrderItem[], metalOf: (item: Ord
 }
 
 export type CommittedHold = { orderId: string; code: string; status: OrderStatus; quantity: number };
+// An open purchase order that holds Incoming: what it still has to come of one product and metal.
+export type IncomingHoldRow = { purchaseOrderId: string; number: string; supplier: string; quantity: number; estimatedArrival: string | null };
 
 // The open orders that hold pieces, by inventoryKey(productId, metal). Shipped, delivered and cancelled orders hold nothing.
 export function committedHolds(orders: ReadonlyArray<Pick<Order, "id" | "code" | "status" | "items">>, metalOf: (item: OrderItem) => Metal | undefined): Map<string, CommittedHold[]> {
@@ -184,7 +188,9 @@ export function checkoutStockProblem(lines: readonly CheckoutLine[]): string | n
 
 // ---- Changing stock ----
 
-export type StockChange = { productId: string; metal: Metal; available: number; committed: number };
+// incoming is the change to Incoming that a purchase order makes. Like Committed it is never stored: the caller writes
+// the purchase order first, and changeStock reads the "after" back. It is optional, so order changes leave it out.
+export type StockChange = { productId: string; metal: Metal; available: number; committed: number; incoming?: number };
 
 // Changes to one product and metal added together, so an order writes one history entry for each.
 export function mergeStockChanges(changes: readonly StockChange[]): StockChange[] {
@@ -192,7 +198,8 @@ export function mergeStockChanges(changes: readonly StockChange[]): StockChange[
   for (const change of changes) {
     const key = inventoryKey(change.productId, change.metal);
     const earlier = merged.get(key);
-    merged.set(key, { ...change, available: (earlier?.available ?? 0) + change.available, committed: (earlier?.committed ?? 0) + change.committed });
+    const incoming = earlier?.incoming !== undefined || change.incoming !== undefined ? { incoming: (earlier?.incoming ?? 0) + (change.incoming ?? 0) } : {};
+    merged.set(key, { ...change, available: (earlier?.available ?? 0) + change.available, committed: (earlier?.committed ?? 0) + change.committed, ...incoming });
   }
   return [...merged.values()];
 }
@@ -303,6 +310,8 @@ export function openingStockError(stockByMetal: unknown, offered: readonly Metal
 export const INVENTORY_EVENTS = [
   "Starting balance", "Opening stock", "Adjustment", "Order placed", "Order shipped",
   "Order cancelled, pieces put back", "Order cancelled, pieces not put back", "Product deleted",
+  // Admin → Purchase orders. "placed", "changed" and "closed" change Incoming only.
+  "Purchase order placed", "Purchase order changed", "Purchase order received", "Purchase order closed",
 ] as const;
 export type InventoryEvent = typeof INVENTORY_EVENTS[number];
 export const isInventoryEvent = (value: unknown): value is InventoryEvent => INVENTORY_EVENTS.includes(value as InventoryEvent);
@@ -317,12 +326,14 @@ export type InventoryLogEntry = {
   id: number; at: string; productId: string; productName: string; sku: string; metal: string;
   event: InventoryEvent; reason: string | null; note: string | null; orderId: string | null; orderCode: string | null; actor: string;
   available: QuantityChange; committed: QuantityChange; onHand: QuantityChange;
+  // Entries written before purchase orders existed read Incoming 0 and 0, which is what it was.
+  incoming: QuantityChange; purchaseOrderId: string | null; purchaseOrderNumber: string | null;
 };
 
 // One row of Admin → Inventory.
 export type InventoryListRow = InventoryRow & {
   id: string; productId: string; productName: string; slug: string; sku: string; image: string;
-  productStatus: RecordStatus; holds: CommittedHold[];
+  productStatus: RecordStatus; holds: CommittedHold[]; incomingHolds: IncomingHoldRow[];
 };
 
 // What Admin → Inventory needs of a product record to list its rows.
