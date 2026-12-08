@@ -11,6 +11,7 @@ import { TYPEAHEAD_RESET_MS, typeaheadMatch } from "../src/lib/option-select.ts"
 import { ENGRAVING_MAX_LENGTH, engravingError, engravingText, normalizeEngraving } from "../src/lib/engraving.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
+import { builtInSlugs } from "../src/data/built-in-collections.ts";
 import { PRODUCTS_PER_PAGE, clampPage, pageCount, paginationItems, parsePage } from "../src/lib/pagination.ts";
 import { collectionSearch, parseSort, readFilters } from "../src/lib/collection-url.ts";
 import { MIN_SESSION_SECRET_LENGTH, adminPassword, sessionSecret, usesDemoPassword } from "../src/lib/auth-config.ts";
@@ -1242,10 +1243,9 @@ test("collection pagination reads the page parameter, counts pages and lists at 
 });
 
 test("collection descriptions and FAQs are plain text, belong to a real collection page and never repeat", () => {
-  // The built-in collection pages are the keys of `copy` in the page file. Aaria, Kavya and Mira are the seeded admin collections.
-  const page = read("src/app/collections/[slug]/page.tsx");
-  const builtIn = [...page.matchAll(/^ {2}"?([a-z0-9-]+)"?: \{ title: "/gm)].map(match => match[1]);
-  assert.ok(builtIn.length >= 16 && builtIn.includes("engagement") && builtIn.includes("fine-jewelry"), "could not read the collection slugs from the page file");
+  // The built-in collection pages are listed in src/data/built-in-collections.ts. Aaria, Kavya and Mira are the seeded admin collections.
+  const builtIn = builtInSlugs;
+  assert.ok(builtIn.length >= 16 && builtIn.includes("engagement") && builtIn.includes("fine-jewelry"), "could not read the collection slugs from the built-in table");
   const slugs = new Set([...builtIn, "aaria", "kavya", "mira"]);
 
   const plain = (text, label) => {
