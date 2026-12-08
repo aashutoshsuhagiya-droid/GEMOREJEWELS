@@ -15,7 +15,7 @@ import { PRODUCTS_PER_PAGE, clampPage, pageCount, paginationItems, parsePage } f
 import { collectionSearch, parseSort, readFilters } from "../src/lib/collection-url.ts";
 import { MIN_SESSION_SECRET_LENGTH, adminPassword, sessionSecret, usesDemoPassword } from "../src/lib/auth-config.ts";
 import { sqliteDatabasePath } from "../src/lib/sqlite-storage.ts";
-import { BLOG_COVER_SIZE, PRODUCT_IMAGE_SIZE, imageNeedsUnoptimized, isAllowedImageSrc, isMediaId, mediaIdFromSrc, resolveSiteImage, resolveSiteImages, shapeImageKey, siteImageGroups, siteImageSlots, sizeLabel, sizeVerdict, subcategoryImageKey, subcategorySlots, uploadDimensions } from "../src/lib/site-images.ts";
+import { BLOG_COVER_SIZE, PRODUCT_IMAGE_SIZE, imageNeedsUnoptimized, isAllowedImageSrc, isMediaId, mediaIdFromSrc, resolveSiteImage, resolveSiteImages, shapeImageKey, shapeTileImageKey, siteImageGroups, siteImageSlots, sizeLabel, sizeVerdict, subcategoryImageKey, subcategorySlots, uploadDimensions } from "../src/lib/site-images.ts";
 import { MAX_IMAGE_SIDE, MAX_UPLOAD_BYTES, imageInfo } from "../src/lib/image-info.ts";
 import { DEFAULT_CURRENCY, STATIC_USD_RATES, STATIC_RATES_UPDATED_AT, currencyAmount, currencyOptions, currencySymbol, formatCurrencyAmount, isCurrencyCode } from "../src/lib/currency.ts";
 import { inferJewelryType, isJewelryType, migrateProductJewelryTypes } from "../src/lib/jewelry-type.ts";
@@ -451,8 +451,22 @@ test("storefront pages read their pictures from the site image registry", () => 
   assert.ok(used.length >= 35, "found the keys the pages use (" + used.length + ")");
   for (const key of used) assert.ok(keys.has(key), '"' + key + '" is read by a page but is not a slot in src/lib/site-images.ts');
   // Every fixed slot is shown somewhere, apart from the shape rings, which the two shape rows read by shape name.
-  for (const slot of siteImageSlots) if (!slot.key.startsWith("shape.")) assert.ok(used.includes(slot.key), slot.key + " is a slot that no page reads");
+  // and the shape filter tiles, which the collection page reads the same way.
+  for (const slot of siteImageSlots) if (!/^shape(?:-tile)?\./.test(slot.key)) assert.ok(used.includes(slot.key), slot.key + " is a slot that no page reads");
   assert.match(files.home, /images\[shapeImageKey\(shape\)\]/, "the homepage shape picker gets each shape's slot");
+  const collectionPage = read("src/app/collections/[slug]/page.tsx");
+  assert.match(collectionPage, /for \(const shape of diamondShapes\) \{ const src = siteImage\(shapeTileImageKey\(shape\)\)\.src; if \(src\) shapeImages\[shape\] = src; \}/, "the shape filter row reads each shape's tile slot");
+  assert.match(collectionPage, /<CollectionClient [^>]*shapeImages=\{shapeImages\}/, "and hands the pictures to the row");
+  for (const shape of diamondShapes) {
+    const slot = siteImageSlots.find(candidate => candidate.key === shapeTileImageKey(shape));
+    assert.ok(slot, shape + " has no shape filter tile slot");
+    assert.equal(slot.src, "", shape + ": a tile without an upload keeps its line icon, so the slot starts empty");
+    assert.equal(slot.alt, undefined, shape + ": the tile picture is decorative, the button is named by the shape under it");
+    assert.equal(slot.fit, "contain");
+  }
+  const selector = read("src/components/commerce/shape-selector.tsx");
+  assert.match(selector, /\{image \? <ShapeTilePicture shape=\{shape\} image=\{image\} key=\{image\}\/> : <ShapeIcon shape=\{shape\}\/>\}/, "a shape without a picture shows its line icon");
+  assert.match(selector, /if \(broken\) return <ShapeIcon shape=\{shape\}\/>;/, "a picture that does not load falls back to the line icon");
   assert.match(read("src/app/collections/[slug]/page.tsx"), /siteImage\(subcategoryImageKey\(slug, item\.name\)\)/, "collection strips read each tile's slot");
   assert.match(files.showroomPage, /export const dynamic = "force-dynamic";/, "a statically built page would keep showing the old photo");
 });
