@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
+import Link from "next/link";
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
 import { ProductCard } from "@/components/commerce/product-card";
-import type { AdminProduct, Collection, ProductImage, SeoPage } from "@/shared/admin-types";
+import type { AdminProduct, Collection, ProductImage, RecordStatus, SeoPage } from "@/shared/admin-types";
 import { siteUrl } from "@/shared/site-config";
 import { STATIC_USD_RATES } from "@/lib/currency";
 import { jewelryTypeOptions } from "@/lib/jewelry-type";
@@ -15,15 +16,25 @@ import { PRODUCT_IMAGE_SIZE, sizeLabel, sizeVerdict } from "@/lib/site-images";
 import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
 import { LOW_STOCK_DEFAULT, openingStockError, stockSettingsError } from "@/lib/inventory";
 import { ProductInventoryBlock } from "./product-inventory-block";
+import { Card, CharactersUsed, Switch, chipClass, hintText, inputClass, labelText, quietButton } from "./product-editor-ui";
+import { useLeaveGuard } from "./purchase-orders/purchase-ui";
+import { useAdminToast } from "./toast";
+
+// Admin → Products → Add product and the product page that edits a saved product, laid out like Shopify's: title,
+// description, media and category, then price, inventory, variants, the stone details and the search engine listing
+// on the left; status, organization and a small storefront preview on the right. Every field the site had is here.
+// Shopify-only fields (vendor, barcode, shipping, theme template, sales channels) are not: nothing on the site uses them.
 
 const placeholder = "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85";
 const productImageSize = sizeLabel(PRODUCT_IMAGE_SIZE.width, PRODUCT_IMAGE_SIZE.height);
+const MAX_IMAGES = 8;
 // The metal the product opens on first, then the others in the order of metalOptions.
 const orderMetals = (first: Metal, metals: Metal[]) => [first, ...metalOptions.map((option) => option.name).filter((name) => name !== first && metals.includes(name))];
 const startingMetals = (initial?: AdminProduct): MetalChoice[] => initial ? metalChoices(initial) : [{ name: "18K Yellow Gold", usdAdjustment: 0 }];
 const slugify = (text: string) => text.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-const fieldClass = "mt-1 w-full rounded-md border border-[#d4d0cc] bg-white px-3 py-2 text-sm outline-none focus:border-[#236339] focus:ring-2 focus:ring-[#236339]/20";
-const secondaryButtonClass = "rounded-full border border-[#d4d0cc] bg-white px-3 py-2 text-xs font-medium text-[#253e2b] hover:border-[#236339] disabled:cursor-not-allowed disabled:opacity-35";
+const toolbarButton = "inline-flex h-8 min-h-0 min-w-8 items-center justify-center rounded-md px-2 text-sm text-[#303030] hover:bg-[#f1f0ee] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#236339]";
+const primaryButton = "inline-flex min-h-9 items-center justify-center whitespace-nowrap rounded-lg bg-[#1f2b22] px-4 text-[13px] font-semibold text-white shadow-[0_1px_0_rgba(0,0,0,0.2)] hover:bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#236339] disabled:cursor-not-allowed disabled:opacity-50";
+const money = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 type RichTextCommand = "bold" | "italic" | "link" | "heading";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -34,7 +45,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 function ensureImages(product?: AdminProduct): ProductImage[] {
-  const images = (product?.images ?? []).filter((image) => image.src.trim()).slice(0, 8);
+  const images = (product?.images ?? []).filter((image) => image.src.trim()).slice(0, MAX_IMAGES);
   if (!images.length) return [{ src: placeholder, alt: "Product image", isPrimary: true }];
   if (!images.some((image) => image.isPrimary)) return images.map((image, index) => ({ ...image, isPrimary: index === 0 }));
   let primaryFound = false;
@@ -49,6 +60,7 @@ function plainText(value: string) {
   return value.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
 
+// The description editor: a toolbar like Shopify's above the text. The markup stays visible and editable.
 export function RichTextField({ id, label, value, onChange, rows = 5 }: { id: string; label: string; value: string; onChange: (value: string) => void; rows?: number }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -75,29 +87,38 @@ export function RichTextField({ id, label, value, onChange, rows = 5 }: { id: st
   }
 
   return <div>
-    <label htmlFor={id} className="text-xs font-medium">{label}</label>
-    <div role="toolbar" aria-label={`${label} formatting`} className="mt-1 flex flex-wrap gap-1 rounded-t-md border border-b-0 border-[#d4d0cc] bg-[#faf6ef] p-2">
-      <button type="button" aria-label="Bold selected text" aria-controls={id} onClick={() => format("bold")} className={secondaryButtonClass}><strong>B</strong></button>
-      <button type="button" aria-label="Italicise selected text" aria-controls={id} onClick={() => format("italic")} className={secondaryButtonClass}><em>I</em></button>
-      <button type="button" aria-label="Add link to selected text" aria-controls={id} onClick={() => format("link")} className={secondaryButtonClass}>Link</button>
-      <button type="button" aria-label="Format selected text as heading level 3" aria-controls={id} onClick={() => format("heading")} className={secondaryButtonClass}>H3</button>
+    <label htmlFor={id} className={labelText}>{label}</label>
+    <div className="mt-1 overflow-hidden rounded-lg border border-[#cfcac4] focus-within:border-[#236339] focus-within:ring-2 focus-within:ring-[#236339]/20">
+      <div role="toolbar" aria-label={`${label} formatting`} className="flex flex-wrap items-center gap-0.5 border-b border-[#e3e0dc] bg-white px-1.5 py-1">
+        <button type="button" aria-label="Format selected text as heading level 3" aria-controls={id} onClick={() => format("heading")} className={`${toolbarButton} text-xs font-medium`}>Heading</button>
+        <span aria-hidden="true" className="mx-1 h-5 w-px bg-[#e3e0dc]"/>
+        <button type="button" aria-label="Bold selected text" aria-controls={id} onClick={() => format("bold")} className={toolbarButton}><strong>B</strong></button>
+        <button type="button" aria-label="Italicise selected text" aria-controls={id} onClick={() => format("italic")} className={toolbarButton}><em className="font-serif">I</em></button>
+        <span aria-hidden="true" className="mx-1 h-5 w-px bg-[#e3e0dc]"/>
+        <button type="button" aria-label="Add link to selected text" aria-controls={id} onClick={() => format("link")} className={toolbarButton}><svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M8.5 11.5a3 3 0 0 0 4.24 0l2.83-2.83a3 3 0 0 0-4.24-4.24l-.7.7"/><path d="M11.5 8.5a3 3 0 0 0-4.24 0l-2.83 2.83a3 3 0 0 0 4.24 4.24l.7-.7"/></svg></button>
+      </div>
+      <textarea ref={textareaRef} id={id} rows={rows} value={value} onChange={(event) => onChange(event.target.value)} className="block min-h-0 w-full border-0 bg-white px-3 py-2 font-mono text-[13px] leading-6 outline-none" />
     </div>
-    <textarea ref={textareaRef} id={id} rows={rows} value={value} onChange={(event) => onChange(event.target.value)} className="w-full rounded-b-md border border-[#d4d0cc] bg-white px-3 py-2 font-mono text-sm leading-6 outline-none focus:border-[#236339] focus:ring-2 focus:ring-[#236339]/20" />
-    <p className="mt-1 text-[11px] text-[#737373]">Select text, then apply a formatting control. Stored markup remains editable.</p>
+    <p className={hintText}>Select text, then use the toolbar. The markup stays editable.</p>
   </div>;
 }
 
 export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) {
   const router = useRouter();
+  const { notify } = useAdminToast();
+  const idBase = useId();
   const [productId] = useState(() => initial?.id ?? `prod-${Date.now()}`);
   const [name, setName] = useState(initial?.name ?? "");
   const [slug, setSlug] = useState(initial?.slug ?? "");
   const [slugEdited, setSlugEdited] = useState(() => Boolean(initial && initial.slug !== slugify(initial.name)));
+  const [status, setStatus] = useState<RecordStatus>(initial?.status ?? "active");
   const [collections, setCollections] = useState<Collection[]>([]);
   const [collectionsLoading, setCollectionsLoading] = useState(true);
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>(initial?.collectionIds.length ? initial.collectionIds : ["aaria"]);
   const [customCollectionName, setCustomCollectionName] = useState("");
   const [creatingCollection, setCreatingCollection] = useState(false);
+  const [pickingCollections, setPickingCollections] = useState(false);
+  const [collectionQuery, setCollectionQuery] = useState("");
   const [priceUsd, setPriceUsd] = useState(String(initial?.priceUsd ?? ""));
   const [cost, setCost] = useState(String(initial?.cost ?? ""));
   // Stock is counted per metal. A new product is given an opening stock for each metal here. A saved product's
@@ -106,8 +127,13 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const [continueSelling, setContinueSelling] = useState(initial?.continueSelling ?? false);
   const [lowStockAt, setLowStockAt] = useState(String(initial?.lowStockAt ?? LOW_STOCK_DEFAULT));
   const [igeCertNo, setIgeCertNo] = useState(initial?.igeCertNo ?? "IGI-GL-PENDING");
-  const [images, setImages] = useState<ProductImage[]>(() => ensureImages(initial));
+  // A new product starts with no photos, as on Shopify. A saved one without any keeps the placeholder it showed before.
+  const [images, setImages] = useState<ProductImage[]>(() => initial ? ensureImages(initial) : []);
   const [hoverImage, setHoverImage] = useState(initial?.hoverImage ?? "");
+  const [selectedImage, setSelectedImage] = useState<number | null>(null);
+  const [imageUrl, setImageUrl] = useState("");
+  const [addingUrl, setAddingUrl] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [description, setDescription] = useState(initial?.description ?? "");
   const [details, setDetails] = useState(initial?.details ?? "");
   const [setting, setSetting] = useState(initial?.setting ?? "Solitaire");
@@ -126,12 +152,13 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const [featured, setFeatured] = useState(initial?.featured ?? false);
   const [metaTitle, setMetaTitle] = useState(initial?.seoTitle ?? initial?.name ?? "");
   const [metaDescription, setMetaDescription] = useState(initial?.seoDescription ?? initial?.description ?? "");
-  const [ogImage, setOgImage] = useState(initial?.ogImage ?? initial?.images.find((image) => image.isPrimary)?.src ?? initial?.images[0]?.src ?? placeholder);
+  const [ogImage, setOgImage] = useState(initial?.ogImage ?? initial?.images.find((image) => image.isPrimary)?.src ?? initial?.images[0]?.src ?? "");
   const [jsonLd, setJsonLd] = useState(initial?.jsonLdEnabled ?? true);
-  const [view, setView] = useState<"card" | "detail">("card");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
-  const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [baseline, setBaseline] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState<"" | "discard">("");
 
   useEffect(() => {
     let cancelled = false;
@@ -183,6 +210,14 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const inventoryError = stockSettingsError({ lowStockAt: lowStockAt.trim() ? Number(lowStockAt) : NaN }) ?? (initial ? null : openingStockError(openingStockByMetal, metal));
   const optionError = sizeError ?? metalsError ?? inventoryError;
   const valid = detailsValid && !optionError;
+  // What still stops a save, in the order of the page, so the message names the field.
+  const missing = !name.trim() ? "Add a title."
+    : !(Number(priceUsd) > 0) ? "Enter a price above 0."
+    : !primaryImage?.src.trim() ? "Add at least one photo under Media."
+    : !metal.length ? "Tick at least one metal under Variants."
+    : !handPickedCount ? "Choose at least one collection under Product organization."
+    : !slug.trim() ? "Add a URL handle under Search engine listing."
+    : optionError;
   const preview = useMemo(() => ({
     slug: slug || "preview",
     name: name || "Untitled product",
@@ -209,6 +244,13 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
     igeCertNo,
     color
   }), [badges, carat, clarity, color, description, details, hoverImage, igeCertNo, images, initial, jewelryType, metal, metalAmounts, name, priceUsd, primaryCollection, primaryImage, setting, shape, slug]);
+
+  // Unsaved changes: everything the form would send, compared with what it held once the page had loaded.
+  const fingerprint = JSON.stringify([name, slug, status, selectedCollectionIds, priceUsd, cost, openingStock, continueSelling, lowStockAt, igeCertNo, images, hoverImage, description, details, setting, jewelryType, shape, carat, clarity, color, metal, metalAmounts, sizesOn, sizePrices, badges, readyToShip, featured, metaTitle, metaDescription, ogImage, jsonLd]);
+  useEffect(() => { if (!collectionsLoading && baseline === null) setBaseline(fingerprint); }, [baseline, collectionsLoading, fingerprint]);
+  const dirty = baseline !== null && baseline !== fingerprint;
+  useLeaveGuard(dirty && !leaving, "Leave this product? Your changes have not been saved.");
+  useEffect(() => { if (leaving === "discard") window.location.reload(); }, [leaving]);
 
   function toggle(list: string[], value: string, set: (items: string[]) => void) {
     set(list.includes(value) ? list.filter((item) => item !== value) : [...list, value]);
@@ -237,31 +279,54 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   function removeImage(index: number) {
     if (hoverImage && images[index]?.src === hoverImage) setHoverImage("");
     setImages((current) => {
-      if (current.length === 1) return current;
       const removedWasPrimary = current[index]?.isPrimary;
       const next = current.filter((_, imageIndex) => imageIndex !== index);
       return removedWasPrimary ? next.map((image, imageIndex) => ({ ...image, isPrimary: imageIndex === 0 })) : next;
     });
+    setSelectedImage(null);
   }
 
-  // The file is resized to the product photo size, stored on the site and the slot is given its address.
-  async function uploadProductImage(event: ChangeEvent<HTMLInputElement>, index: number) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    try {
-      setUploadingIndex(index);
-      setNotice(`Uploading ${file.name}…`);
-      const uploaded = await uploadImage(file, PRODUCT_IMAGE_SIZE);
-      const currentAlt = images[index]?.alt.trim();
-      updateImage(index, { src: uploaded.src, alt: currentAlt || file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ") });
-      const verdict = sizeVerdict(uploaded.width, uploaded.height, { ...PRODUCT_IMAGE_SIZE, fit: "cover" });
-      setNotice(`${file.name} is uploaded (${verdict.message.replace(/\.$/, "")}). Save the product to publish it.`);
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "That image could not be uploaded.");
-    } finally {
-      setUploadingIndex(null);
+  // Each file is resized to the product photo size and stored on the site. The first photo becomes the primary one.
+  async function addFiles(files: File[]) {
+    const room = MAX_IMAGES - images.length;
+    if (room <= 0) { setNotice(`A product can have up to ${MAX_IMAGES} photos. Remove one to add another.`); return; }
+    const chosen = files.slice(0, room);
+    setUploading(true);
+    for (const file of chosen) {
+      try {
+        setNotice(`Uploading ${file.name}…`);
+        const uploaded = await uploadImage(file, PRODUCT_IMAGE_SIZE);
+        const verdict = sizeVerdict(uploaded.width, uploaded.height, { ...PRODUCT_IMAGE_SIZE, fit: "cover" });
+        setImages((current) => current.length >= MAX_IMAGES ? current : [...current, { src: uploaded.src, alt: file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "), isPrimary: !current.some((image) => image.isPrimary) }]);
+        setNotice(`${file.name} is uploaded (${verdict.message.replace(/\.$/, "")}). Save the product to publish it.`);
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "That image could not be uploaded.");
+      }
     }
+    if (files.length > room) setNotice(`Only ${room} more photo${room === 1 ? "" : "s"} fit: a product can have up to ${MAX_IMAGES}.`);
+    setUploading(false);
+  }
+
+  function chooseFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = "";
+    if (files.length) void addFiles(files);
+  }
+
+  function dropFiles(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragOver(false);
+    const files = [...event.dataTransfer.files].filter((file) => file.type.startsWith("image/"));
+    if (files.length) void addFiles(files);
+  }
+
+  function addImageFromUrl() {
+    const src = imageUrl.trim();
+    if (!/^(https?:\/\/|\/)/.test(src)) { setNotice("Enter the photo's full address, starting with https:// or /."); return; }
+    if (images.length >= MAX_IMAGES) { setNotice(`A product can have up to ${MAX_IMAGES} photos. Remove one to add another.`); return; }
+    setImages((current) => [...current, { src, alt: name.trim() || "Product image", isPrimary: !current.some((image) => image.isPrimary) }]);
+    setImageUrl("");
+    setAddingUrl(false);
   }
 
   function toggleCollection(collectionId: string) {
@@ -321,14 +386,16 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
     void createCollection();
   }
 
-  async function save(status: "draft" | "active", event?: FormEvent<HTMLFormElement>) {
+  async function save(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
     if (!valid) {
-      setNotice(detailsValid && optionError ? optionError : "Add a name, slug, price, primary image, metal and at least one collection before saving.");
+      const message = missing ?? "Add a title, price, photo, metal and at least one collection before saving.";
+      setNotice(message);
+      notify(message, "error");
       return;
     }
     setSaving(true);
-    setNotice("Saving product and collection membership…");
+    setNotice("Saving the product and its collections…");
     try {
       let foundPrimary = false;
       const normalizedImages = images.filter((image) => image.src.trim()).map((image) => {
@@ -401,160 +468,213 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ value: seoValue })
       });
-      setNotice(status === "active" ? "Published — storefront data is updated." : "Draft saved.");
-      window.setTimeout(() => router.push("/admin/products"), 650);
+      const message = status === "active" ? `${value.name} is saved and live on the storefront.` : status === "draft" ? `${value.name} is saved as a draft.` : `${value.name} is saved and archived.`;
+      setNotice(message);
+      notify(message);
+      setBaseline(fingerprint);
+      // A new product opens as a saved one, so its quantities show and later saves edit it. A new URL handle moves the page.
+      if (!initial || initial.slug !== value.slug) router.replace(`/admin/products/${encodeURIComponent(value.slug)}`);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Product could not be saved.");
+      const message = error instanceof Error ? error.message : "Product could not be saved.";
+      setNotice(message);
+      notify(message, "error");
     } finally {
       setSaving(false);
     }
   }
 
-  return <section className="mx-auto w-full max-w-[1440px] p-5 text-[#232323] md:p-7">
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <p className="text-[10px] font-semibold uppercase tracking-[.18em] text-[#737373]">Catalog</p>
-        <h1 className="mt-1 font-serif text-3xl text-[#253e2b]">{initial ? `Edit ${initial.name}` : "New product"}</h1>
-        <p className="mt-1 text-sm text-[#737373]">Product, collection and SEO changes write to the shared repository.</p>
+  const field = (suffix: string) => `${idBase}-${suffix}`;
+  const priceNumber = Number(priceUsd) || 0;
+  const costNumber = Number(cost) || 0;
+  const profit = priceNumber - costNumber;
+  const shownImage = selectedImage !== null ? images[selectedImage] : undefined;
+  const pickable = manualCollections.filter((collection) => !collectionQuery.trim() || collection.name.toLowerCase().includes(collectionQuery.trim().toLowerCase()));
+  const chosenCollections = manualCollections.filter((collection) => selectedCollectionIds.includes(collection.id));
+  const seoTitle = metaTitle.trim() || name.trim();
+
+  return <section className="mx-auto w-full max-w-[1160px] pb-24 text-[#232323]">
+    <form onSubmit={(event) => void save(event)} noValidate>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Link href="/admin/products" aria-label="Back to products" className="inline-flex h-8 min-h-0 w-8 items-center justify-center rounded-lg text-[#4a4a4a] hover:bg-[#ebe8e3] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#236339]"><svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M12.5 4.5 7 10l5.5 5.5"/></svg></Link>
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[13px] text-[#4a4a4a]"><Link href="/admin/products" className="hover:underline">Products</Link><span aria-hidden="true">/</span><span className="truncate text-[#1f2b22]">{initial ? initial.name : "Add product"}</span></nav>
+        {initial && initial.status === "active" ? <a href={`/products/${encodeURIComponent(initial.slug)}`} target="_blank" rel="noreferrer" className={`${quietButton} ml-auto`}>View on store</a> : null}
       </div>
-      <button type="button" onClick={() => router.push("/admin/products")} className="text-sm text-[#236339] underline">All products</button>
-    </div>
+      <h1 className="mb-5 font-[family-name:inherit] text-2xl font-semibold tracking-normal text-[#1f2b22]">{initial ? initial.name : "Add product"}</h1>
 
-    <form onSubmit={(event) => void save("active", event)} className="grid gap-6 xl:grid-cols-[minmax(290px,.78fr)_minmax(0,1.22fr)]">
-      <aside className="h-fit rounded-md border border-[#e3e0dc] bg-[#faf6ef] p-5 xl:sticky xl:top-5">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="font-serif text-2xl text-[#253e2b]">Live storefront preview</h2>
-          <div className="rounded-full border border-[#d4d0cc] bg-white p-0.5" aria-label="Preview mode">
-            <button type="button" aria-pressed={view === "card"} onClick={() => setView("card")} className={`rounded-full px-3 py-1 text-[11px] ${view === "card" ? "bg-[#236339] text-white" : ""}`}>Card</button>
-            <button type="button" aria-pressed={view === "detail"} onClick={() => setView("detail")} className={`rounded-full px-3 py-1 text-[11px] ${view === "detail" ? "bg-[#236339] text-white" : ""}`}>Detail</button>
-          </div>
-        </div>
-        {view === "card" ? <ProductCard key={preview.metal} product={preview} /> : <div className="overflow-hidden rounded-md bg-white">
-          <img src={preview.image} alt={preview.imageAlt} className="aspect-square w-full object-cover" />
-          <div className="p-4">
-            <p className="text-[10px] uppercase tracking-[.12em] text-[#c9a962]">The {preview.collection} Collection</p>
-            <h3 className="mt-1 text-xl">{preview.name}</h3>
-            <p className="mt-2 font-serif text-2xl">USD ${preview.usdPrice.toLocaleString("en-US")}</p>
-            <p className="mt-2 line-clamp-4 text-sm text-[#737373]">{preview.description}</p>
-          </div>
-        </div>}
-      </aside>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid min-w-0 gap-5">
+          <Card id="basics">
+            <label className={labelText}>Title<input value={name} onChange={(event) => handleNameChange(event.target.value)} placeholder="Aaria Oval Solitaire" className={inputClass} /></label>
+            <div className="mt-4"><RichTextField id="product-description" label="Description" value={description} onChange={setDescription} rows={9} /></div>
+            <p className={hintText}>Shown first on the product page, under &ldquo;Product Description&rdquo;, and read by Google. A blank line starts a new paragraph.</p>
+            <div className="mt-4"><RichTextField id="product-details" label="Details, care and provenance" value={details} onChange={setDetails} rows={4} /></div>
 
-      <div className="space-y-5">
-        <section className="rounded-md border border-[#e3e0dc] bg-white p-5">
-          <h2 className="font-serif text-2xl text-[#253e2b]">Product details</h2>
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <label className="text-xs font-medium">Product name *<input value={name} onChange={(event) => handleNameChange(event.target.value)} className={fieldClass} /></label>
-            <label className="text-xs font-medium">Slug *<input value={slug} onChange={(event) => handleSlugChange(event.target.value)} className={fieldClass} /></label>
-            <label className="text-xs font-medium">SKU<input value={initial?.sku ?? `GM-${primaryCollection.slice(0, 3).toUpperCase()}-AUTO`} readOnly className={`${fieldClass} bg-[#faf6ef]`} /></label>
-            <label className="text-xs font-medium">Price USD *<input type="number" min="0" step="0.01" value={priceUsd} onChange={(event) => setPriceUsd(event.target.value)} className={fieldClass} /></label>
-            <label className="text-xs font-medium">Cost USD<input type="number" min="0" step="0.01" value={cost} onChange={(event) => setCost(event.target.value)} className={fieldClass} /></label>
-            <label className="text-xs font-medium">Diamond colour<input value={color} onChange={(event) => setColor(event.target.value)} placeholder="E" className={fieldClass} /></label>
-            <label className="text-xs font-medium">IGI certificate number<input value={igeCertNo} onChange={(event) => setIgeCertNo(event.target.value)} className={fieldClass} /></label>
-            <label className="text-xs font-medium">Shape<input value={shape} onChange={(event) => setShape(event.target.value)} className={fieldClass} /></label>
-            <label className="text-xs font-medium">Jewelry type<select value={jewelryType} onChange={(event) => setJewelryType(event.target.value as AdminProduct["jewelryType"])} className={fieldClass}>{jewelryTypeOptions.map(option => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
-            <label className="text-xs font-medium">Setting style<input value={setting} onChange={(event) => setSetting(event.target.value)} className={fieldClass} /></label>
-            <label className="text-xs font-medium">Carat<input value={carat} onChange={(event) => setCarat(event.target.value)} className={fieldClass} /></label>
-            <label className="text-xs font-medium">Clarity<input value={clarity} onChange={(event) => setClarity(event.target.value)} className={fieldClass} /></label>
-          </div>
-          <fieldset className="mt-4">
-            <legend className="text-xs font-medium">Metals *</legend>
-            <p className="mt-1 text-[11px] text-[#737373]">Tick every metal this piece is made in. For each one, enter what it adds to the product price in USD, or a minus amount if it costs less. Use 0 for the same price. Diamond size prices get the same difference.</p>
-            <div className="mt-3 grid gap-2 sm:grid-cols-3">{metalOptions.map((option) => { const on = metal.includes(option.name); return <div key={option.name} className={`rounded-md border p-3 ${on ? "border-[#236339] bg-[#eef5ef]" : "border-[#d4d0cc]"}`}>
-              <label className="flex items-center gap-2 text-xs font-medium"><input type="checkbox" checked={on} onChange={() => setMetal((current) => on ? current.filter((name) => name !== option.name) : current.length ? orderMetals(current[0], [...current, option.name]) : [option.name])} /> {option.name}</label>
-              {on ? <label className="mt-2 block text-[11px] text-[#737373]">Price difference USD<input type="number" step="0.01" value={metalAmounts[option.name] ?? ""} onChange={(event) => setMetalAmounts((current) => ({ ...current, [option.name]: event.target.value }))} className={fieldClass} /></label> : null}
-            </div>; })}</div>
-            {metal.length > 1 ? <label className="mt-3 block text-xs font-medium">The card and product page open on<select value={metal[0]} onChange={(event) => setMetal((current) => orderMetals(event.target.value as Metal, current))} className={fieldClass}>{metalOptions.filter((option) => metal.includes(option.name)).map((option) => <option key={option.name} value={option.name}>{option.name}</option>)}</select></label> : null}
-            {metalsError ? <p className="mt-3 text-xs text-red-700">{metalsError}</p> : null}
-          </fieldset>
-          <fieldset className="mt-5 rounded-md border border-[#e3e0dc] p-4">
-            <legend className="px-1 text-xs font-medium">Diamond size options</legend>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={sizesOn} onChange={(event) => setSizesOn(event.target.checked)} /> Offer diamond sizes from 0.50ct to 5.00ct on the product page</label>
-            <p className="mt-1 text-[11px] text-[#737373]">For solitaires and other single-stone pieces. Enter the USD price of the whole piece at each size. The metal&apos;s price difference under Metals is added on top. Leave a size empty to leave it out. The product&apos;s own carat ({carat || "not set"}) is always offered, at the product price.</p>
-            {sizesOn ? <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">{DIAMOND_SIZES.map((size) => caratValue(size) === caratValue(carat)
-              ? <label key={size} className="text-xs font-medium">{size} · product price<input value={priceUsd} readOnly className={`${fieldClass} bg-[#faf6ef]`} /></label>
-              : <label key={size} className="text-xs font-medium">{size} price USD<input type="number" min="0" step="0.01" value={sizePrices[size]} onChange={(event) => setSizePrices((current) => ({ ...current, [size]: event.target.value }))} placeholder="Not offered" className={fieldClass} /></label>)}</div> : null}
-            {sizesOn && sizeError ? <p className="mt-3 text-xs text-red-700">{sizeError}</p> : null}
-          </fieldset>
+            <div className="mt-5">
+              <div className="mb-1 flex items-center justify-between gap-2"><span className={labelText}>Media</span><span className="text-xs text-[#6d6a66]">{images.length} of {MAX_IMAGES} photos</span></div>
+              {images.length ? <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4" aria-label="Product photos">
+                {images.map((image, index) => <li key={`${image.src}-${index}`} className={index === 0 ? "col-span-2 row-span-2" : ""}>
+                  <button type="button" onClick={() => setSelectedImage(selectedImage === index ? null : index)} aria-pressed={selectedImage === index} aria-label={`Photo ${index + 1}${image.isPrimary ? ", primary" : ""}${image.src === hoverImage ? ", hover image" : ""}. Edit`} className={`relative block aspect-square min-h-0 w-full overflow-hidden rounded-lg border bg-[#f7f6f4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#236339] ${selectedImage === index ? "border-[#1f2b22] ring-2 ring-[#1f2b22]/30" : "border-[#e3e0dc]"}`}>
+                    <img src={image.src} alt={image.alt || `Product photo ${index + 1}`} className="h-full w-full object-cover" />
+                    <span className="absolute left-1.5 top-1.5 flex flex-wrap gap-1">{image.isPrimary ? <span className="rounded bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#1f2b22]">Primary</span> : null}{image.src === hoverImage ? <span className="rounded bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#1f2b22]">Hover</span> : null}</span>
+                  </button>
+                </li>)}
+                {images.length < MAX_IMAGES ? <li><label className={`flex aspect-square cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#b9b4ae] text-xs text-[#4a4a4a] hover:bg-[#f7f6f4] focus-within:outline focus-within:outline-2 focus-within:outline-[#236339] ${uploading ? "opacity-50" : ""}`}><span aria-hidden="true" className="text-xl leading-none">+</span><span>{uploading ? "Uploading…" : "Add"}</span><input type="file" accept={IMAGE_ACCEPT} multiple disabled={uploading} onChange={chooseFiles} className="sr-only" aria-label="Add photos" /></label></li> : null}
+              </ul> : <div onDragOver={(event) => { event.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)} onDrop={dropFiles} className={`flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed px-4 py-9 text-center ${dragOver ? "border-[#236339] bg-[#eef5ef]" : "border-[#b9b4ae]"}`}>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <label className={`${quietButton} cursor-pointer bg-[#f1f0ee] focus-within:outline focus-within:outline-2 focus-within:outline-[#236339]`}>{uploading ? "Uploading…" : "Upload new"}<input type="file" accept={IMAGE_ACCEPT} multiple disabled={uploading} onChange={chooseFiles} className="sr-only" /></label>
+                  <button type="button" onClick={() => setAddingUrl((value) => !value)} className="inline-flex min-h-8 items-center px-2 text-[13px] font-medium text-[#303030] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#236339]">Add from URL</button>
+                </div>
+                <p className="m-0 text-xs text-[#4a4a4a]">Accepts images: JPG, PNG or WebP, up to {MAX_IMAGES}. Drop them here or choose them.</p>
+              </div>}
+              {addingUrl || (images.length > 0 && images.length < MAX_IMAGES) ? <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
+                <label className={`${labelText} flex-1 text-xs`}>Add a photo from its address<input value={imageUrl} onChange={(event) => setImageUrl(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addImageFromUrl(); } }} placeholder="https://…" className={inputClass} /></label>
+                <button type="button" onClick={addImageFromUrl} disabled={!imageUrl.trim()} className={`${quietButton} min-h-10`}>Add</button>
+              </div> : null}
+              <p className={hintText}><strong className="font-semibold text-[#303030]">Photo size: {productImageSize}</strong>, JPG, PNG or WebP. Keep the piece in the middle: the product page shows the whole square and cards crop the sides. A larger photo is resized for you. Choose a photo to set the primary and hover photos, its alt text, or remove it.</p>
+              {shownImage && selectedImage !== null ? <div className="mt-3 grid gap-3 rounded-lg border border-[#e3e0dc] bg-[#fbfaf8] p-3 sm:grid-cols-[96px_minmax(0,1fr)]" data-photo-editor>
+                <img src={shownImage.src} alt="" className="aspect-square w-24 rounded-md object-cover" />
+                <div className="min-w-0">
+                  <label className={`${labelText} text-xs`}>Alt text<input value={shownImage.alt} onChange={(event) => updateImage(selectedImage, { alt: event.target.value })} placeholder="Describe the photo for people who cannot see it" className={inputClass} /></label>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => choosePrimaryImage(selectedImage)} disabled={shownImage.isPrimary} className={quietButton}>{shownImage.isPrimary ? "Primary photo" : "Make primary"}</button>
+                    <button type="button" onClick={() => setHoverImage(hoverImage === shownImage.src ? "" : shownImage.src)} className={quietButton}>{hoverImage === shownImage.src ? "Stop using on hover" : "Show on hover"}</button>
+                    <button type="button" onClick={() => removeImage(selectedImage)} className={`${quietButton} text-[#b42318]`}>Remove</button>
+                    <button type="button" onClick={() => setSelectedImage(null)} className={quietButton}>Done</button>
+                  </div>
+                </div>
+              </div> : null}
+              {hoverImage && !images.some((image) => image.src === hoverImage) ? <p className={hintText}>The hover photo is a separate address: <span className="break-all">{hoverImage}</span>. <button type="button" onClick={() => setHoverImage("")} className="font-medium text-[#236339] underline">Clear it</button></p> : null}
+            </div>
+
+            <label className={`${labelText} mt-5`}>Category<select value={jewelryType} onChange={(event) => setJewelryType(event.target.value as AdminProduct["jewelryType"])} className={inputClass}>{jewelryTypeOptions.map(option => <option value={option.value} key={option.value}>{option.label}</option>)}</select><span className={hintText}>Decides which built-in collection pages list the piece and which options its page offers, such as ring sizes and engraving for a ring.</span></label>
+          </Card>
+
+          <Card id="price" title="Price">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className={labelText}><span>Price USD *</span><span className="relative mt-1 block"><span aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[#6d6a66]">$</span><input type="number" min="0" step="0.01" inputMode="decimal" value={priceUsd} onChange={(event) => setPriceUsd(event.target.value)} placeholder="0.00" className={`${inputClass} mt-0 pl-7`} /></span><span className={hintText}>The price in the metal the page opens on. Metal and diamond size prices under Variants are worked out from it.</span></label>
+              <label className={labelText}><span>Cost per item</span><span className="relative mt-1 block"><span aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[#6d6a66]">$</span><input type="number" min="0" step="0.01" inputMode="decimal" value={cost} onChange={(event) => setCost(event.target.value)} placeholder="0.00" className={`${inputClass} mt-0 pl-7`} /></span><span className={hintText}>Customers won&rsquo;t see this.</span></label>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2 border-t border-[#eeeae5] pt-3"><span className={chipClass}>Profit <strong className="font-medium text-[#303030]">{costNumber && priceNumber ? money(profit) : "—"}</strong></span><span className={chipClass}>Margin <strong className="font-medium text-[#303030]">{costNumber && priceNumber ? `${(profit / priceNumber * 100).toFixed(1)}%` : "—"}</strong></span><span className={chipClass}>Charge GST <strong className="font-medium text-[#303030]">Settings → Billing</strong></span></div>
+          </Card>
+
           <ProductInventoryBlock productId={productId} sku={initial?.sku} saved={Boolean(initial)} metals={metal} openingStock={openingStock} onOpeningStock={(name, value) => setOpeningStock((current) => ({ ...current, [name]: value }))} continueSelling={continueSelling} onContinueSelling={setContinueSelling} lowStockAt={lowStockAt} onLowStockAt={setLowStockAt} error={inventoryError} />
-        </section>
 
-        <section className="rounded-md border border-[#e3e0dc] bg-white p-5">
-          <h2 className="font-serif text-2xl text-[#253e2b]">Collections</h2>
-          <p className="mt-1 text-xs text-[#737373]">Choose every collection this product belongs to. Membership is saved on both records.</p>
-          {collectionsLoading ? <div className="mt-4 h-16 animate-pulse rounded-md bg-[#f1eee9]" /> : <fieldset className="mt-4">
-            <legend className="sr-only">Product collections</legend>
-            <div className="grid gap-2 sm:grid-cols-2">{manualCollections.map((collection) => <label key={collection.id} className={`flex cursor-pointer items-center gap-3 rounded-md border px-3 py-3 text-sm ${selectedCollectionIds.includes(collection.id) ? "border-[#236339] bg-[#eef5ef]" : "border-[#d4d0cc]"}`}>
-              <input type="checkbox" checked={selectedCollectionIds.includes(collection.id)} onChange={() => toggleCollection(collection.id)} />
-              <span><strong className="block text-[#253e2b]">{collection.name}</strong><span className="text-[11px] text-[#737373]">{collection.productIds.length} products</span></span>
-            </label>)}</div>
-            {automaticNames.length ? <p className="mt-3 text-xs leading-5 text-[#5f5a55]" data-automatic-collections>Also in, by their conditions: <strong className="font-medium text-[#253e2b]">{automaticNames.join(", ")}</strong>. Automatic collections are worked out again each time the product is saved.</p> : null}
-          </fieldset>}
-          <div className="mt-4 rounded-md bg-[#faf6ef] p-3">
-            <label htmlFor="custom-collection" className="text-xs font-medium">Create a custom collection</label>
-            <div className="mt-1 flex flex-col gap-2 sm:flex-row">
-              <input id="custom-collection" value={customCollectionName} onChange={(event) => setCustomCollectionName(event.target.value)} onKeyDown={handleCustomCollectionKeyDown} placeholder="Collection name" className="min-w-0 flex-1 rounded-md border border-[#d4d0cc] bg-white px-3 py-2 text-sm outline-none focus:border-[#236339]" />
-              <button type="button" onClick={() => void createCollection()} disabled={!customCollectionName.trim() || creatingCollection} className={secondaryButtonClass}>{creatingCollection ? "Creating…" : "Create & select"}</button>
+          <Card id="variants" title="Variants">
+            <fieldset className="min-w-0 rounded-lg border border-[#e3e0dc]">
+              <legend className="sr-only">Metal</legend>
+              <div className="border-b border-[#eeeae5] px-3 py-2.5"><p className="m-0 text-[13px] font-semibold text-[#303030]">Metal</p><p className="m-0 mt-0.5 text-xs text-[#6d6a66]">Tick every metal this piece is made in. For each, enter what it adds to the price in USD, or a minus amount if it costs less. Diamond size prices get the same difference.</p></div>
+              <div className="flex flex-wrap gap-1.5 px-3 py-3">{metalOptions.map((option) => { const on = metal.includes(option.name); return <label key={option.name} className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs focus-within:outline focus-within:outline-2 focus-within:outline-offset-1 focus-within:outline-[#236339] ${on ? "border-[#1f2b22] bg-[#1f2b22] text-white" : "border-[#d4d0cc] bg-white text-[#303030] hover:border-[#8a857f]"}`}>
+                <input type="checkbox" checked={on} onChange={() => setMetal((current) => on ? current.filter((name) => name !== option.name) : current.length ? orderMetals(current[0], [...current, option.name]) : [option.name])} className="sr-only" />{on ? "✓" : "+"} {option.name}
+              </label>; })}</div>
+              {metal.length ? <div className="border-t border-[#eeeae5]">
+                <div className="hidden grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.8fr)_auto] gap-3 bg-[#f7f6f4] px-3 py-2 text-xs font-medium text-[#6d6a66] sm:grid"><span>Variant</span><span>Price difference USD</span><span>Price</span><span>Opens on</span></div>
+                <ul className="divide-y divide-[#eeeae5]">{metal.map((name) => { const difference = Number(metalAmounts[name]) || 0; return <li key={name} className="grid grid-cols-2 items-center gap-x-3 gap-y-2 px-3 py-2.5 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.8fr)_auto]" data-variant={name}>
+                  <span className="col-span-2 text-[13px] font-medium text-[#303030] sm:col-span-1">{name}</span>
+                  <label className="min-w-0 text-xs text-[#6d6a66]"><span className="sm:sr-only">Price difference USD for {name}</span><input type="number" step="0.01" inputMode="decimal" value={metalAmounts[name] ?? ""} onChange={(event) => setMetalAmounts((current) => ({ ...current, [name]: event.target.value }))} aria-label={`Price difference USD for ${name}`} className={`${inputClass} mt-1 sm:mt-0`} /></label>
+                  <span className="text-[13px] tabular-nums text-[#303030]"><span className="text-xs text-[#6d6a66] sm:hidden">Price </span>{priceNumber ? money(priceNumber + difference) : "—"}</span>
+                  <label className="flex items-center gap-1.5 text-xs text-[#4a4a4a]"><input type="radio" name={field("opens-on")} checked={metal[0] === name} onChange={() => setMetal((current) => orderMetals(name, current))} className="h-4 min-h-0 w-4" /><span className="sm:sr-only">Opens on {name}</span></label>
+                </li>; })}</ul>
+              </div> : null}
+              {metalsError ? <p role="alert" className="m-0 border-t border-[#eeeae5] px-3 py-2 text-xs text-red-700">{metalsError}</p> : null}
+            </fieldset>
+
+            <fieldset className="mt-4 min-w-0 rounded-lg border border-[#e3e0dc]">
+              <legend className="sr-only">Diamond size</legend>
+              <div className="px-3 py-2.5"><Switch checked={sizesOn} onChange={setSizesOn} label="Diamond size" hint={<>Offer sizes from 0.50ct to 5.00ct on the product page, for solitaires and other single-stone pieces. Enter the price of the whole piece at each size; the metal&apos;s difference is added on top. Leave a size empty to leave it out. The product&apos;s own carat ({carat || "not set"}) is offered at the product price.</>} /></div>
+              {sizesOn ? <div className="grid grid-cols-2 gap-3 border-t border-[#eeeae5] px-3 py-3 sm:grid-cols-3 xl:grid-cols-4">{DIAMOND_SIZES.map((size) => caratValue(size) === caratValue(carat)
+                ? <label key={size} className={`${labelText} text-xs`}>{size} · product price<input value={priceUsd} readOnly className={`${inputClass} bg-[#f7f6f4]`} /></label>
+                : <label key={size} className={`${labelText} text-xs`}>{size} price USD<input type="number" min="0" step="0.01" value={sizePrices[size]} onChange={(event) => setSizePrices((current) => ({ ...current, [size]: event.target.value }))} placeholder="Not offered" className={inputClass} /></label>)}</div> : null}
+              {sizesOn && sizeError ? <p role="alert" className="m-0 border-t border-[#eeeae5] px-3 py-2 text-xs text-red-700">{sizeError}</p> : null}
+            </fieldset>
+          </Card>
+
+          <Card id="stone" title="Diamond and setting details">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className={labelText}>Shape<input value={shape} onChange={(event) => setShape(event.target.value)} className={inputClass} /></label>
+              <label className={labelText}>Setting style<input value={setting} onChange={(event) => setSetting(event.target.value)} className={inputClass} /></label>
+              <label className={labelText}>Carat<input value={carat} onChange={(event) => setCarat(event.target.value)} className={inputClass} /></label>
+              <label className={labelText}>Clarity<input value={clarity} onChange={(event) => setClarity(event.target.value)} className={inputClass} /></label>
+              <label className={labelText}>Diamond colour<input value={color} onChange={(event) => setColor(event.target.value)} placeholder="E" className={inputClass} /></label>
+              <label className={labelText}>IGI certificate number<input value={igeCertNo} onChange={(event) => setIgeCertNo(event.target.value)} className={inputClass} /></label>
             </div>
-          </div>
-        </section>
+          </Card>
 
-        <section className="rounded-md border border-[#e3e0dc] bg-white p-5">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div><h2 className="font-serif text-2xl text-[#253e2b]">Images & badges</h2><p className="mt-1 text-xs text-[#737373]">Add up to 8 square photos and choose one primary image. Upload a file or paste an address.</p></div>
-            <button type="button" onClick={() => setImages((current) => [...current, { src: "", alt: "", isPrimary: false }])} disabled={images.length >= 8} className={secondaryButtonClass}>Add image ({images.length}/8)</button>
-          </div>
-          <div className="mt-4 grid gap-4 md:grid-cols-2">{images.map((image, index) => <div key={index} className="rounded-md border border-[#e3e0dc] p-3">
-            <div className="grid grid-cols-[80px_minmax(0,1fr)] gap-3">
-              {image.src ? <img src={image.src} alt={image.alt || `Product image ${index + 1}`} className="aspect-square w-20 rounded-md object-cover" /> : <div className="flex aspect-square w-20 items-center justify-center rounded-md bg-[#f1eee9] text-[10px] text-[#737373]">No image</div>}
-              <div className="space-y-2">
-                <label className="flex items-center gap-2 text-xs font-medium"><input type="radio" name="primary-product-image" checked={image.isPrimary} onChange={() => choosePrimaryImage(index)} /> Primary image</label>
-                <label className="flex items-center gap-2 text-xs font-medium"><input type="radio" name="hover-product-image" checked={Boolean(image.src) && hoverImage === image.src} disabled={!image.src} onChange={() => setHoverImage(image.src)} /> Hover image</label>
-                <button type="button" onClick={() => removeImage(index)} disabled={images.length === 1} className="text-xs text-red-700 underline disabled:opacity-35">Remove slot</button>
-              </div>
+          <Card id="seo" title="Search engine listing">
+            {seoTitle || metaDescription ? <div className="rounded-lg bg-[#fbfaf8] p-3" data-seo-preview>
+              <p className="m-0 text-xs text-[#4a4a4a]">GEMOIREJEWELSLLP <span className="text-[#6d6a66]">· {siteUrl(`/products/${slug || "…"}`)}</span></p>
+              <p className="m-0 mt-0.5 text-base text-[#1a0dab]">{seoTitle || "Product title"}</p>
+              <p className="m-0 mt-0.5 line-clamp-2 text-[13px] text-[#4d5156]">{metaDescription || plainText(description).slice(0, 160)}</p>
+            </div> : <p className="m-0 text-[13px] text-[#303030]">Add a title and description to see how this product might appear in a search engine listing</p>}
+            <div className="mt-4 grid gap-4 border-t border-[#eeeae5] pt-4">
+              <label className={labelText}>Page title<input value={metaTitle} onChange={(event) => setMetaTitle(event.target.value)} className={inputClass} /><CharactersUsed value={metaTitle} limit={60} /></label>
+              <label className={labelText}>Meta description<textarea value={metaDescription} onChange={(event) => setMetaDescription(event.target.value)} rows={3} className={`${inputClass} resize-y`} /><CharactersUsed value={metaDescription} limit={160} /></label>
+              <label className={labelText}>URL handle<span className="mt-1 flex min-w-0 items-stretch overflow-hidden rounded-lg border border-[#cfcac4] focus-within:border-[#236339] focus-within:ring-2 focus-within:ring-[#236339]/20"><span className="flex items-center bg-[#f7f6f4] px-3 text-sm text-[#6d6a66]">products/</span><input value={slug} onChange={(event) => handleSlugChange(event.target.value)} className="min-h-10 min-w-0 flex-1 border-0 px-2 text-sm outline-none" /></span><span className={`${hintText} break-all`}>{siteUrl(`/products/${slug}`)}</span></label>
+              <label className={labelText}>Social share image<input value={ogImage} onChange={(event) => setOgImage(event.target.value)} placeholder="Defaults to the primary photo" className={inputClass} /><span className={hintText}>Shown when the page is shared on WhatsApp, Facebook and similar.</span></label>
+              <label className="flex items-center gap-2 text-[13px] text-[#303030]"><input type="checkbox" checked={jsonLd} onChange={(event) => setJsonLd(event.target.checked)} className="h-4 min-h-0 w-4" /> Give Google the product&apos;s price, stock and reviews (Product and Review structured data)</label>
             </div>
-            <label className="mt-3 block text-xs font-medium">Image {index + 1} URL<input value={image.src} onChange={(event) => updateImage(index, { src: event.target.value })} className={fieldClass} /></label>
-            <label className="mt-2 block text-xs font-medium">{uploadingIndex === index ? "Uploading…" : "Upload a photo"}<input type="file" accept={IMAGE_ACCEPT} disabled={uploadingIndex !== null} onChange={(event) => void uploadProductImage(event, index)} className="mt-1 block w-full text-[11px] text-[#737373] file:mr-3 file:rounded-full file:border file:border-[#d4d0cc] file:bg-white file:px-3 file:py-2 file:text-xs file:text-[#253e2b]" /></label>
-            <label className="mt-2 block text-xs font-medium">Alt text<input value={image.alt} onChange={(event) => updateImage(index, { alt: event.target.value })} className={fieldClass} /></label>
-          </div>)}</div>
-          <div className="mt-4 flex items-end gap-2"><label className="min-w-0 flex-1 text-xs font-medium">Hover image URL<input value={hoverImage} onChange={(event) => setHoverImage(event.target.value)} placeholder="Choose a slot above or enter a separate URL" className={fieldClass} /></label>{hoverImage ? <button type="button" onClick={() => setHoverImage("")} className={`${secondaryButtonClass} mb-0.5 shrink-0`}>Clear hover</button> : null}</div>
-          <p className="mt-2 text-[11px] leading-5 text-[#737373]"><strong className="font-semibold text-[#253e2b]">Photo size: {productImageSize}</strong>, JPG, PNG or WebP. Keep the piece in the middle: the product page shows the whole square, and listing cards crop the left and right edges. A larger photo is resized and compressed for you. Product cards use the chosen hover image; PDPs show every populated slot.</p>
-          <div className="mt-4 flex flex-wrap gap-2">{["New", "Bestseller", "Sale"].map((value) => <button type="button" key={value} aria-pressed={badges.includes(value)} onClick={() => toggle(badges, value, setBadges)} className={`rounded-full border px-3 py-2 text-xs ${badges.includes(value) ? "border-[#c9a962] bg-[#f8f1df]" : "border-[#d4d0cc]"}`}>{badges.includes(value) ? "✓ " : ""}{value}</button>)}</div>
-          <div className="mt-4 grid gap-2">
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={readyToShip} onChange={(event) => setReadyToShip(event.target.checked)} /> Ready-to-ship</label>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={featured} onChange={(event) => setFeatured(event.target.checked)} /> Featured in mega menu</label>
-          </div>
-        </section>
+          </Card>
+        </div>
 
-        <section className="rounded-md border border-[#e3e0dc] bg-white p-5">
-          <h2 className="font-serif text-2xl text-[#253e2b]">Description & details</h2>
-          <p className="mt-1 text-[11px] text-[#737373]">The product description is shown first on the product page, under &ldquo;Product Description&rdquo;, and Google reads it. Write the full product copy there. A blank line starts a new paragraph. The meta description under Search &amp; social is the short text Google shows in its results.</p>
-          <div className="mt-4 grid gap-5">
-            <RichTextField id="product-description" label="Product description" value={description} onChange={setDescription} rows={12} />
-            <RichTextField id="product-details" label="Product details, care and provenance" value={details} onChange={setDetails} rows={5} />
-          </div>
-        </section>
+        <div className="grid min-w-0 gap-5">
+          <Card id="status" title="Status">
+            <label className="sr-only" htmlFor={field("status")}>Status</label>
+            <select id={field("status")} value={status} onChange={(event) => setStatus(event.target.value as RecordStatus)} className={`${inputClass} mt-0`}><option value="active">Active</option><option value="draft">Draft</option><option value="archived">Archived</option></select>
+            <p className={hintText}>{status === "active" ? "Shown on the storefront once saved." : status === "draft" ? "Hidden from the storefront until it is made active." : "Hidden from the storefront and kept out of the way."}</p>
+          </Card>
 
-        <section className="rounded-md border border-[#e3e0dc] bg-white p-5">
-          <h2 className="font-serif text-2xl text-[#253e2b]">Search & social</h2>
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <label className="text-xs font-medium">Meta title <span className={metaTitle.length <= 60 ? "text-[#236339]" : "text-red-600"}>{metaTitle.length}/60</span><input value={metaTitle} onChange={(event) => setMetaTitle(event.target.value)} className={fieldClass} /></label>
-            <label className="text-xs font-medium">Meta description <span className={metaDescription.length <= 160 ? "text-[#236339]" : "text-red-600"}>{metaDescription.length}/160</span><textarea value={metaDescription} onChange={(event) => setMetaDescription(event.target.value)} className={`${fieldClass} min-h-20`} /></label>
-          </div>
-          <label className="mt-4 block text-xs font-medium">Open Graph image URL<input value={ogImage} onChange={(event) => setOgImage(event.target.value)} placeholder="Defaults to the primary product image" className={fieldClass} /></label>
-          <div className="mt-4 grid gap-4 md:grid-cols-2">
-            <div className="rounded-md border border-[#e3e0dc] p-4"><p className="text-xs text-[#737373]">GEMOIREJEWELSLLP</p><strong className="block text-[#236339]">{metaTitle || "Product title"}</strong><p className="mt-1 text-xs text-[#737373]">{metaDescription || "A considered product description will appear here."}</p></div>
-            <div className="relative min-h-32 overflow-hidden rounded-md bg-[#253e2b] p-4 text-white"><img src={ogImage || preview.image} alt="Open Graph preview" className="absolute inset-0 h-full w-full object-cover opacity-25" /><div className="relative"><small>Social preview</small><strong className="mt-4 block">{metaTitle || "Product title"}</strong><p className="mt-1 text-xs">{metaDescription}</p></div></div>
-          </div>
-          <label className="mt-4 flex items-center gap-2 text-sm"><input type="checkbox" checked={jsonLd} onChange={(event) => setJsonLd(event.target.checked)} /> Render Product + Review JSON-LD on PDP</label>
-        </section>
+          <Card id="organization" title="Product organization">
+            <div>
+              <div className="flex items-center justify-between gap-2"><span className={labelText}>Collections</span>{collectionsLoading ? null : <button type="button" onClick={() => setPickingCollections((value) => !value)} aria-expanded={pickingCollections} className="text-xs font-medium text-[#236339] underline-offset-2 hover:underline">{pickingCollections ? "Done" : "Edit"}</button>}</div>
+              {collectionsLoading ? <div className="mt-2 h-10 animate-pulse rounded-lg bg-[#f1eee9]" /> : <>
+                <div className="mt-1.5 flex min-h-10 flex-wrap gap-1.5 rounded-lg border border-[#cfcac4] p-1.5">
+                  {chosenCollections.map((collection) => <span key={collection.id} className="inline-flex items-center gap-1 rounded-md bg-[#f1f0ee] py-0.5 pl-2 pr-0.5 text-xs text-[#303030]">{collection.name}<button type="button" onClick={() => toggleCollection(collection.id)} aria-label={`Remove from ${collection.name}`} className="inline-flex h-6 min-h-0 w-6 items-center justify-center rounded text-sm text-[#6d6a66] hover:bg-[#e3e0dc] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#236339]">×</button></span>)}
+                  {!pickingCollections ? <button type="button" onClick={() => setPickingCollections(true)} className="inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs text-[#4a4a4a] hover:bg-[#f1f0ee] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#236339]"><span aria-hidden="true">⊕</span> Add collections</button> : null}
+                </div>
+                {pickingCollections ? <div className="mt-2 rounded-lg border border-[#e3e0dc] bg-[#fbfaf8] p-2" data-collection-picker>
+                  <label className="sr-only" htmlFor={field("collection-search")}>Search collections</label>
+                  <input id={field("collection-search")} value={collectionQuery} onChange={(event) => setCollectionQuery(event.target.value)} placeholder="Search collections" className={`${inputClass} mt-0`} />
+                  <fieldset className="mt-2 max-h-64 overflow-y-auto">
+                    <legend className="sr-only">Product collections</legend>
+                    <div className="grid gap-1">{manualCollections.map((collection) => <label key={collection.id} className={`${pickable.includes(collection) ? "flex" : "hidden"} cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px] hover:bg-white`}>
+                      <input type="checkbox" checked={selectedCollectionIds.includes(collection.id)} onChange={() => toggleCollection(collection.id)} className="h-4 min-h-0 w-4" />
+                      <span className="min-w-0"><span className="block truncate text-[#303030]">{collection.name}</span><span className="text-[11px] text-[#6d6a66]">{collection.productIds.length} products</span></span>
+                    </label>)}</div>
+                    {!pickable.length ? <p className="m-0 px-2 py-1.5 text-xs text-[#6d6a66]">No collection matches that search.</p> : null}
+                  </fieldset>
+                  <div className="mt-2 border-t border-[#e3e0dc] pt-2">
+                    <label htmlFor="custom-collection" className={`${labelText} text-xs`}>Create a custom collection</label>
+                    <div className="mt-1 flex gap-2">
+                      <input id="custom-collection" value={customCollectionName} onChange={(event) => setCustomCollectionName(event.target.value)} onKeyDown={handleCustomCollectionKeyDown} placeholder="Collection name" className={`${inputClass} mt-0`} />
+                      <button type="button" onClick={() => void createCollection()} disabled={!customCollectionName.trim() || creatingCollection} className={`${quietButton} min-h-10`}>{creatingCollection ? "Creating…" : "Create"}</button>
+                    </div>
+                  </div>
+                </div> : null}
+                {automaticNames.length ? <p className={hintText} data-automatic-collections>Also in, by their conditions: <strong className="font-medium text-[#303030]">{automaticNames.join(", ")}</strong>. Automatic collections are worked out again each time the product is saved.</p> : null}
+              </>}
+            </div>
+            <div className="mt-4">
+              <span className={labelText}>Badges</span>
+              <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Badges">{["New", "Bestseller", "Sale"].map((value) => <button type="button" key={value} aria-pressed={badges.includes(value)} onClick={() => toggle(badges, value, setBadges)} className={`inline-flex min-h-8 items-center rounded-full border px-3 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#236339] ${badges.includes(value) ? "border-[#1f2b22] bg-[#1f2b22] text-white" : "border-[#d4d0cc] bg-white text-[#303030]"}`}>{badges.includes(value) ? "✓ " : ""}{value}</button>)}</div>
+            </div>
+            <div className="mt-4 grid gap-3 border-t border-[#eeeae5] pt-4">
+              <Switch checked={readyToShip} onChange={setReadyToShip} label="Ready to ship" hint="Listed on the Ready-to-Ship page." />
+              <Switch checked={featured} onChange={setFeatured} label="Featured in the menu" hint="Can appear in the header's mega menu." />
+            </div>
+          </Card>
+
+          <Card id="preview" title="Storefront preview" action={<span className="text-xs text-[#6d6a66]">As a card</span>}>
+            {/* inert: the preview is a picture of the card, not a second way to leave the page. */}
+            <div inert className="mx-auto max-w-[240px]"><ProductCard key={preview.metal} product={preview} /></div>
+          </Card>
+        </div>
       </div>
 
-      <footer className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#d4d0cc] bg-white/95 p-3 shadow-lg backdrop-blur">
-        <span role="status" aria-live="polite" className="text-xs text-[#737373]">{notice || (valid ? "Ready to save" : detailsValid && optionError ? optionError : "Required: name, slug, price, image, metal and collection")}</span>
+      <footer className="sticky bottom-3 z-10 mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#d4d0cc] bg-white/95 p-3 shadow-lg backdrop-blur">
+        {/* Unsaved changes are always said first: an upload's or a save's message never hides them. */}
+        <span role="status" aria-live="polite" className="min-w-0 flex-1 text-xs text-[#4a4a4a]">{dirty ? ["Unsaved changes", notice || missing].filter(Boolean).join(". ") : notice || (valid ? "All changes saved" : missing)}</span>
         <div className="flex gap-2">
-          <button type="button" onClick={() => void save("draft")} disabled={saving || !valid} className={secondaryButtonClass}>Save draft</button>
-          <button type="submit" disabled={!valid || saving} title={!valid ? "Complete all required product fields first" : undefined} className="rounded-full bg-[#236339] px-4 py-2 text-xs text-white disabled:cursor-not-allowed disabled:opacity-35">{saving ? "Saving…" : "Publish"}</button>
+          {dirty && initial ? <button type="button" onClick={() => { if (window.confirm("Discard your changes to this product?")) setLeaving("discard"); }} disabled={saving} className={quietButton}>Discard</button> : null}
+          <button type="submit" disabled={saving || uploading} className={primaryButton}>{saving ? "Saving…" : "Save"}</button>
         </div>
       </footer>
     </form>

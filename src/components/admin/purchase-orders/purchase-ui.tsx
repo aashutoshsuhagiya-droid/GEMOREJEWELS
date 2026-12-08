@@ -72,10 +72,13 @@ export function ConfirmDialog({ title, children, confirmLabel, tone = "primary",
   </PurchaseDialog>;
 }
 
-// Asks before leaving with unsaved changes: by a link in the admin, a reload, or closing the tab.
-export function useLeaveGuard(dirty: boolean) {
+// Asks before leaving with unsaved changes: by a link in the admin, a reload, or closing the tab. The product page
+// uses it too, with its own question.
+export function useLeaveGuard(dirty: boolean, question = "Leave this purchase order? Your changes have not been saved.") {
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const questionRef = useRef(question);
+  questionRef.current = question;
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => { if (!dirtyRef.current) return; event.preventDefault(); event.returnValue = ""; };
     const click = (event: MouseEvent) => {
@@ -83,7 +86,7 @@ export function useLeaveGuard(dirty: boolean) {
       const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
       if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download") || anchor.origin !== window.location.origin) return;
       if (anchor.pathname === window.location.pathname && anchor.search === window.location.search) return;
-      if (!window.confirm("Leave this purchase order? Your changes have not been saved.")) { event.preventDefault(); event.stopPropagation(); }
+      if (!window.confirm(questionRef.current)) { event.preventDefault(); event.stopPropagation(); }
     };
     window.addEventListener("beforeunload", beforeUnload);
     document.addEventListener("click", click, true);
