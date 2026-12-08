@@ -12,6 +12,8 @@ import { metalChoices, metalError, metalOptions, type MetalChoice, type MetalPri
 import type { Metal } from "@/data/products";
 import { PRODUCT_IMAGE_SIZE, sizeLabel, sizeVerdict } from "@/lib/site-images";
 import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
+import { LOW_STOCK_DEFAULT, openingStockError, stockSettingsError } from "@/lib/inventory";
+import { ProductInventoryBlock } from "./product-inventory-block";
 
 const placeholder = "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85";
 const productImageSize = sizeLabel(PRODUCT_IMAGE_SIZE.width, PRODUCT_IMAGE_SIZE.height);
@@ -97,7 +99,11 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const [creatingCollection, setCreatingCollection] = useState(false);
   const [priceUsd, setPriceUsd] = useState(String(initial?.priceUsd ?? ""));
   const [cost, setCost] = useState(String(initial?.cost ?? ""));
-  const [stock, setStock] = useState(String(initial?.stock ?? 8));
+  // Stock is counted per metal. A new product is given an opening stock for each metal here. A saved product's
+  // quantities change on Admin → Inventory only (the server ignores any this form sends), so every change has a reason.
+  const [openingStock, setOpeningStock] = useState<Partial<Record<Metal, string>>>({});
+  const [continueSelling, setContinueSelling] = useState(initial?.continueSelling ?? false);
+  const [lowStockAt, setLowStockAt] = useState(String(initial?.lowStockAt ?? LOW_STOCK_DEFAULT));
   const [igeCertNo, setIgeCertNo] = useState(initial?.igeCertNo ?? "IGI-GL-PENDING");
   const [images, setImages] = useState<ProductImage[]>(() => ensureImages(initial));
   const [hoverImage, setHoverImage] = useState(initial?.hoverImage ?? "");
@@ -165,7 +171,10 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   // Only the ticked metals are sent. An empty box is missing, not 0.
   const metalPrices: MetalPrices = Object.fromEntries(metal.flatMap((name) => metalAmounts[name]?.trim() ? [[name, Number(metalAmounts[name])]] : []));
   const metalsError = metalError({ metal, metalPrices, priceUsd: Number(priceUsd), diamondSizeOptions: sizesOn, diamondSizePrices });
-  const optionError = sizeError ?? metalsError;
+  // An empty opening stock box is 0. Only the ticked metals are sent.
+  const openingStockByMetal: Partial<Record<Metal, number>> = Object.fromEntries(metal.map((name) => [name, openingStock[name]?.trim() ? Number(openingStock[name]) : 0]));
+  const inventoryError = stockSettingsError({ lowStockAt: lowStockAt.trim() ? Number(lowStockAt) : NaN }) ?? (initial ? null : openingStockError(openingStockByMetal, metal));
+  const optionError = sizeError ?? metalsError ?? inventoryError;
   const valid = detailsValid && !optionError;
   const preview = useMemo(() => ({
     slug: slug || "preview",
@@ -334,7 +343,10 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
         priceUsd: Number(priceUsd),
         cost: Number(cost) || 0,
         sku: initial?.sku ?? `GM-${primaryCollection.slice(0, 3).toUpperCase()}-${String(Date.now()).slice(-3)}`,
-        stock: Number(stock) || 0,
+        stock: initial?.stock ?? 0,
+        stockByMetal: initial ? initial.stockByMetal : openingStockByMetal,
+        continueSelling,
+        lowStockAt: Number(lowStockAt),
         igeCertNo: igeCertNo.trim(),
         images: normalizedImages,
         hoverImage: hoverImage.trim() || undefined,
@@ -437,7 +449,6 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
             <label className="text-xs font-medium">Product name *<input value={name} onChange={(event) => handleNameChange(event.target.value)} className={fieldClass} /></label>
             <label className="text-xs font-medium">Slug *<input value={slug} onChange={(event) => handleSlugChange(event.target.value)} className={fieldClass} /></label>
             <label className="text-xs font-medium">SKU<input value={initial?.sku ?? `GM-${primaryCollection.slice(0, 3).toUpperCase()}-AUTO`} readOnly className={`${fieldClass} bg-[#faf6ef]`} /></label>
-            <label className="text-xs font-medium">Stock<input type="number" min="0" value={stock} onChange={(event) => setStock(event.target.value)} className={fieldClass} /></label>
             <label className="text-xs font-medium">Price USD *<input type="number" min="0" step="0.01" value={priceUsd} onChange={(event) => setPriceUsd(event.target.value)} className={fieldClass} /></label>
             <label className="text-xs font-medium">Cost USD<input type="number" min="0" step="0.01" value={cost} onChange={(event) => setCost(event.target.value)} className={fieldClass} /></label>
             <label className="text-xs font-medium">Diamond colour<input value={color} onChange={(event) => setColor(event.target.value)} placeholder="E" className={fieldClass} /></label>
@@ -467,6 +478,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
               : <label key={size} className="text-xs font-medium">{size} price USD<input type="number" min="0" step="0.01" value={sizePrices[size]} onChange={(event) => setSizePrices((current) => ({ ...current, [size]: event.target.value }))} placeholder="Not offered" className={fieldClass} /></label>)}</div> : null}
             {sizesOn && sizeError ? <p className="mt-3 text-xs text-red-700">{sizeError}</p> : null}
           </fieldset>
+          <ProductInventoryBlock productId={productId} sku={initial?.sku} saved={Boolean(initial)} metals={metal} openingStock={openingStock} onOpeningStock={(name, value) => setOpeningStock((current) => ({ ...current, [name]: value }))} continueSelling={continueSelling} onContinueSelling={setContinueSelling} lowStockAt={lowStockAt} onLowStockAt={setLowStockAt} error={inventoryError} />
         </section>
 
         <section className="rounded-md border border-[#e3e0dc] bg-white p-5">

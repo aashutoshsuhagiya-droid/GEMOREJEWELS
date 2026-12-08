@@ -4,12 +4,13 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import type { Booking, Discount, Order, Review, SeoAnalytics, Subscriber } from "@/shared/admin-types";
+import type { InventoryListRow } from "@/lib/inventory";
 import { OrderDrawer, StatusBadge } from "@/components/admin/orders";
 import { formatAdminUsd, formatAdminDate, productLabel, useAdminOperations } from "@/components/admin/shell";
 import { useAdminToast } from "@/components/admin/toast";
 
 type Period = "7d" | "30d" | "90d" | "custom";
-type DashboardResources = { bookings: Booking[]; discounts: Discount[]; reviews: Review[]; subscribers: Subscriber[]; seo: SeoAnalytics | null };
+type DashboardResources = { bookings: Booking[]; discounts: Discount[]; reviews: Review[]; subscribers: Subscriber[]; seo: SeoAnalytics | null; inventory: InventoryListRow[] };
 
 const dateInput = (date: Date) => date.toISOString().slice(0, 10);
 const offsetDate = (value: string, offset: number) => { const date = new Date(`${value}T00:00:00.000Z`); date.setUTCDate(date.getUTCDate() + offset); return dateInput(date); };
@@ -32,7 +33,7 @@ export default function AdminDashboardPage() {
     let active = true;
     const list = async <T,>(resource: string): Promise<T[]> => { const response = await fetch(`/api/admin/${resource}`, { credentials: "same-origin" }); return response.ok ? response.json() as Promise<T[]> : []; };
     const one = async <T,>(resource: string): Promise<T | null> => { const response = await fetch(`/api/admin/${resource}`, { credentials: "same-origin" }); return response.ok ? response.json() as Promise<T> : null; };
-    void Promise.all([list<Booking>("bookings"), list<Discount>("discounts"), list<Review>("reviews"), list<Subscriber>("subscribers"), one<SeoAnalytics>("seo-analytics")]).then(([bookings, discounts, reviews, subscribers, seo]) => { if (active) setResources({ bookings, discounts, reviews, subscribers, seo }); }).catch(() => { if (active) setResources({ bookings: [], discounts: [], reviews: [], subscribers: [], seo: null }); });
+    void Promise.all([list<Booking>("bookings"), list<Discount>("discounts"), list<Review>("reviews"), list<Subscriber>("subscribers"), one<SeoAnalytics>("seo-analytics"), one<{ rows: InventoryListRow[] }>("inventory")]).then(([bookings, discounts, reviews, subscribers, seo, inventory]) => { if (active) setResources({ bookings, discounts, reviews, subscribers, seo, inventory: inventory?.rows ?? [] }); }).catch(() => { if (active) setResources({ bookings: [], discounts: [], reviews: [], subscribers: [], seo: null, inventory: [] }); });
     return () => { active = false; };
   }, []);
 
@@ -78,15 +79,16 @@ export default function AdminDashboardPage() {
   const alerts = useMemo(() => {
     const expiringLimit = offsetDate(range.end, 7);
     return [
-      { label: "Low-stock styles", count: products.filter(product => product.stock > 0 && product.stock < 5).length, href: "/admin/inventory" },
-      { label: "Out-of-stock items", count: products.filter(product => product.stock === 0).length, href: "/admin/inventory" },
+      // Counted by the same status rule as the tabs of Admin → Inventory, one row per product and metal.
+      { label: "Low-stock styles", count: resources?.inventory.filter(row => row.status === "Low").length ?? 0, href: "/admin/inventory?status=low" },
+      { label: "Out-of-stock items", count: resources?.inventory.filter(row => row.status === "Out of stock").length ?? 0, href: "/admin/inventory?status=out" },
       { label: "Discount usage above 80%", count: resources?.discounts.filter(discount => discount.usageCap > 0 && discount.usageCount / discount.usageCap >= .8).length ?? 0, href: "/admin/discounts" },
       { label: "Discounts expiring in 7 days", count: resources?.discounts.filter(discount => discount.status === "active" && discount.expiresAt >= range.end && discount.expiresAt <= expiringLimit).length ?? 0, href: "/admin/discounts" },
       { label: "Payment-pending orders", count: view.current.orders.filter(order => order.paymentStatus === "Pending").length, href: "/admin/orders" },
       { label: "Flagged reviews", count: periodReviews.filter(review => review.status === "hidden").length, href: "/admin/reviews" },
       { label: "Unconfirmed bookings", count: newBookings.length, href: "/admin/bookings" }
     ].filter(alert => alert.count > 0);
-  }, [newBookings.length, periodReviews, products, range.end, resources?.discounts, view.current.orders]);
+  }, [newBookings.length, periodReviews, range.end, resources?.discounts, resources?.inventory, view.current.orders]);
   const kpis = [
     kpi("Revenue", formatAdminUsd(view.current.revenue), view.current.revenue, view.previous.revenue, view.revenueSpark),
     kpi("Orders", String(view.current.paid.length), view.current.paid.length, view.previous.paid.length, view.orderSpark),

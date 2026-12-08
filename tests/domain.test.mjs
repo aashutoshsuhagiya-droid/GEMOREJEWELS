@@ -1635,6 +1635,16 @@ test("the storefront shows a metal that cannot be bought as sold out, and is nev
   assert.match(read("src/app/api/admin/seo-source/route.ts"), /availability: toStorefrontProduct\(product\)\.availability,/, "Admin → SEO previews the same availability as the page");
 });
 
+test("the admin inventory screens: a typed CSV cell cannot run as a formula, and the dashboard counts rows like the tabs", () => {
+  for (const value of ["=1+1", "+44 20", "-5 off", "@handle", "\tcell", "\rcell"]) assert.equal(csvSafeText(value), `'${value}`, JSON.stringify(value));
+  for (const value of ["Aaria East-West Oval", "GM-AAR-002", "a=b", "", "18K Rose Gold", "staff@example.com"]) assert.equal(csvSafeText(value), value);
+  const list = read("src/components/admin/inventory-screen.tsx");
+  assert.match(list, /visible\.map\(row => \[csvSafeText\(row\.productName\), csvSafeText\(row\.sku\), row\.metal, row\.status, row\.available, row\.committed, row\.onHand\]\)/, "numbers stay numbers, negative ones too");
+  assert.match(read("src/components/admin/inventory-history-screen.tsx"), /csvSafeText\(entry\.productName\), csvSafeText\(entry\.sku\), entry\.metal, entry\.event, entry\.reason \?\? "", csvSafeText\(entry\.note \?\? ""\), csvSafeText\(entry\.orderCode \?\? ""\), csvSafeText\(entry\.actor\), entry\.available\.change,/);
+  assert.match(list, /const check = checkAdjustment\(request, row\);/, "the adjust control uses the same check as the server");
+  assert.match(read("src/app/admin/page.tsx"), /count: resources\?\.inventory\.filter\(row => row\.status === "Low"\)\.length \?\? 0, href: "\/admin\/inventory\?status=low" \},\s*\{ label: "Out-of-stock items", count: resources\?\.inventory\.filter\(row => row\.status === "Out of stock"\)\.length \?\? 0, href: "\/admin\/inventory\?status=out" \}/, "the dashboard counts rows by the same status rule as the tabs");
+});
+
 test("an engraving takes up to 30 letters, numbers, spaces and simple punctuation, and is written the same way everywhere", () => {
   assert.equal(ENGRAVING_MAX_LENGTH, 30);
   for (const value of ["Forever", "A & B 12/05/2026", "Toujours à toi", "Mom's ring!", "Love + light, always?", "AB-CD.EF", "x".repeat(30)]) assert.equal(engravingError(value), null, value);

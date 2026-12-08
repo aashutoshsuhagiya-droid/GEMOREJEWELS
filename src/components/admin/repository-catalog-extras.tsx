@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { QuizBand } from "@/components/marketing/quiz-band";
 import type { AdminProduct, Collection, QuizOutcome, QuizQuestion } from "@/shared/admin-types";
 import { AdminButton, AdminCard, AdminField, AdminSelect } from "./catalog/admin-ui";
-import { AdminDataTable, AdminPagination, TableSkeleton, downloadAdminCsv, type AdminTableColumn } from "./data-table";
 import { AdminDrawer, EmptyAdminState, PageHeading } from "./orders";
 import { useAdminToast } from "./toast";
 import { useDialogFocus } from "./use-dialog-focus";
@@ -138,64 +137,6 @@ export function RepositoryCollectionsScreen() {
         </div>
       </div>
     </AdminDrawer> : null}
-  </section>;
-}
-
-export function RepositoryInventoryScreen() {
-  const { notify } = useAdminToast();
-  const [products, setProducts] = useState<AdminProduct[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "low" | "out">("all");
-  const [savingIds, setSavingIds] = useState<string[]>([]);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try { setProducts(await readResource<AdminProduct[]>("products")); }
-    catch (error) { notify(error instanceof Error ? error.message : "Inventory could not load.", "error"); }
-    finally { setLoading(false); }
-  }, [notify]);
-  useEffect(() => { void load(); }, [load]);
-
-  const low = products.filter((product) => product.stock < 5);
-  const visible = useMemo(() => products.filter((product) => {
-    const statusMatch = filter === "all" || (filter === "low" ? product.stock > 0 && product.stock < 5 : product.stock === 0);
-    return statusMatch && `${product.name} ${product.sku}`.toLowerCase().includes(query.toLowerCase());
-  }).sort((a, b) => a.stock - b.stock), [filter, products, query]);
-  const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
-  const rows = visible.slice((page - 1) * pageSize, page * pageSize);
-  useEffect(() => setPage(1), [filter, pageSize, query]);
-
-  async function adjust(product: AdminProduct, change: number) {
-    if (savingIds.includes(product.id)) return;
-    const next = { ...product, stock: Math.max(0, product.stock + change) };
-    setProducts((current) => current.map((item) => item.id === product.id ? next : item));
-    setSavingIds((current) => [...current, product.id]);
-    try {
-      const saved = await saveResource<AdminProduct>("products", next);
-      setProducts((current) => current.map((item) => item.id === saved.id ? saved : item));
-      notify(`${saved.name} stock updated to ${saved.stock}.`);
-    } catch (error) {
-      setProducts((current) => current.map((item) => item.id === product.id ? product : item));
-      notify(error instanceof Error ? error.message : "Stock could not update.", "error");
-    } finally {
-      setSavingIds((current) => current.filter((id) => id !== product.id));
-    }
-  }
-
-  const columns: AdminTableColumn<AdminProduct>[] = [
-    { id: "product", label: "Product", className: "min-w-[230px]", render: (product) => <div className="flex items-center gap-3"><img src={product.images[0]?.src} alt="" className="h-11 w-11 rounded-md object-cover"/><span><strong className="block text-xs text-[#253e2b]">{product.name}</strong><small className="font-mono text-[10px] text-[#737373]">{product.sku}</small></span></div> },
-    { id: "status", label: "Status", render: (product) => <span className={`rounded-full px-2 py-1 text-[10px] ${product.stock === 0 ? "bg-red-50 text-red-700" : product.stock < 5 ? "bg-[#f8f1df] text-[#80631c]" : "bg-[#eaf5ee] text-[#236339]"}`}>{product.stock === 0 ? "Out of stock" : product.stock < 5 ? "Low" : "Healthy"}</span> },
-    { id: "stock", label: "Stock on hand", className: "min-w-[180px]", render: (product) => <div className="flex items-center gap-2"><button type="button" aria-label={`Reduce ${product.name} stock`} disabled={product.stock === 0 || savingIds.includes(product.id)} onClick={() => void adjust(product, -1)} className="h-8 w-8 rounded-full border border-[#d4d0cc] disabled:opacity-30">−</button><output className={`min-w-9 text-center font-medium ${product.stock < 5 ? "text-red-600" : "text-[#253e2b]"}`}>{product.stock}</output><button type="button" aria-label={`Increase ${product.name} stock`} disabled={savingIds.includes(product.id)} onClick={() => void adjust(product, 1)} className="h-8 w-8 rounded-full border border-[#d4d0cc] disabled:opacity-30">+</button></div> },
-    { id: "threshold", label: "Low threshold", render: () => <span className="text-xs text-[#737373]">5 units</span> }
-  ];
-
-  return <section className="mx-auto max-w-[1440px]"><PageHeading eyebrow="Catalog" title="Inventory" description="Stock edits write to the same products shown on the storefront." action={<button type="button" onClick={() => { downloadAdminCsv("gemoire-inventory.csv", ["SKU", "Product", "Stock", "Status"], visible.map((product) => [product.sku, product.name, product.stock, product.stock === 0 ? "Out" : product.stock < 5 ? "Low" : "Healthy"])); notify("Inventory CSV downloaded."); }} className="rounded-full border border-[#d4d0cc] bg-white px-4 py-2 text-xs text-[#236339]">Export CSV</button>}/>
-    {low.length ? <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-4"><strong className="text-sm text-red-800">{low.length} item{low.length === 1 ? "" : "s"} below the five-unit threshold</strong><p className="mt-1 text-xs text-red-700">{low.slice(0, 8).map((product) => `${product.name} (${product.stock})`).join(" · ")}{low.length > 8 ? ` · +${low.length - 8} more` : ""}</p></div> : null}
-    <div className="mb-4 flex flex-col gap-3 lg:flex-row"><label className="flex-1 lg:max-w-sm"><span className="sr-only">Search inventory</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search product or SKU" className="h-10 w-full rounded-md border border-[#d4d0cc] bg-white px-3 text-sm"/></label><div className="flex gap-2">{([ ["all", `All ${products.length}`], ["low", `Low ${products.filter((product) => product.stock > 0 && product.stock < 5).length}`], ["out", `Out ${products.filter((product) => product.stock === 0).length}`] ] as const).map(([value, label]) => <button type="button" key={value} onClick={() => setFilter(value)} className={`rounded-full px-3 py-2 text-xs ${filter === value ? "bg-[#236339] text-white" : "border border-[#d4d0cc] bg-white"}`}>{label}</button>)}</div></div>
-    {loading ? <TableSkeleton columns={4}/> : <><AdminDataTable columns={columns} rows={rows} empty={<EmptyAdminState title="No inventory found" body="Clear the search or choose another stock filter."/>}/><AdminPagination page={page} totalPages={totalPages} onPageChange={setPage} total={visible.length} pageSize={pageSize} onPageSizeChange={setPageSize}/></>}
   </section>;
 }
 
