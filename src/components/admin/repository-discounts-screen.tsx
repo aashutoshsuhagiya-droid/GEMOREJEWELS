@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import type { AdminProduct, Collection, Discount } from "@/shared/admin-types";
+import { isBuiltInSlug } from "@/data/built-in-collections";
 import { useAdminToast } from "./toast";
 
 async function read<T>(resource: string): Promise<T[]> {
@@ -47,7 +48,7 @@ export function RepositoryDiscountsScreen() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const scopeOptions = useMemo(() => scope === "category" ? collections.map(item => ({ id: item.id, label: item.name })) : products.map(item => ({ id: item.id, label: item.name })), [collections, products, scope]);
+  const scopeOptions = useMemo(() => scope === "category" ? collections.filter(item => !isBuiltInSlug(item.slug)).map(item => ({ id: item.id, label: item.name })) : products.map(item => ({ id: item.id, label: item.name })), [collections, products, scope]);
   const preview = code.trim() || `GEMOIRE-${type === "percentage" ? value || "10" : type === "shipping" ? "SHIP" : value || "100"}`;
 
   async function create(event: FormEvent<HTMLFormElement>) {

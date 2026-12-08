@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { QuizBand } from "@/components/marketing/quiz-band";
-import type { AdminProduct, Collection, QuizOutcome, QuizQuestion } from "@/shared/admin-types";
-import { AdminButton, AdminCard, AdminField, AdminSelect } from "./catalog/admin-ui";
+import type { AdminProduct, QuizOutcome, QuizQuestion } from "@/shared/admin-types";
+import { AdminButton, AdminCard } from "./catalog/admin-ui";
 import { AdminDataTable, AdminPagination, TableSkeleton, downloadAdminCsv, type AdminTableColumn } from "./data-table";
-import { AdminDrawer, EmptyAdminState, PageHeading } from "./orders";
+import { EmptyAdminState, PageHeading } from "./orders";
 import { useAdminToast } from "./toast";
 import { useDialogFocus } from "./use-dialog-focus";
 
@@ -29,116 +29,6 @@ async function saveResource<T>(resource: string, value: T): Promise<T> {
     throw new Error(result.error || `Unable to save ${resource}.`);
   }
   return response.json() as Promise<T>;
-}
-
-const slugify = (value: string) => value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-
-export function RepositoryCollectionsScreen() {
-  const { notify } = useAdminToast();
-  const [collections, setCollections] = useState<Collection[]>([]);
-  const [products, setProducts] = useState<AdminProduct[]>([]);
-  const [editing, setEditing] = useState<Collection | null>(null);
-  const [productQuery, setProductQuery] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [dragging, setDragging] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [nextCollections, nextProducts] = await Promise.all([
-        readResource<Collection[]>("collections"),
-        readResource<AdminProduct[]>("products")
-      ]);
-      setCollections(nextCollections.sort((a, b) => a.homepageOrder - b.homepageOrder));
-      setProducts(nextProducts);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Collections could not load.", "error");
-    } finally {
-      setLoading(false);
-    }
-  }, [notify]);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const names = useMemo(() => new Map(products.map((product) => [product.id, product.name])), [products]);
-
-  async function saveCollection() {
-    if (!editing || !editing.name.trim() || !editing.slug.trim()) return;
-    setSaving(true);
-    try {
-      const saved = await saveResource<Collection>("collections", editing);
-      setCollections((current) => current.map((item) => item.id === saved.id ? saved : item).sort((a, b) => a.homepageOrder - b.homepageOrder));
-      setEditing(null);
-      setProductQuery("");
-      notify(`${saved.name} now powers the storefront collection, homepage and mega menu.`);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Collection could not save.", "error");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function reorder(sourceId: string, targetId?: string) {
-    if (!targetId || sourceId === targetId) return;
-    const ordered = [...collections].sort((a, b) => a.homepageOrder - b.homepageOrder);
-    const sourceIndex = ordered.findIndex((item) => item.id === sourceId);
-    const targetIndex = ordered.findIndex((item) => item.id === targetId);
-    if (sourceIndex < 0 || targetIndex < 0) return;
-    const [moved] = ordered.splice(sourceIndex, 1);
-    ordered.splice(targetIndex, 0, moved);
-    const next = ordered.map((item, index) => ({ ...item, homepageOrder: index }));
-    setCollections(next);
-    try {
-      await Promise.all(next.map((item) => saveResource("collections", item)));
-      notify("Homepage collection order saved.");
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Collection order could not save.", "error");
-      void load();
-    }
-  }
-
-  const ordered = [...collections].sort((a, b) => a.homepageOrder - b.homepageOrder);
-  if (loading) return <section className="mx-auto max-w-[1440px]"><PageHeading eyebrow="Catalog" title="Collections" description="Loading shared collection records…"/><div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">{Array.from({ length: 4 }, (_, index) => <div key={index} className="h-72 animate-pulse rounded-md border bg-[#f4efe9]"/>)}</div></section>;
-
-  return <section className="mx-auto max-w-[1440px]">
-    <PageHeading eyebrow="Catalog" title="Collections" description="Drag cards to reorder the homepage; every saved field is shared with the storefront."/>
-    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-      {ordered.map((collection, index) => <AdminCard key={collection.id} className="overflow-hidden" >
-        <div
-          draggable
-          onDragStart={() => setDragging(collection.id)}
-          onDragEnd={() => setDragging(null)}
-          onDragOver={(event) => event.preventDefault()}
-          onDrop={() => { if (dragging) void reorder(dragging, collection.id); setDragging(null); }}
-          className={`cursor-grab ${dragging === collection.id ? "opacity-50" : ""}`}
-          aria-label={`Drag ${collection.name} to reorder`}
-        >
-          <img src={collection.coverImage} alt={`${collection.name} collection cover`} className="aspect-[4/3] w-full object-cover"/>
-          <div className="p-4">
-            <div className="flex items-start justify-between gap-3"><div><span className="text-[10px] uppercase tracking-[.12em] text-[#737373]">⋮⋮ Homepage {index + 1}</span><h2 className="font-serif text-2xl text-[#253e2b]">{collection.name}</h2></div>{collection.homepage ? <span className="rounded-full bg-[#eaf5ee] px-2 py-1 text-[10px] text-[#236339]">Homepage</span> : null}</div>
-            <p className="mt-2 text-xs text-[#737373]">{collection.productIds.length} products · USD ${collection.revenue30d.toLocaleString("en-US")} in 30d</p>
-            <p className="mt-2 truncate text-[11px] text-[#737373]">Mega tile: {collection.megaProductId ? names.get(collection.megaProductId) ?? "Selected product" : "None"}</p>
-            <div className="mt-4 flex gap-2"><AdminButton tone="secondary" onClick={() => { setEditing({ ...collection, productIds: [...collection.productIds] }); setProductQuery(""); }} className="flex-1">Edit</AdminButton><AdminButton tone="quiet" disabled={index === 0} onClick={() => void reorder(collection.id, ordered[index - 1]?.id)} className="!px-2" >↑</AdminButton><AdminButton tone="quiet" disabled={index === ordered.length - 1} onClick={() => void reorder(collection.id, ordered[index + 1]?.id)} className="!px-2">↓</AdminButton></div>
-          </div>
-        </div>
-      </AdminCard>)}
-    </div>
-    {!collections.length ? <AdminCard><EmptyAdminState title="No collections yet" body="Shared collection records will appear here."/></AdminCard> : null}
-    {editing ? <AdminDrawer title={`Edit ${editing.name}`} onClose={() => setEditing(null)} footer={<div className="flex justify-end gap-2"><AdminButton tone="secondary" onClick={() => setEditing(null)}>Cancel</AdminButton><AdminButton disabled={saving || !editing.name.trim() || !editing.slug.trim()} onClick={() => void saveCollection()}>{saving ? "Saving…" : "Save collection"}</AdminButton></div>}>
-      <div className="space-y-5">
-        <div className="grid gap-4 sm:grid-cols-2"><AdminField label="Collection name" value={editing.name} onChange={(name) => setEditing({ ...editing, name })} required/><AdminField label="URL slug" value={editing.slug} onChange={(value) => setEditing({ ...editing, slug: slugify(value) })} required/></div>
-        <AdminField label="Description" value={editing.description} onChange={(description) => setEditing({ ...editing, description })} textarea/>
-        <AdminField label="Cover image URL" value={editing.coverImage} onChange={(coverImage) => setEditing({ ...editing, coverImage })}/>
-        {editing.coverImage ? <img src={editing.coverImage} alt="Collection cover preview" className="aspect-[16/9] w-full rounded-md object-cover"/> : null}
-        <label className="flex items-center justify-between rounded-md bg-[#faf6ef] p-4 text-sm"><span><strong className="block text-[#253e2b]">Show on homepage</strong><small className="text-[#737373]">Uses the card order from the collection grid.</small></span><input type="checkbox" checked={editing.homepage} onChange={(event) => setEditing({ ...editing, homepage: event.target.checked })} className="h-5 w-5 accent-[#236339]"/></label>
-        <AdminSelect label="Featured mega-menu tile" value={editing.megaProductId ?? ""} onChange={(megaProductId) => setEditing({ ...editing, megaProductId: megaProductId || undefined })} options={[{ value: "", label: "No featured tile" }, ...editing.productIds.map((id) => ({ value: id, label: names.get(id) ?? id }))]}/>
-        <div><div className="flex items-end justify-between gap-3"><div><p className="text-sm font-medium text-[#253e2b]">Product membership</p><p className="text-xs text-[#737373]">{editing.productIds.length} selected</p></div><input value={productQuery} onChange={(event) => setProductQuery(event.target.value)} placeholder="Filter products" aria-label="Filter collection products" className="w-44 rounded-md border border-[#d4d0cc] px-3 py-2 text-xs"/></div>
-          <div className="mt-3 max-h-80 divide-y divide-[#eeeae5] overflow-y-auto rounded-md border border-[#e3e0dc]">{products.filter((product) => `${product.name} ${product.sku}`.toLowerCase().includes(productQuery.toLowerCase())).map((product) => <label key={product.id} className="flex cursor-pointer items-center gap-3 p-3 hover:bg-[#fcfbf9]"><input type="checkbox" checked={editing.productIds.includes(product.id)} onChange={() => setEditing({ ...editing, productIds: editing.productIds.includes(product.id) ? editing.productIds.filter((id) => id !== product.id) : [...editing.productIds, product.id] })} className="h-4 w-4 accent-[#236339]"/><img src={product.images[0]?.src} alt="" className="h-10 w-10 rounded object-cover"/><span><strong className="block text-xs text-[#253e2b]">{product.name}</strong><small className="font-mono text-[10px] text-[#737373]">{product.sku}</small></span></label>)}</div>
-        </div>
-      </div>
-    </AdminDrawer> : null}
-  </section>;
 }
 
 export function RepositoryInventoryScreen() {
