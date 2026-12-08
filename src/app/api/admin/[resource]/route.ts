@@ -4,6 +4,7 @@ import { adminRepository } from "@/lib/admin-repository";
 import { isJewelryType } from "@/lib/jewelry-type";
 import { diamondSizeError } from "@/lib/diamond-sizes";
 import { metalError } from "@/lib/product-options";
+import { orderWriteError } from "@/lib/inventory";
 import { discountIsUsable, normalizeWelcomeOffer } from "@/lib/welcome-offer";
 import type { EntityName, RedirectRule } from "@/shared/admin-types";
 
@@ -13,7 +14,7 @@ const entities = new Set<EntityName>([
   "quizOutcomes",
 ]);
 
-type AdminBody = { action?: string; id?: string; value?: Record<string, unknown> };
+type AdminBody = { action?: string; id?: string; value?: Record<string, unknown>; restock?: unknown };
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 // What Admin → Welcome offer and the storefront preview read. Only a signed-in admin gets here, and the answer still
@@ -26,10 +27,6 @@ function welcomeOfferAnswer() {
     // True where sqliteDatabasePath() falls back to the temp folder, so sign-ups can be lost on a restart.
     storageIsTemporary: process.env.VERCEL === "1" && !process.env.GEMOIRE_DATA_DIR?.trim(),
   };
-}
-
-async function authorized() {
-  return Boolean(await getAdminSession());
 }
 
 function mutationError(resource: EntityName, value: Record<string, unknown>) {
@@ -161,7 +158,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
       return NextResponse.json({ error: "Admin role required" }, { status: 403 });
     }
     if (body.action === "mark-paid" && body.id) return NextResponse.json(adminRepository.markOrderPaid(body.id));
-    if (body.action === "mark-shipped" && body.id) return NextResponse.json(adminRepository.markShipped(body.id));
+    if (body.action === "mark-shipped" && body.id) return NextResponse.json(adminRepository.markShipped(body.id, session.email));
+    // Cancel order: the pieces go back into stock unless the admin unticked the box.
+    if (body.action === "cancel" && body.id) return NextResponse.json(adminRepository.cancelOrder(body.id, body.restock !== false, session.email));
     if (body.action === "refund" && body.id) return NextResponse.json(adminRepository.refundInvoice(body.id));
     if (body.action === "reset" && session.role === "Admin") {
       adminRepository.resetDemoData();
@@ -179,9 +178,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
         if (body.value.paymentStatus !== existing.paymentStatus) {
           return NextResponse.json({ error: "Use the payment or refund action so linked invoices and customer spend remain consistent." }, { status: 400 });
         }
+        // A whole order cannot move stock: its status and its pieces change only through the order actions.
+        const stockError = orderWriteError(existing, body.value);
+        if (stockError) return NextResponse.json({ error: stockError }, { status: 400 });
       }
       const value = entity === "redirects" ? normalizeRedirect(body.value) : body.value;
-      return NextResponse.json(adminRepository.upsert(entity, value as never));
+      return NextResponse.json(adminRepository.upsert(entity, value as never, session.email));
     }
     return NextResponse.json({ error: "Invalid admin mutation" }, { status: 400 });
   } catch (error) {
@@ -190,11 +192,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
 }
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ resource: string }> }) {
-  if (!await authorized()) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const session = await getAdminSession();
+  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { resource } = await params;
   const { id } = await request.json().catch(() => ({})) as { id?: string };
   if (resource === "orders") return NextResponse.json({ error: "Orders cannot be deleted" }, { status: 405 });
   if (!id || !entities.has(resource as EntityName)) return NextResponse.json({ error: "Invalid delete" }, { status: 400 });
-  adminRepository.remove(resource as EntityName, id);
+  adminRepository.remove(resource as EntityName, id, session.email);
   return NextResponse.json({ ok: true });
 }

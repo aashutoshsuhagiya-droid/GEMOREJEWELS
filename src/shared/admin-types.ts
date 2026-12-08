@@ -1,5 +1,6 @@
 import type { DiamondSizePrices } from "@/lib/diamond-sizes";
 import type { MetalPrices } from "@/lib/product-options";
+import type { Metal } from "@/data/products";
 
 export type RecordStatus = "active" | "draft" | "archived";
 export type OrderStatus = "Pending" | "Processing" | "Crafting" | "Shipped" | "Delivered" | "Cancelled";
@@ -19,8 +20,15 @@ export type AdminProduct = {
   // metal lists the metals the product is offered in, the one it opens on first. metalPrices holds what each adds
   // to the price (src/lib/product-options.ts). Older records have no metalPrices and offer the four original metals.
   metalPrices?: MetalPrices;
+  // Stock is counted per metal (src/lib/inventory.ts). stockByMetal holds what is Available in each metal: whole
+  // numbers, below 0 for a made-to-order piece sold with nothing in stock. Only the server changes it, and writes the
+  // history with it (src/lib/inventory-store.ts). It also sets `stock` on every write: the offered metals' Available
+  // added up, a negative counted as 0. continueSelling keeps a metal with nothing Available on sale. lowStockAt is
+  // where a row starts to show as Low: 5 when absent, 0 for never.
+  stockByMetal?: Partial<Record<Metal, number>>; continueSelling?: boolean; lowStockAt?: number;
 };
-export type OrderItem = { productId: string; variant: string; qty: number; lineTotal: number; hsnCode: string };
+// metal is written by checkout since stock is counted per metal. Older lines have it only inside the variant text.
+export type OrderItem = { productId: string; variant: string; qty: number; lineTotal: number; hsnCode: string; metal?: Metal };
 export type OrderTimelineEntry = { stage: string; at: string };
 export type Order = {
   id: string; code: string; customerId: string; items: OrderItem[]; subtotal: number; gstRate: number; gstAmount: number;

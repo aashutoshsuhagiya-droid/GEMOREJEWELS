@@ -19,9 +19,11 @@ import { engravingError, engravingText, normalizeEngraving } from "@/lib/engravi
 import { isRingSize, ringSizeText } from "@/lib/ring-sizes";
 import type { SiteImageOverride, SiteImageOverrides } from "@/lib/site-images";
 import { WELCOME_OFFER_DEFAULTS, normalizeWelcomeOffer, welcomeOfferState } from "@/lib/welcome-offer";
+import { CHECKOUT_ACTOR, checkoutStockProblem, isOpenOrder, storedAvailable, type AdjustmentRequest, type InventoryEvent } from "@/lib/inventory";
+import { adjustStock, changeStock, clearInventoryLog, createInventoryLog, inventoryHistory, inventoryHistoryProducts, inventoryList, offeredMetals, orderStock, recordProductDeleted, saveProduct, startInventoryTracking, type HistoryFilter } from "@/lib/inventory-store";
 
 type Sqlite = Database.Database;
-declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; }
+declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; var __gemoireInventoryDb: Sqlite | undefined; }
 
 const imagePool = [
   "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85",
@@ -167,6 +169,7 @@ function makeInvoices(orders: Order[]): Invoice[] { return orders.filter(order =
 function database(): Sqlite {
   if (global.__gemoireDb) {
     migrateProductJewelryTypes(global.__gemoireDb);
+    ensureInventory(global.__gemoireDb);
     return global.__gemoireDb;
   }
   const filename = sqliteDatabasePath();
@@ -178,8 +181,17 @@ function database(): Sqlite {
   seed(db);
   migrateStoredCurrencyToUsd(db);
   migrateProductJewelryTypes(db);
+  ensureInventory(db);
   synchronizeAllProductReviewSummaries();
   return db;
+}
+// Stock per metal and its history (src/lib/inventory-store.ts). Called on every database() call, not only the first
+// open, so a server that was already running before this code was added still gets the table and the starting
+// balances. The starting balances are written once for a database, after the seed, because they count open orders.
+function ensureInventory(db: Sqlite) {
+  if (global.__gemoireInventoryDb === db) return;
+  global.__gemoireInventoryDb = db;
+  try { createInventoryLog(db); startInventoryTracking(db); } catch (error) { global.__gemoireInventoryDb = undefined; throw error; }
 }
 function put<T extends { id: string }>(db: Sqlite, kind: string, value: T) { db.prepare("INSERT INTO entity_store (kind,id,json,updated_at) VALUES (@kind,@id,@json,@updatedAt) ON CONFLICT(kind,id) DO UPDATE SET json=excluded.json,updated_at=excluded.updated_at").run({ kind, id: value.id, json: JSON.stringify(value), updatedAt: new Date().toISOString() }); }
 function putMeta<T>(db: Sqlite, key: string, value: T) { db.prepare("INSERT INTO meta_store (key,json,updated_at) VALUES (@key,@json,@updatedAt) ON CONFLICT(key) DO UPDATE SET json=excluded.json,updated_at=excluded.updated_at").run({ key, json: JSON.stringify(value), updatedAt: new Date().toISOString() }); }
@@ -405,7 +417,7 @@ function synchronizeCollection(collection: Collection) {
 }
 
 type StorefrontLineInput = { slug: string; quantity: number; usdPrice?: number; metal?: string; carat?: string; ringSize?: string; engraving?: string };
-type StorefrontSelection = { product: AdminProduct; quantity: number; price: number; variant: string };
+type StorefrontSelection = { product: AdminProduct; quantity: number; price: number; variant: string; metal: Metal };
 
 function selectStorefrontProducts(items: StorefrontLineInput[]): StorefrontSelection[] {
   const selections = items.map(item => {
@@ -421,13 +433,11 @@ function selectStorefrontProducts(items: StorefrontLineInput[]): StorefrontSelec
     const ringSize = orderedRingSize(product, item);
     const engraving = orderedEngraving(product, item);
     const variant = [carat, metal, product.setting, ringSize && ringSizeText(ringSize), engraving && engravingText(engraving)].filter(Boolean).join(" · ");
-    return { product, quantity, price: productPrice(offer, metal, carat), variant };
+    return { product, quantity, price: productPrice(offer, metal, carat), variant, metal };
   });
-  // The same piece can be on several lines (one per metal and size), so stock is counted per product.
-  for (const { product } of selections) {
-    const ordered = selections.reduce((sum, line) => line.product.id === product.id ? sum + line.quantity : sum, 0);
-    if (product.stock < ordered) throw new Error(`${product.name} no longer has enough stock available.`);
-  }
+  // Stock is counted per product and metal: lines of one piece in one metal are added together, whatever their size.
+  const problem = checkoutStockProblem(selections.map(({ product, metal, quantity }) => ({ productId: product.id, name: product.name, metal, quantity, available: storedAvailable(product, offeredMetals(product))[metal] ?? 0, continueSelling: product.continueSelling })));
+  if (problem) throw new Error(problem);
   return selections;
 }
 
@@ -472,7 +482,8 @@ function hsnForProduct(product: AdminProduct, settings: StoreSettings) {
 export const adminRepository = {
   list: entityList,
   get: entityGet,
-  upsert<K extends EntityName>(kind: K, value: EntityMap[K]) {
+  // actor is the signed-in admin's email. It is who the history names for a new product's opening stock.
+  upsert<K extends EntityName>(kind: K, value: EntityMap[K], actor = "Admin") {
     const db = database();
     const previousReview = kind === "reviews" ? entityGet("reviews", value.id) : undefined;
     if (kind === "products") {
@@ -480,7 +491,9 @@ export const adminRepository = {
       value = { ...product, jewelryType: product.jewelryType ?? entityGet("products", product.id)?.jewelryType ?? "ring" } as EntityMap[K];
     }
     db.transaction(() => {
-      put(db, kind, value);
+      // A product write never changes the quantities of a saved product: saveProduct keeps the stored ones.
+      if (kind === "products") value = saveProduct(db, value as AdminProduct, actor, product => put(db, "products", product)) as EntityMap[K];
+      else put(db, kind, value);
       if (kind === "products") synchronizeProductSeo(value as AdminProduct);
       if (kind === "collections") synchronizeCollection(value as Collection);
       if (kind === "seoPages") synchronizeProductFieldsFromSeo(value as SeoPage);
@@ -492,10 +505,11 @@ export const adminRepository = {
     })();
     return value;
   },
-  remove(kind: EntityName, id: string) {
+  remove(kind: EntityName, id: string, actor = "Admin") {
     const db = database();
     const removedReview = kind === "reviews" ? entityGet("reviews", id) : undefined;
     db.transaction(() => {
+      if (kind === "products") recordProductDeleted(db, id, actor);
       db.prepare("DELETE FROM entity_store WHERE kind=? AND id=?").run(kind, id);
       if (removedReview) synchronizeProductReviewSummary(removedReview.productId);
       if (kind === "products") {
@@ -555,13 +569,12 @@ export const adminRepository = {
       const customer: Customer = existingCustomer ? { ...existingCustomer, name: customerName, address: input.customer.address.trim() || existingCustomer.address, totalSpent: existingCustomer.totalSpent + (paymentCaptured ? totalUsd : 0), orderCount: existingCustomer.orderCount + 1, baseCurrency: "USD" } : { id: `cust-${crypto.randomUUID()}`, name: customerName, email, tags: [], totalSpent: paymentCaptured ? totalUsd : 0, orderCount: 1, notes: "", address: input.customer.address.trim() || "Address supplied at checkout", createdAt, vasStatus: "None", baseCurrency: "USD" };
       const orderNumber = Math.max(0, ...entityList("orders").map(order => Number(order.code.split("-").at(-1)) || 0)) + 1;
       const invoiceNumber = Math.max(0, ...entityList("invoices").map(invoice => Number(invoice.number.split("-").at(-1)) || 0)) + 1;
-      const order: Order = { id: `order-${crypto.randomUUID()}`, code: `GM-2026-${String(orderNumber).padStart(4, "0")}`, customerId: customer.id, items: products.map(item => ({ productId: item.product.id, variant: item.variant, qty: item.quantity, lineTotal: item.price * item.quantity, hsnCode: hsnForProduct(item.product, settings) })), subtotal, gstRate: settings.billing.gstRate, gstAmount, shipping, totalAud, totalUsd, status: paymentCaptured ? "Processing" : "Pending", paymentStatus: paymentCaptured ? "Paid" : "Pending", paymentMethod: paymentCaptured ? "Mock card" : "Awaiting manual payment", createdAt, timeline: paymentCaptured ? [{ stage: "Order created", at: createdAt }, { stage: "Payment received", at: createdAt }] : [{ stage: "Order created", at: createdAt }], craftStage: 0, discountCode: discountQuote?.discount.code, discountAmount: discountAmount || undefined, baseCurrency: "USD" };
+      const order: Order = { id: `order-${crypto.randomUUID()}`, code: `GM-2026-${String(orderNumber).padStart(4, "0")}`, customerId: customer.id, items: products.map(item => ({ productId: item.product.id, variant: item.variant, qty: item.quantity, lineTotal: item.price * item.quantity, hsnCode: hsnForProduct(item.product, settings), metal: item.metal })), subtotal, gstRate: settings.billing.gstRate, gstAmount, shipping, totalAud, totalUsd, status: paymentCaptured ? "Processing" : "Pending", paymentStatus: paymentCaptured ? "Paid" : "Pending", paymentMethod: paymentCaptured ? "Mock card" : "Awaiting manual payment", createdAt, timeline: paymentCaptured ? [{ stage: "Order created", at: createdAt }, { stage: "Payment received", at: createdAt }] : [{ stage: "Order created", at: createdAt }], craftStage: 0, discountCode: discountQuote?.discount.code, discountAmount: discountAmount || undefined, baseCurrency: "USD" };
       const invoice: Invoice | undefined = paymentCaptured ? { id: `invoice-${crypto.randomUUID()}`, number: `${settings.billing.prefix}2026-${String(invoiceNumber).padStart(4, "0")}`, orderId: order.id, customerId: customer.id, issuedAt: createdAt, dueAt: createdAt, lines: order.items.map((item, index) => ({ desc: `${products[index].product.name} · ${item.variant}`, hsn: item.hsnCode, qty: item.qty, rate: Math.round(item.lineTotal / item.qty), amount: item.lineTotal })), subtotal, cgst: settings.billing.splitGst ? Math.floor(gstAmount / 2) : gstAmount, sgst: settings.billing.splitGst ? gstAmount - Math.floor(gstAmount / 2) : 0, shipping, totalAud, totalUsd: order.totalUsd, status: "paid", stampDate: createdAt, method: order.paymentMethod, discountCode: order.discountCode, discountAmount: order.discountAmount, billingSnapshot: invoiceBillingSnapshot(settings), baseCurrency: "USD" } : undefined;
       put(db, "customers", customer); put(db, "orders", order); if (invoice) put(db, "invoices", invoice);
-      // One write per product: two lines of the same piece both carry the same starting stock.
-      const sold = new Map<string, { product: AdminProduct; quantity: number }>();
-      products.forEach(item => sold.set(item.product.id, { product: item.product, quantity: (sold.get(item.product.id)?.quantity ?? 0) + item.quantity }));
-      sold.forEach(({ product, quantity }) => put(db, "products", { ...product, stock: product.stock - quantity }));
+      // The pieces leave Available and become Committed. changeStock writes each product once, with every metal's
+      // change in it: two lines of the same piece both carry the same starting record.
+      changeStock(db, { event: "Order placed", actor: CHECKOUT_ACTOR, orderId: order.id, orderCode: order.code }, products.map(item => ({ productId: item.product.id, metal: item.metal, available: -item.quantity, committed: item.quantity })));
       put(db, "craft", { id: order.id, orderId: order.id, stage: 0, dates: [createdAt], expectedDates: [createdAt, isoDaysAgo(-14), isoDaysAgo(-28), isoDaysAgo(-42)], blocked: false });
       if (discountQuote) put(db, "discounts", { ...discountQuote.discount, usageCount: discountQuote.discount.usageCount + 1 });
       return { order, invoice };
@@ -642,7 +655,44 @@ export const adminRepository = {
       return { order: paid, invoice };
     })();
   },
-  markShipped(id: string) { const order = entityGet("orders", id); if (!order) throw new Error("Order not found"); const shippedAt = new Date().toISOString(); const shipped: Order = { ...order, status: "Shipped", trackingCode: order.trackingCode ?? `GMX${Math.floor(10000000 + Math.random() * 89999999)}`, craftStage: 3, timeline: [...order.timeline, { stage: "Shipped", at: shippedAt }] }; const craft = entityGet("craft", id); database().transaction(() => { put(database(), "orders", shipped); put(database(), "craft", craft ? { ...craft, stage: 3, dates: [...craft.dates, shippedAt] } : { id, orderId: id, stage: 3, dates: [shippedAt], expectedDates: [], blocked: false }); })(); return shipped; },
+  // Shipping takes the pieces out of Committed and On hand. Only an open order can be shipped, so a second call
+  // cannot take them out twice.
+  markShipped(id: string, actor = "Admin") {
+    const db = database();
+    return db.transaction(() => {
+      const order = entityGet("orders", id);
+      if (!order) throw new Error("Order not found");
+      if (!isOpenOrder(order.status)) throw new Error(`${order.code} is ${order.status.toLowerCase()} and cannot be marked as shipped.`);
+      const shippedAt = new Date().toISOString();
+      const shipped: Order = { ...order, status: "Shipped", trackingCode: order.trackingCode ?? `GMX${Math.floor(10000000 + Math.random() * 89999999)}`, craftStage: 3, timeline: [...order.timeline, { stage: "Shipped", at: shippedAt }] };
+      const craft = entityGet("craft", id);
+      const held = orderStock(db, order);
+      put(db, "orders", shipped);
+      put(db, "craft", craft ? { ...craft, stage: 3, dates: [...craft.dates, shippedAt] } : { id, orderId: id, stage: 3, dates: [shippedAt], expectedDates: [], blocked: false });
+      changeStock(db, { event: "Order shipped", actor, orderId: order.id, orderCode: order.code }, held.map(line => ({ productId: line.productId, metal: line.metal, available: 0, committed: -line.quantity })));
+      return shipped;
+    })();
+  },
+  // Cancelling releases the order's Committed pieces: back into Available, or out of On hand when they are not put
+  // back. Payment is not touched here. A paid order is refunded afterwards with refundInvoice.
+  cancelOrder(id: string, restock: boolean, actor = "Admin") {
+    const db = database();
+    return db.transaction(() => {
+      const order = entityGet("orders", id);
+      if (!order) throw new Error("Order not found");
+      if (!isOpenOrder(order.status)) throw new Error(order.status === "Cancelled" ? `${order.code} is already cancelled.` : `${order.code} has ${order.status === "Delivered" ? "been delivered" : "shipped"} and cannot be cancelled. Record a piece that comes back as an adjustment with the reason "Returned by customer".`);
+      const cancelled: Order = { ...order, status: "Cancelled", timeline: [...order.timeline, { stage: "Cancelled", at: new Date().toISOString() }] };
+      const held = orderStock(db, order);
+      put(db, "orders", cancelled);
+      const event: InventoryEvent = restock ? "Order cancelled, pieces put back" : "Order cancelled, pieces not put back";
+      changeStock(db, { event, actor, orderId: order.id, orderCode: order.code }, held.map(line => ({ productId: line.productId, metal: line.metal, available: restock ? line.quantity : 0, committed: -line.quantity })));
+      return cancelled;
+    })();
+  },
+  // Admin → Inventory and its history (src/lib/inventory-store.ts).
+  listInventory(productId?: string) { return inventoryList(database(), productId); },
+  adjustInventory(request: AdjustmentRequest & { productId?: unknown; metal?: unknown }, actor: string) { return adjustStock(database(), request, actor); },
+  listInventoryHistory(filter: HistoryFilter, page?: { limit: number; offset: number }) { const db = database(); return { ...inventoryHistory(db, filter, page), products: inventoryHistoryProducts(db) }; },
   refundInvoice(id: string) { const invoice = entityGet("invoices", id); if (!invoice) throw new Error("Invoice not found"); if (invoice.status === "refunded") return { invoice, credit: invoice.creditNoteId ? entityGet("creditNotes", invoice.creditNoteId) : undefined, order: entityGet("orders", invoice.orderId) }; const order = entityGet("orders", invoice.orderId); if (!order) throw new Error("Order not found"); if (order.status !== "Cancelled") throw new Error("Only a cancelled order can be refunded."); const refundedAt = new Date().toISOString(); const credit: CreditNote = { id: `credit-${crypto.randomUUID()}`, number: `CN-GM-2026-${String(entityList("creditNotes").length + 1).padStart(4, "0")}`, invoiceId: invoice.id, orderId: invoice.orderId, amount: invoice.totalUsd, reason: "Refunded by demo administrator", createdAt: refundedAt, baseCurrency: "USD" }; const refunded: Invoice = { ...invoice, status: "refunded", stampDate: refundedAt, creditNoteId: credit.id }; const refundedOrder: Order = { ...order, status: "Cancelled", paymentStatus: "Refunded", timeline: [...order.timeline, { stage: "Refunded", at: refundedAt }] }; put(database(), "creditNotes", credit); put(database(), "invoices", refunded); put(database(), "orders", refundedOrder); return { invoice: refunded, credit, order: refundedOrder }; },
   resolveRedirect(source: string) { const rule = entityList("redirects").find(item => item.active && item.from === source); if (!rule) return undefined; const changed = { ...rule, hits: rule.hits + 1 }; put(database(), "redirects", changed); return changed; },
   getSiteImageOverrides: siteImageOverrides,
@@ -661,7 +711,8 @@ export const adminRepository = {
   },
   getMedia(id: string) { return mediaDatabase().prepare("SELECT id,mime,bytes,size,width,height FROM media_store WHERE id=?").get(id) as StoredMedia | undefined; },
   getMediaInfo(id: string) { return mediaDatabase().prepare("SELECT id,mime,size,width,height FROM media_store WHERE id=?").get(id) as Omit<StoredMedia, "bytes"> | undefined; },
-  resetDemoData() { const db = mediaDatabase(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store;"); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); synchronizeAllProductReviewSummaries(); }
+  // The history is emptied with the records, and the starting balances are written again from the fresh seed.
+  resetDemoData() { const db = mediaDatabase(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store;"); clearInventoryLog(db); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); startInventoryTracking(db); synchronizeAllProductReviewSummaries(); }
 };
 
 export type StorefrontProduct = {

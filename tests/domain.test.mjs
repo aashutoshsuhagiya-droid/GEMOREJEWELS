@@ -19,11 +19,13 @@ import { BLOG_COVER_SIZE, PRODUCT_IMAGE_SIZE, imageNeedsUnoptimized, isAllowedIm
 import { MAX_IMAGE_SIDE, MAX_UPLOAD_BYTES, imageInfo } from "../src/lib/image-info.ts";
 import { DEFAULT_CURRENCY, STATIC_USD_RATES, STATIC_RATES_UPDATED_AT, currencyAmount, currencyOptions, currencySymbol, formatCurrencyAmount, isCurrencyCode } from "../src/lib/currency.ts";
 import { inferJewelryType, isJewelryType, migrateProductJewelryTypes } from "../src/lib/jewelry-type.ts";
+import { ADJUSTMENT_REASONS, INVENTORY_EVENTS, LOW_STOCK_DEFAULT, NOTE_MAX_LENGTH, OPEN_ORDER_STATUSES, STOCK_LIMIT, applyStockChanges, canBuy, checkAdjustment, checkoutStockProblem, committedByProduct, committedHolds, csvSafeText, inventoryKey, inventoryRows, inventoryStatus, isOpenOrder, keepStoredStock, lowStockLevel, mergeStockChanges, openingStockError, orderLineMetal, orderQuantities, orderWriteError, productAvailability, soldOutMetals, stockSettingsError, stockTotal, storedAvailable, wholeQuantity } from "../src/lib/inventory.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const read = (relativePath) => readFileSync(resolve(root, relativePath), "utf8");
 
 const repository = read("src/lib/admin-repository.ts");
+const inventoryStore = read("src/lib/inventory-store.ts");
 const types = read("src/shared/admin-types.ts");
 const storefrontCss = read("src/app/storefront.css");
 const header = read("src/components/layout/header.tsx");
@@ -708,7 +710,7 @@ test("shared types define the single admin and storefront model", () => {
 });
 
 test("checkout is server-quoted and atomically creates its dependent records", () => {
-  assert.match(repository, /database\(\)\.transaction/, "checkout must use a SQLite transaction");
+  assert.match(repository, /createStorefrontOrder\(input[^\n]*\{\r?\n[^\n]*\r?\n\s*const db = database\(\);\r?\n\s*return db\.transaction\(\(\) => \{/, "checkout must use a SQLite transaction");
   assert.match(repository, /discountForSelections/, "checkout must validate discounts in the repository");
   assert.match(repository, /createStorefrontOrder/, "storefront order creation is missing");
   assert.match(repository, /put\(db, "orders", order\)/, "order persistence is missing");
@@ -1341,7 +1343,7 @@ test("a sized product charges its size price plus the metal surcharge, everywher
   assert.match(repository, /diamondSizes: diamondSizeChoices\(product\)/, "the product page must receive the sizes");
 });
 
-test("the bag keeps one line per product, metal and diamond size, and stock is counted per product", () => {
+test("the bag keeps one line per product, metal and diamond size, and stock is counted per product and metal", () => {
   const line = { slug: "aaria-cathedral-oval", metal: "Platinum", carat: "1.00ct" };
   assert.equal(cartLineKey(line), cartLineKey({ ...line }));
   assert.notEqual(cartLineKey(line), cartLineKey({ ...line, carat: "2.00ct" }));
@@ -1354,8 +1356,259 @@ test("the bag keeps one line per product, metal and diamond size, and stock is c
     assert.doesNotMatch(source, /(updateQuantity|removeItem)\(item\.slug/, `${file} must change bag lines by key`);
     assert.match(source, /key=\{item\.key\}/, `${file} must key bag lines by product, metal and size`);
   }
+  // Checkout hands every line to the one function that changes stock, which writes each product once.
   assert.doesNotMatch(repository, /products\.forEach\(item => put\(db, "products"/, "two lines of one product must not overwrite each other's stock");
-  assert.match(repository, /sold\.forEach\(\(\{ product, quantity \}\) => put\(db, "products", \{ \.\.\.product, stock: product\.stock - quantity \}\)\)/);
+  assert.match(repository, /changeStock\(db, \{ event: "Order placed", actor: CHECKOUT_ACTOR, orderId: order\.id, orderCode: order\.code \}, products\.map\(item => \(\{ productId: item\.product\.id, metal: item\.metal, available: -item\.quantity, committed: item\.quantity \}\)\)\);/);
+  assert.match(repository, /hsnCode: hsnForProduct\(item\.product, settings\), metal: item\.metal \}\)\), subtotal,/, "checkout writes the metal on each order line");
+  assert.match(inventoryStore, /const own = merged\.filter\(change => change\.productId === productId\);\s*const offered = offeredMetals\(product\);\s*const record = applyStockChanges\(product, offered, own\);\s*keepInPlace\(db, record\);/, "one record per product, with every metal's change in it");
+  assert.doesNotMatch(repository, /stockByMetal:|stock: (product\.)?stock\s*[-+]/, "the repository itself never writes a quantity");
+
+  const ring = { stock: 9, stockByMetal: { "18K Yellow Gold": 5, "18K Rose Gold": 4 } };
+  const sold = mergeStockChanges([
+    { productId: "ring", metal: "18K Yellow Gold", available: -1, committed: 1 },
+    { productId: "ring", metal: "18K Rose Gold", available: -2, committed: 2 },
+    { productId: "ring", metal: "18K Yellow Gold", available: -1, committed: 1 },
+    { productId: "band", metal: "18K Yellow Gold", available: -1, committed: 1 },
+  ]);
+  assert.deepEqual(sold, [
+    { productId: "ring", metal: "18K Yellow Gold", available: -2, committed: 2 },
+    { productId: "ring", metal: "18K Rose Gold", available: -2, committed: 2 },
+    { productId: "band", metal: "18K Yellow Gold", available: -1, committed: 1 },
+  ], "two ring sizes of one metal are one change, another metal and another product are their own");
+  const record = applyStockChanges(ring, ["18K Yellow Gold", "18K Rose Gold"], sold.filter(change => change.productId === "ring"));
+  assert.deepEqual(record.stockByMetal, { "18K Yellow Gold": 3, "18K Rose Gold": 2 }, "both metals land in the product's one record");
+  assert.equal(record.stock, 5);
+  assert.deepEqual(ring.stockByMetal, { "18K Yellow Gold": 5, "18K Rose Gold": 4 }, "the stored record is not changed in place");
+});
+
+const offeredIn = product => metalChoices(product).map(choice => choice.name);
+const orderMetal = item => orderLineMetal(item, parseMetal, "18K Yellow Gold");
+
+test("inventory rows: one per offered metal, starting from the old stock number, and a removed metal keeps its pieces", () => {
+  const old = { metal: ["18ct Rose Gold"], stock: 5 };
+  const offered = offeredIn(old);
+  assert.deepEqual(offered, ["18K Rose Gold", "18K Yellow Gold", "18K White Gold", "Platinum (950)"]);
+  assert.deepEqual(inventoryRows(old, offered).map(row => [row.metal, row.offered, row.available, row.committed, row.onHand, row.status]), offered.map(metal => [metal, true, 5, 0, 5, "In stock"]), "a product without metal prices has four rows that each start with its stock");
+  assert.equal(stockTotal(old, offered), 20);
+
+  const tracked = { metal: ["18K Yellow Gold", "18K Rose Gold", "Silver (925)"], metalPrices: { "18K Yellow Gold": 0, "18K Rose Gold": 40, "Silver (925)": -300 }, stock: 999, stockByMetal: { "18K Yellow Gold": 3, "18K Rose Gold": -2, "Platinum (950)": 4, "10K White Gold": 0 } };
+  const own = offeredIn(tracked);
+  assert.deepEqual(own, ["18K Yellow Gold", "18K Rose Gold", "Silver (925)"]);
+  assert.deepEqual(inventoryRows(tracked, own, { "18K Yellow Gold": 2, "14K White Gold": 1 }).map(row => [row.metal, row.offered, row.available, row.committed, row.onHand, row.status]), [
+    ["18K Yellow Gold", true, 3, 2, 5, "Low"],
+    ["18K Rose Gold", true, -2, 0, -2, "Out of stock"],
+    ["Silver (925)", true, 0, 0, 0, "Out of stock"],
+    ["Platinum (950)", false, 4, 0, 4, "No longer offered"],
+    ["14K White Gold", false, 0, 1, 1, "No longer offered"],
+  ], "its own numbers, 0 for a metal added later, and a row for a removed metal until Available and Committed are both 0");
+  assert.equal(stockTotal(tracked, own), 3, "the offered metals added up, a negative counted as 0, a removed metal left out");
+  assert.deepEqual(storedAvailable(tracked, own), tracked.stockByMetal);
+
+  for (const [stock, expected] of [["7.9", 7], [7.9, 7], [-3, -3], [null, 0], [undefined, 0], ["many", 0], [Infinity, 0], [5e9, STOCK_LIMIT]]) assert.equal(wholeQuantity(stock), expected, `stock ${String(stock)}`);
+  assert.equal(stockTotal({ stock: -3 }, offered), 0);
+  assert.equal(inventoryKey("prod-002", "18K Rose Gold"), "prod-002::18K Rose Gold");
+});
+
+test("the status of an inventory row is decided in one place", () => {
+  const status = (available, settings = {}, offered = true) => inventoryStatus({ offered, available }, settings);
+  assert.equal(status(0), "Out of stock");
+  assert.equal(status(-2), "Out of stock");
+  assert.equal(status(0, { continueSelling: true }), "Made to order");
+  assert.equal(status(-2, { continueSelling: true }), "Made to order");
+  assert.equal(status(3, { continueSelling: true }), "Low", "a made-to-order piece with stock is counted like any other");
+  assert.equal(status(1), "Low");
+  assert.equal(status(4), "Low", "below the alert level of 5");
+  assert.equal(status(5), "In stock", "at the alert level");
+  assert.equal(status(1, { lowStockAt: 2 }), "Low");
+  assert.equal(status(2, { lowStockAt: 2 }), "In stock");
+  assert.equal(status(1, { lowStockAt: 1 }), "In stock");
+  assert.equal(status(1, { lowStockAt: 0 }), "In stock", "0 means never low");
+  assert.equal(status(999, { lowStockAt: 1000 }), "Low");
+  for (const lowStockAt of [-1, 2.5, "3", 1001, null]) assert.equal(lowStockLevel({ lowStockAt }), LOW_STOCK_DEFAULT, `an unusable alert level (${String(lowStockAt)}) falls back to 5`);
+  assert.equal(LOW_STOCK_DEFAULT, 5);
+  for (const available of [9, 0, -1]) assert.equal(status(available, { continueSelling: true }, false), "No longer offered");
+});
+
+test("a metal can be bought with stock, or without it when the product keeps selling", () => {
+  for (const [available, continueSelling, expected] of [[1, false, true], [0, false, false], [-1, false, false], [1, true, true], [0, true, true], [-1, true, true], [0, undefined, false], [0, "yes", false], [0, 1, false]]) {
+    assert.equal(canBuy(available, continueSelling), expected, `${available} available, continue selling ${String(continueSelling)}`);
+  }
+  const offered = ["18K Yellow Gold", "18K Rose Gold", "Platinum (950)"];
+  const product = { stockByMetal: { "18K Yellow Gold": 0, "18K Rose Gold": 2, "Platinum (950)": -1, "Silver (925)": 0 } };
+  assert.deepEqual(soldOutMetals(product, offered), ["18K Yellow Gold", "Platinum (950)"]);
+  assert.deepEqual(soldOutMetals({ ...product, continueSelling: true }, offered), []);
+  assert.equal(productAvailability(product, offered), "InStock");
+  assert.equal(productAvailability({ stockByMetal: { "18K Yellow Gold": 0, "Silver (925)": 9 } }, offered), "OutOfStock", "a metal that is not offered does not count");
+  assert.equal(productAvailability({ stockByMetal: {}, continueSelling: true }, offered), "BackOrder");
+  assert.equal(productAvailability({ stock: 0 }, offered), "OutOfStock");
+  assert.equal(productAvailability({ stock: 2 }, offered), "InStock");
+});
+
+test("the metal of an order line is its metal, or the metal in its variant text, or the product's first metal", () => {
+  assert.equal(orderLineMetal({ variant: "1.00ct · 18K Yellow Gold · Solitaire", metal: "Platinum (950)" }, parseMetal, "18K Rose Gold"), "Platinum (950)", "the metal field comes first");
+  assert.equal(orderLineMetal({ variant: "1.10ct · 18ct Rose Gold" }, parseMetal, "18K Yellow Gold"), "18K Rose Gold", "a seeded order's older metal name");
+  assert.equal(orderLineMetal({ variant: "1.00ct · 18K Yellow Gold · Solitaire · Ring size 7 (US)" }, parseMetal, "Platinum (950)"), "18K Yellow Gold", "an order from checkout");
+  assert.equal(orderLineMetal({ variant: "1.50ct · Platinum" }, parseMetal, "18K Yellow Gold"), "Platinum (950)");
+  assert.equal(orderLineMetal({ variant: "1.00ct · Solitaire" }, parseMetal, "18K White Gold"), "18K White Gold", "no metal in the text");
+  assert.equal(orderLineMetal({ variant: "1.00ct · 18K Yellow Gold", metal: "Brass" }, parseMetal, "Platinum (950)"), "18K Yellow Gold", "an unknown metal field is not trusted");
+  assert.equal(orderLineMetal({ variant: "" }, parseMetal), undefined, "a deleted product has no first metal");
+});
+
+test("Committed counts pending, processing and crafting orders, per product and metal", () => {
+  const order = (id, status, items) => ({ id, code: `GM-${id}`, status, items });
+  const item = (productId, variant, qty, metal) => ({ productId, variant, qty, lineTotal: 100, hsnCode: "7113", metal });
+  const orders = [
+    order("1", "Pending", [item("ring", "1.10ct · 18ct Rose Gold", 1)]),
+    order("2", "Processing", [item("ring", "1.00ct · 18K Rose Gold · Solitaire · Ring size 6 (US)", 2, "18K Rose Gold"), item("ring", "1.00ct · 18K Rose Gold · Solitaire · Ring size 7 (US)", 1, "18K Rose Gold"), item("ring", "1.00ct · Platinum (950) · Solitaire · Ring size 7 (US)", 1, "Platinum (950)")]),
+    order("3", "Crafting", [item("band", "0.80ct · 18ct White Gold", 4)]),
+    order("4", "Shipped", [item("ring", "1.10ct · 18ct Rose Gold", 8)]),
+    order("5", "Delivered", [item("ring", "1.10ct · 18ct Rose Gold", 8)]),
+    order("6", "Cancelled", [item("ring", "1.10ct · 18ct Rose Gold", 8)]),
+  ];
+  const committed = committedByProduct(orders, orderMetal);
+  assert.deepEqual([...committed], [["ring", { "18K Rose Gold": 4, "Platinum (950)": 1 }], ["band", { "18K White Gold": 4 }]]);
+  assert.deepEqual(OPEN_ORDER_STATUSES, ["Pending", "Processing", "Crafting"]);
+  for (const status of ["Pending", "Processing", "Crafting"]) assert.equal(isOpenOrder(status), true, status);
+  for (const status of ["Shipped", "Delivered", "Cancelled", undefined, ""]) assert.equal(isOpenOrder(status), false, String(status));
+  assert.deepEqual(orderQuantities(orders[1].items, orderMetal), [{ productId: "ring", metal: "18K Rose Gold", quantity: 3 }, { productId: "ring", metal: "Platinum (950)", quantity: 1 }], "two ring sizes of one metal are one entry");
+  assert.deepEqual(committedHolds(orders, orderMetal).get(inventoryKey("ring", "18K Rose Gold")), [
+    { orderId: "1", code: "GM-1", status: "Pending", quantity: 1 },
+    { orderId: "2", code: "GM-2", status: "Processing", quantity: 3 },
+  ], "the open orders that hold the pieces");
+  assert.equal(committedHolds(orders, orderMetal).has(inventoryKey("ring", "18K Yellow Gold")), false);
+});
+
+test("an adjustment needs a reason that fits its direction, and may not leave less than nothing on hand", () => {
+  const row = { available: 5, committed: 1 };
+  const error = (request, current = row) => { const check = checkAdjustment(request, current); assert.equal(check.ok, false, JSON.stringify(request)); return check.error; };
+  assert.deepEqual(ADJUSTMENT_REASONS.map(reason => [reason.name, reason.direction]), [["Stock received", "up"], ["Returned by customer", "up"], ["Stock count correction", "both"], ["Damaged", "down"], ["Lost or stolen", "down"], ["Sample or gift", "down"], ["Other", "both"]]);
+  for (const reason of ADJUSTMENT_REASONS) {
+    const note = reason.name === "Other" ? "Found in the safe" : "";
+    for (const amount of [2, -2]) {
+      const check = checkAdjustment({ reason: reason.name, amount, note }, row);
+      const allowed = reason.direction === "both" || (reason.direction === "up") === (amount > 0);
+      assert.equal(check.ok, allowed, `${reason.name} by ${amount}`);
+      if (check.ok) assert.deepEqual(check, { ok: true, reason: reason.name, note, change: amount, available: 5 + amount, onHand: 6 + amount });
+      else assert.match(check.error, amount > 0 ? /takes stock off, so it cannot raise Available/ : /adds stock, so it cannot lower Available/);
+    }
+  }
+  assert.match(error({ reason: "Restock", amount: 1 }), /^Choose a reason for this change\.$/);
+  assert.match(error({ amount: 1 }), /^Choose a reason/);
+  assert.match(error({ reason: "Stock received", amount: 0 }), /^Enter an amount other than 0\.$/);
+  for (const amount of [1.5, "3", NaN, Infinity]) assert.match(error({ reason: "Stock received", amount }), /^Enter the amount as a whole number/, String(amount));
+  assert.match(error({ reason: "Stock received" }), /^Enter either an amount to adjust by or a new Available quantity\.$/);
+  assert.match(error({ reason: "Stock received", amount: 1, newAvailable: 6, seenAvailable: 5 }), /^Enter either an amount/);
+  assert.match(error({ reason: "Stock received", amount: STOCK_LIMIT }), /^Available must stay between -100,000 and 100,000\.$/, "over the limit");
+  assert.equal(checkAdjustment({ reason: "Stock received", amount: STOCK_LIMIT - 5 }, row).ok, true, "exactly at the limit");
+  assert.match(error({ reason: "Stock count correction", newAvailable: STOCK_LIMIT + 1, seenAvailable: 5 }), /^Available must stay between/);
+
+  assert.deepEqual(checkAdjustment({ reason: "Stock count correction", newAvailable: 8, seenAvailable: 5 }, row), { ok: true, reason: "Stock count correction", note: "", change: 3, available: 8, onHand: 9 });
+  assert.deepEqual(checkAdjustment({ reason: "Stock count correction", newAvailable: 8, seenAvailable: 4 }, row), { ok: false, stale: true, error: "Available changed to 5 while you were editing. Check the numbers and try again." }, "a new Available typed against an older number is refused");
+  assert.match(error({ reason: "Stock count correction", newAvailable: 8 }), /^Send the Available quantity you were looking at/);
+  assert.match(error({ reason: "Stock count correction", newAvailable: 5, seenAvailable: 5 }), /^Available is already 5\.$/);
+  assert.match(error({ reason: "Stock count correction", newAvailable: 2.5, seenAvailable: 5 }), /^Enter the new Available as a whole number\.$/);
+  assert.match(error({ reason: "Stock received", newAvailable: 3, seenAvailable: 5 }), /adds stock, so it cannot lower Available/, "a new Available has a direction too");
+  assert.equal(checkAdjustment({ reason: "Stock received", amount: 3 }, row).stale, undefined, "an amount is applied to the stored number as it is");
+
+  assert.equal(checkAdjustment({ reason: "Damaged", amount: -6 }, row).ok, true, "down to nothing on hand");
+  assert.match(error({ reason: "Damaged", amount: -7 }), /^That would leave On hand at -1\./);
+  assert.match(error({ reason: "Damaged", amount: -6 }, { available: 5, committed: 0 }), /^That would leave On hand at -1\./);
+  assert.equal(checkAdjustment({ reason: "Stock received", amount: 1 }, { available: -3, committed: 0 }).ok, true, "raising a made-to-order piece that is below 0 is allowed");
+
+  assert.match(error({ reason: "Other", amount: 1 }), /^Add a note saying what happened when the reason is "Other"\.$/);
+  assert.match(error({ reason: "Other", amount: 1, note: "   " }), /^Add a note/);
+  assert.equal(checkAdjustment({ reason: "Other", amount: 1, note: "  Stock take  " }, row).note, "Stock take");
+  assert.equal(NOTE_MAX_LENGTH, 200);
+  assert.equal(checkAdjustment({ reason: "Damaged", amount: -1, note: "x".repeat(200) }, row).ok, true);
+  assert.match(error({ reason: "Damaged", amount: -1, note: "x".repeat(201) }), /^The note can be up to 200 characters\.$/);
+  for (const note of ["two\nlines", "tab\there", "bell\u0007", "nul\u0000", "sep\u2028arator"]) assert.match(error({ reason: "Damaged", amount: -1, note }), /^The note must be one line of plain text\.$/, JSON.stringify(note));
+  assert.match(error({ reason: "Damaged", amount: -1, note: 5 }), /^The note must be text\.$/);
+});
+
+test("checkout counts stock per product and metal", () => {
+  const line = (metal, quantity, available, extra = {}) => ({ productId: "ring", name: "Kavya Cushion Glow", metal, quantity, available, ...extra });
+  assert.equal(checkoutStockProblem([line("18K White Gold", 1, 1)]), null);
+  assert.equal(checkoutStockProblem([line("18K White Gold", 1, 2), line("18K White Gold", 1, 2)]), null, "two ring sizes of one metal are added together");
+  assert.equal(checkoutStockProblem([line("18K White Gold", 2, 3), line("18K White Gold", 2, 3)]), "Only 3 of Kavya Cushion Glow in 18K White Gold can be ordered.");
+  assert.equal(checkoutStockProblem([line("18K White Gold", 1, 0)]), "Kavya Cushion Glow in 18K White Gold is sold out.");
+  assert.equal(checkoutStockProblem([line("18K White Gold", 1, -2)]), "Kavya Cushion Glow in 18K White Gold is sold out.");
+  assert.equal(checkoutStockProblem([line("18K White Gold", 1, 1), line("18K Rose Gold", 1, 1)]), null, "another metal is counted on its own");
+  assert.equal(checkoutStockProblem([line("18K White Gold", 1, 1), line("18K Rose Gold", 2, 1)]), "Only 1 of Kavya Cushion Glow in 18K Rose Gold can be ordered.");
+  assert.equal(checkoutStockProblem([line("18K White Gold", 1, 1), { ...line("18K White Gold", 1, 1), productId: "band", name: "Mira Diamond Band" }]), null, "another product is counted on its own");
+  assert.equal(checkoutStockProblem([line("18K White Gold", 3, 0, { continueSelling: true })]), null, "a made-to-order piece is accepted with nothing in stock");
+  assert.equal(checkoutStockProblem([line("18K White Gold", 3, 0, { continueSelling: "yes" })]), "Kavya Cushion Glow in 18K White Gold is sold out.");
+  assert.match(repository, /const problem = checkoutStockProblem\(selections\.map\(\(\{ product, metal, quantity \}\) => \(\{ productId: product\.id, name: product\.name, metal, quantity, available: storedAvailable\(product, offeredMetals\(product\)\)\[metal\] \?\? 0, continueSelling: product\.continueSelling \}\)\)\);\s*if \(problem\) throw new Error\(problem\);/);
+  assert.doesNotMatch(repository, /no longer has enough stock available/);
+});
+
+test("a product write keeps the stored quantities, and a new product's opening stock is checked", () => {
+  const stored = { stock: 4, stockByMetal: { "18K Yellow Gold": 3, "18K Rose Gold": 1, "Platinum (950)": -2 } };
+  const posted = { name: "Renamed", stock: 999, stockByMetal: { "18K Yellow Gold": 50, "Silver (925)": 7 }, continueSelling: true };
+  const kept = keepStoredStock(posted, stored, ["18K Yellow Gold", "18K Rose Gold", "Platinum (950)"], ["18K Yellow Gold", "Silver (925)"]);
+  assert.deepEqual(kept.stockByMetal, stored.stockByMetal, "whatever a request sends, the stored numbers stay");
+  assert.equal(kept.stock, 3, "stock is worked out again for the metals now offered");
+  assert.equal(kept.name, "Renamed");
+  assert.equal(kept.continueSelling, true);
+  assert.deepEqual(keepStoredStock({ stock: 0 }, { stock: 6 }, ["18K Yellow Gold", "Platinum (950)"], ["18K Yellow Gold"]).stockByMetal, { "18K Yellow Gold": 6, "Platinum (950)": 6 }, "a record from before stock per metal keeps its number in each metal it offered");
+  assert.match(repository, /if \(kind === "products"\) value = saveProduct\(db, value as AdminProduct, actor, product => put\(db, "products", product\)\) as EntityMap\[K\];\s*else put\(db, kind, value\);/, "every product write goes through saveProduct");
+  assert.match(inventoryStore, /if \(stored\) \{\s*const record = keepStoredStock\(posted, stored, offeredMetals\(stored\), offered\);\s*put\(record\);\s*return record;\s*\}/, "a saved product is written with its stored quantities and no history entry");
+  assert.match(inventoryStore, /put\(\{ \.\.\.posted, stock: 0, stockByMetal: Object\.fromEntries\(offered\.map\(metal => \[metal, 0\]\)\) \}\);\s*changeStock\(db, \{ event: "Opening stock", actor \}/, "a new product's opening stock goes through changeStock");
+
+  const offered = ["18K Yellow Gold", "18K Rose Gold"];
+  assert.equal(openingStockError(undefined, offered), null);
+  assert.equal(openingStockError({ "18K Yellow Gold": 2, "18K Rose Gold": 0 }, offered), null);
+  assert.equal(openingStockError({ "18K Yellow Gold": STOCK_LIMIT }, offered), null);
+  assert.match(openingStockError({ "Platinum (950)": 2 }, offered) ?? "", /^Platinum \(950\) has an opening stock but is not one of the metals/);
+  for (const quantity of [-1, 1.5, "2", STOCK_LIMIT + 1, null]) assert.match(openingStockError({ "18K Yellow Gold": quantity }, offered) ?? "", /^Opening stock for 18K Yellow Gold must be a whole number from 0 to 100,000\.$/, String(quantity));
+  assert.match(openingStockError([2, 0], offered) ?? "", /^Opening stock must be a list of metals and quantities\.$/);
+
+  assert.equal(stockSettingsError({}), null);
+  assert.equal(stockSettingsError({ continueSelling: false, lowStockAt: 0 }), null);
+  assert.equal(stockSettingsError({ continueSelling: true, lowStockAt: 1000 }), null);
+  for (const continueSelling of ["true", 1, null]) assert.match(stockSettingsError({ continueSelling }) ?? "", /^Continue selling when out of stock must be on or off\.$/);
+  for (const lowStockAt of [-1, 1001, 2.5, "5", null, NaN]) assert.match(stockSettingsError({ lowStockAt }) ?? "", /^Low stock alert at must be a whole number from 0 to 1,000\.$/, String(lowStockAt));
+});
+
+test("orders move stock only through the order actions, and the history is only ever added to", () => {
+  const route = read("src/app/api/admin/[resource]/route.ts");
+  const stored = { status: "Processing", items: [{ productId: "ring", variant: "1.00ct · 18K Yellow Gold", qty: 1, lineTotal: 100, hsnCode: "7113", metal: "18K Yellow Gold" }] };
+  assert.equal(orderWriteError(stored, { ...stored, craftStage: 2, customerId: "cust-9" }), null, "the craft tracker and the customer merge still save");
+  assert.equal(orderWriteError(stored, { status: "Processing", items: [{ metal: "18K Yellow Gold", hsnCode: "7113", lineTotal: 100, qty: 1, variant: "1.00ct · 18K Yellow Gold", productId: "ring" }] }), null, "the order of the fields does not matter");
+  assert.match(orderWriteError(stored, { ...stored, status: "Cancelled" }) ?? "", /^Use the Mark as shipped or Cancel order action/);
+  assert.match(orderWriteError({ ...stored, status: "Cancelled" }, stored) ?? "", /^Use the Mark as shipped/, "a cancelled order cannot be brought back to life");
+  for (const items of [[], [{ ...stored.items[0], qty: 2 }], [{ ...stored.items[0], metal: "Platinum (950)" }], [{ ...stored.items[0], productId: "band" }], [...stored.items, ...stored.items], undefined, "none"]) {
+    assert.match(orderWriteError(stored, { status: "Processing", items }) ?? "", /^The pieces on an order cannot be changed/, JSON.stringify(items));
+  }
+  assert.match(route, /const stockError = orderWriteError\(existing, body\.value\);\s*if \(stockError\) return NextResponse\.json\(\{ error: stockError \}, \{ status: 400 \}\);/, "the generic route refuses a changed status or changed items");
+  assert.match(route, /if \(body\.action === "mark-shipped" && body\.id\) return NextResponse\.json\(adminRepository\.markShipped\(body\.id, session\.email\)\);/);
+  assert.match(route, /if \(body\.action === "cancel" && body\.id\) return NextResponse\.json\(adminRepository\.cancelOrder\(body\.id, body\.restock !== false, session\.email\)\);/, "the pieces are put back unless the box was unticked");
+
+  const text = repository.replace(/\r\n/g, "\n");
+  const ship = text.slice(text.indexOf("  markShipped(id: string"), text.indexOf("  cancelOrder(id: string"));
+  const cancel = text.slice(text.indexOf("  cancelOrder(id: string"), text.indexOf("  listInventory("));
+  assert.ok(ship.length > 200 && cancel.length > 200);
+  for (const [action, written] of [[ship, 'put(db, "orders", shipped);'], [cancel, 'put(db, "orders", cancelled);']]) {
+    const check = action.indexOf("if (!isOpenOrder(order.status)) throw new Error(");
+    assert.ok(check > 0 && check < action.indexOf(written), "only an open order is shipped or cancelled, and that is checked before anything is written");
+    assert.match(action, /return db\.transaction\(\(\) => \{/);
+    assert.ok(action.indexOf(written) < action.indexOf("changeStock(db, {"), "the order is written first, so the entry's Committed is read back from the orders");
+  }
+  assert.match(ship, /changeStock\(db, \{ event: "Order shipped", actor, orderId: order\.id, orderCode: order\.code \}, held\.map\(line => \(\{ productId: line\.productId, metal: line\.metal, available: 0, committed: -line\.quantity \}\)\)\);/);
+  assert.match(cancel, /held\.map\(line => \(\{ productId: line\.productId, metal: line\.metal, available: restock \? line\.quantity : 0, committed: -line\.quantity \}\)\)/);
+  assert.doesNotMatch(cancel, /paymentStatus/, "cancelling does not touch the payment");
+
+  assert.deepEqual(INVENTORY_EVENTS, ["Starting balance", "Opening stock", "Adjustment", "Order placed", "Order shipped", "Order cancelled, pieces put back", "Order cancelled, pieces not put back", "Product deleted"]);
+  assert.doesNotMatch(inventoryStore, /UPDATE inventory_log/i, "an entry is never edited");
+  assert.equal(inventoryStore.split("DELETE FROM inventory_log").length - 1, 1, "only Reset demo data empties the history");
+  assert.doesNotMatch(route.slice(route.indexOf("const entities = new Set"), route.indexOf("]);")), /inventory|history/i, "the generic route does not know the history as a resource");
+  const historyRoute = read("src/app/api/admin/inventory/history/route.ts");
+  assert.doesNotMatch(historyRoute, /export async function (POST|PUT|PATCH|DELETE)/, "the history route only reads");
+  for (const source of [historyRoute, read("src/app/api/admin/inventory/route.ts")]) {
+    for (const handler of source.split("export async function ").slice(1)) assert.match(handler, /^(GET|POST)\(request: Request\) \{\s*(const session = await getAdminSession\(\);\s*if \(!session\)|if \(!await getAdminSession\(\)\)) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, "401 without a session, before anything is read");
+  }
+  assert.match(text, /function ensureInventory\(db: Sqlite\) \{\s*if \(global\.__gemoireInventoryDb === db\) return;/);
+  assert.equal(text.split("ensureInventory(").length - 1, 3, "a server that was already running gets the table and the starting balances too");
+  assert.match(text, /clearInventoryLog\(db\); seed\(db\); migrateStoredCurrencyToUsd\(db\); migrateProductJewelryTypes\(db\); startInventoryTracking\(db\);/, "Reset demo data writes the starting balances again, after the seed");
 });
 
 test("an engraving takes up to 30 letters, numbers, spaces and simple punctuation, and is written the same way everywhere", () => {
