@@ -153,6 +153,8 @@ export function subcategorySlots(groups: SubcategoryGroups): SiteImageSlot[] {
 // ── Images managed on other admin screens. Listed here so the sizes are stated in one place. ──
 export const PRODUCT_IMAGE_SIZE = { width: 1600, height: 1600 } as const;
 export const BLOG_COVER_SIZE = { width: 1600, height: 900 } as const;
+// A collection's image is its share preview (Open Graph), so it has the shape link previews are drawn in.
+export const COLLECTION_IMAGE_SIZE = { width: 1200, height: 630 } as const;
 
 // ── What an image address may be ──
 
