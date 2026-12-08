@@ -19,6 +19,7 @@ import { BLOG_COVER_SIZE, PRODUCT_IMAGE_SIZE, imageNeedsUnoptimized, isAllowedIm
 import { MAX_IMAGE_SIDE, MAX_UPLOAD_BYTES, imageInfo } from "../src/lib/image-info.ts";
 import { DEFAULT_CURRENCY, STATIC_USD_RATES, STATIC_RATES_UPDATED_AT, currencyAmount, currencyOptions, currencySymbol, formatCurrencyAmount, isCurrencyCode } from "../src/lib/currency.ts";
 import { inferJewelryType, isJewelryType, migrateProductJewelryTypes } from "../src/lib/jewelry-type.ts";
+import * as purchasing from "../src/lib/purchase-orders.ts";
 import { ADJUSTMENT_REASONS, INVENTORY_EVENTS, LOW_STOCK_DEFAULT, NOTE_MAX_LENGTH, OPEN_ORDER_STATUSES, STOCK_LIMIT, applyStockChanges, canBuy, checkAdjustment, checkoutStockProblem, committedByProduct, committedHolds, csvSafeText, inventoryKey, inventoryRows, inventoryStatus, isOpenOrder, keepStoredStock, lowStockLevel, mergeStockChanges, openingStockError, orderLineMetal, orderQuantities, orderWriteError, productAvailability, soldOutMetals, stockSettingsError, stockTotal, storedAvailable, wholeQuantity } from "../src/lib/inventory.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -1597,7 +1598,7 @@ test("orders move stock only through the order actions, and the history is only 
   assert.match(cancel, /held\.map\(line => \(\{ productId: line\.productId, metal: line\.metal, available: restock \? line\.quantity : 0, committed: -line\.quantity \}\)\)/);
   assert.doesNotMatch(cancel, /paymentStatus/, "cancelling does not touch the payment");
 
-  assert.deepEqual(INVENTORY_EVENTS, ["Starting balance", "Opening stock", "Adjustment", "Order placed", "Order shipped", "Order cancelled, pieces put back", "Order cancelled, pieces not put back", "Product deleted"]);
+  assert.deepEqual(INVENTORY_EVENTS, ["Starting balance", "Opening stock", "Adjustment", "Order placed", "Order shipped", "Order cancelled, pieces put back", "Order cancelled, pieces not put back", "Product deleted", "Purchase order placed", "Purchase order changed", "Purchase order received", "Purchase order closed"]);
   assert.doesNotMatch(inventoryStore, /UPDATE inventory_log/i, "an entry is never edited");
   assert.equal(inventoryStore.split("DELETE FROM inventory_log").length - 1, 1, "only Reset demo data empties the history");
   assert.doesNotMatch(route.slice(route.indexOf("const entities = new Set"), route.indexOf("]);")), /inventory|history/i, "the generic route does not know the history as a resource");
@@ -1606,7 +1607,8 @@ test("orders move stock only through the order actions, and the history is only 
   for (const source of [historyRoute, read("src/app/api/admin/inventory/route.ts")]) {
     for (const handler of source.split("export async function ").slice(1)) assert.match(handler, /^(GET|POST)\(request: Request\) \{\s*(const session = await getAdminSession\(\);\s*if \(!session\)|if \(!await getAdminSession\(\)\)) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, "401 without a session, before anything is read");
   }
-  assert.match(text, /function ensureInventory\(db: Sqlite\) \{\s*if \(global\.__gemoireInventoryDb === db\) return;/);
+  // V2 since purchase orders: the marker was renamed so a running server adds the history's Incoming columns.
+  assert.match(text, /function ensureInventory\(db: Sqlite\) \{\s*if \(global\.__gemoireInventoryDbV2 === db\) return;/);
   assert.equal(text.split("ensureInventory(").length - 1, 3, "a server that was already running gets the table and the starting balances too");
   assert.match(text, /clearInventoryLog\(db\); seed\(db\); migrateStoredCurrencyToUsd\(db\); migrateProductJewelryTypes\(db\); startInventoryTracking\(db\);/, "Reset demo data writes the starting balances again, after the seed");
 });
@@ -1639,10 +1641,214 @@ test("the admin inventory screens: a typed CSV cell cannot run as a formula, and
   for (const value of ["=1+1", "+44 20", "-5 off", "@handle", "\tcell", "\rcell"]) assert.equal(csvSafeText(value), `'${value}`, JSON.stringify(value));
   for (const value of ["Aaria East-West Oval", "GM-AAR-002", "a=b", "", "18K Rose Gold", "staff@example.com"]) assert.equal(csvSafeText(value), value);
   const list = read("src/components/admin/inventory-screen.tsx");
-  assert.match(list, /visible\.map\(row => \[csvSafeText\(row\.productName\), csvSafeText\(row\.sku\), row\.metal, row\.status, row\.available, row\.committed, row\.onHand\]\)/, "numbers stay numbers, negative ones too");
-  assert.match(read("src/components/admin/inventory-history-screen.tsx"), /csvSafeText\(entry\.productName\), csvSafeText\(entry\.sku\), entry\.metal, entry\.event, entry\.reason \?\? "", csvSafeText\(entry\.note \?\? ""\), csvSafeText\(entry\.orderCode \?\? ""\), csvSafeText\(entry\.actor\), entry\.available\.change,/);
+  assert.match(list, /visible\.map\(row => \[csvSafeText\(row\.productName\), csvSafeText\(row\.sku\), row\.metal, row\.status, row\.available, row\.committed, row\.onHand, row\.incoming\]\)/, "numbers stay numbers, negative ones too");
+  assert.match(read("src/components/admin/inventory-history-screen.tsx"), /csvSafeText\(entry\.productName\), csvSafeText\(entry\.sku\), entry\.metal, entry\.event, entry\.reason \?\? "", csvSafeText\(entry\.note \?\? ""\), csvSafeText\(entry\.orderCode \?\? ""\), csvSafeText\(entry\.purchaseOrderNumber \?\? ""\), csvSafeText\(entry\.actor\), entry\.available\.change, entry\.available\.after, entry\.committed\.change, entry\.committed\.after, entry\.onHand\.change, entry\.onHand\.after, entry\.incoming\.change, entry\.incoming\.after\]/);
   assert.match(list, /const check = checkAdjustment\(request, row\);/, "the adjust control uses the same check as the server");
   assert.match(read("src/app/admin/page.tsx"), /count: resources\?\.inventory\.filter\(row => row\.status === "Low"\)\.length \?\? 0, href: "\/admin\/inventory\?status=low" \},\s*\{ label: "Out-of-stock items", count: resources\?\.inventory\.filter\(row => row\.status === "Out of stock"\)\.length \?\? 0, href: "\/admin\/inventory\?status=out" \}/, "the dashboard counts rows by the same status rule as the tabs");
+});
+
+// ---- Purchase orders (src/lib/purchase-orders.ts and src/lib/purchase-order-store.ts) ----
+const PO_CURRENCIES = purchasing.purchaseCurrencies(currencyOptions.map(option => option.code));
+const poLine = (overrides = {}) => ({ id: "l1", productId: "prod-002", metal: "18K Rose Gold", productName: "Aaria East-West Oval", sku: "GM-AAR-002", quantity: 4, cost: 120050, taxRate: 300, accepted: 0, rejected: 0, ...overrides });
+const kavyaLine = (overrides = {}) => poLine({ id: "l2", productId: "prod-kav", metal: "18K White Gold", productName: "Kavya Cushion Glow", sku: "GM-KAV-001", quantity: 2, cost: 85000, ...overrides });
+const poInput = (overrides = {}) => ({ supplierId: "supplier-1", currency: "INR", terms: "None", tags: [], adjustments: [], lines: [{ productId: "prod-002", metal: "18K Rose Gold", quantity: 4, cost: 120050, taxRate: 300 }], ...overrides });
+const lineInput = (line, patch = {}) => ({ id: line.id, productId: line.productId, metal: line.metal, quantity: line.quantity, cost: line.cost, taxRate: line.taxRate, ...patch });
+const poProducts = new Map([
+  ["prod-002", { id: "prod-002", name: "Aaria East-West Oval", sku: "GM-AAR-002", offered: ["18K Yellow Gold", "18K Rose Gold", "18K White Gold", "Platinum (950)"] }],
+  ["prod-kav", { id: "prod-kav", name: "Kavya Cushion Glow", sku: "GM-KAV-001", offered: ["18K White Gold", "18K Rose Gold"] }],
+]);
+const poFields = (overrides) => {
+  const read = purchasing.readPurchaseOrderInput(poInput(overrides));
+  assert.ok(read.ok, JSON.stringify(read));
+  return purchasing.purchaseOrderProblems(read.input, PO_CURRENCIES).map(problem => problem.field);
+};
+
+test("a purchase order's totals are whole hundredths, and each line's tax is rounded half up", () => {
+  assert.equal(purchasing.parseMoneyText("1,200.50"), 120050);
+  assert.equal(purchasing.parseMoneyText("1200.5"), 120050);
+  assert.equal(purchasing.parseMoneyText(" 850 "), 85000);
+  assert.equal(purchasing.parseMoneyText(""), null);
+  for (const text of ["1.001", "-1", "abc", "1.2.3", "1e3"]) assert.ok(Number.isNaN(purchasing.parseMoneyText(text)), text);
+  assert.equal(purchasing.moneyInputText(120050), "1200.50");
+  assert.equal(purchasing.percentText(250), "2.5");
+  assert.equal(purchasing.lineTax({ quantity: 3, cost: 33333, taxRate: 1800 }), 18000, "999.99 at 18% is 179.9982, so 180.00");
+  assert.equal(purchasing.lineTax({ quantity: 1, cost: 5, taxRate: 1000 }), 1, "0.05 at 10% is 0.005, so 0.01");
+  assert.equal(purchasing.lineTax({ quantity: 4, cost: 120050, taxRate: 300 }), 14406);
+  const po1 = { lines: [poLine(), kavyaLine()], adjustments: [{ type: "Shipping", amount: 4000 }] };
+  assert.deepEqual(purchasing.purchaseOrderTotals(po1), { items: 6, subtotal: 650200, taxes: 19506, added: 4000, discounts: 0, total: 673706 });
+  assert.equal(purchasing.formatPurchaseMoney(673706, "INR"), "₹6,737.06");
+  assert.equal(purchasing.purchaseOrderTotals({ ...po1, lines: [poLine(), kavyaLine({ quantity: 3 })] }).total, 761256, "₹7,612.56 after Kavya goes to 3");
+  assert.equal(purchasing.purchaseOrderTotals({ ...po1, adjustments: [{ type: "Shipping", amount: 4000 }, { type: "Discount", amount: 1000 }] }).total, 672706, "a discount is taken off");
+  assert.equal(purchasing.lineSubtotal({ quantity: 100000, cost: 1000000000 }), 1e14, "the largest line is still exact");
+  assert.equal(purchasing.lineTax({ quantity: 100000, cost: 1000000000, taxRate: 10000 }), 1e14);
+  assert.deepEqual(poFields({ adjustments: [{ type: "Discount", amount: 9999900 }] }), ["total"], "a total below 0 is refused");
+  assert.deepEqual(poFields({ adjustments: [{ type: "Discount", amount: 494606 }] }), [], "a discount of the whole 4,946.06 leaves a total of 0");
+  assert.deepEqual(poFields({ adjustments: [{ type: "Discount", amount: 494607 }] }), ["total"], "one hundredth more is below 0");
+});
+
+test("a purchase order's fields are checked at their limits", () => {
+  const line = (patch) => ({ lines: [{ productId: "prod-002", metal: "18K Rose Gold", quantity: 4, cost: 120050, taxRate: 300, ...patch }] });
+  assert.deepEqual(poFields({}), []);
+  for (const quantity of [1, 100000]) assert.deepEqual(poFields(line({ quantity })), [], `quantity ${quantity}`);
+  for (const quantity of [0, 100001, 1.5, -1]) assert.deepEqual(poFields(line({ quantity })), ["lines.0.quantity"], `quantity ${quantity}`);
+  for (const cost of [0, 1000000000]) assert.deepEqual(poFields(line({ cost })), [], `cost ${cost}`);
+  for (const cost of [0.1, -1, 1000000001]) assert.deepEqual(poFields(line({ cost })), ["lines.0.cost"], `cost ${cost}`);
+  assert.deepEqual(poFields(line({ taxRate: 10000 })), []);
+  assert.deepEqual(poFields(line({ taxRate: 10001 })), ["lines.0.taxRate"], "100.01% is refused");
+  assert.deepEqual(poFields(line({ supplierSku: "x".repeat(101) })), ["lines.0.supplierSku"]);
+  assert.deepEqual(poFields({ referenceNumber: "r".repeat(255) }), []);
+  assert.deepEqual(poFields({ referenceNumber: "r".repeat(256) }), ["referenceNumber"]);
+  assert.deepEqual(poFields({ referenceNumber: "two\nlines" }), ["referenceNumber"]);
+  assert.deepEqual(poFields({ noteToSupplier: `${"n".repeat(4990)}\nline two` }), [], "the note may have line breaks");
+  assert.deepEqual(poFields({ noteToSupplier: "n".repeat(5001) }), ["noteToSupplier"]);
+  assert.deepEqual(poFields({ deliverTo: "d".repeat(501) }), ["deliverTo"]);
+  assert.deepEqual(poFields({ tags: ["t".repeat(40)] }), []);
+  assert.deepEqual(poFields({ tags: ["t".repeat(41)] }), ["tags"]);
+  assert.deepEqual(poFields({ tags: Array.from({ length: 20 }, (_, index) => `tag ${index}`) }), []);
+  assert.deepEqual(poFields({ tags: Array.from({ length: 21 }, (_, index) => `tag ${index}`) }), ["tags"]);
+  assert.deepEqual(purchasing.readPurchaseOrderInput(poInput({ tags: ["Gold", " gold ", "Rush"] })).input.tags, ["Gold", "Rush"], "a tag is kept once, compared without case");
+  assert.deepEqual(poFields({ currency: "XYZ" }), ["currency"]);
+  assert.deepEqual(poFields({ currency: "INR" }), [], "INR is a purchase order currency");
+  assert.ok(!currencyOptions.some(option => option.code === "INR"), "and the storefront's list is left as it was");
+  assert.deepEqual(poFields({ terms: "Net 30" }), []);
+  assert.deepEqual(poFields({ terms: "Net 31" }), ["terms"]);
+  assert.deepEqual(poFields({ estimatedArrival: "2026-12-20" }), []);
+  for (const day of ["2026-02-30", "20-12-2026", "tomorrow"]) assert.deepEqual(poFields({ estimatedArrival: day }), ["estimatedArrival"], day);
+  const twice = { lines: [{ productId: "prod-002", metal: "18K Rose Gold", quantity: 1, cost: 0, taxRate: 0 }, { productId: "prod-002", metal: "18K Rose Gold", quantity: 2, cost: 0, taxRate: 0 }] };
+  assert.deepEqual(poFields(twice), ["lines.1.metal"], "one line per product and metal");
+  assert.deepEqual(poFields({ lines: Array.from({ length: 201 }, (_, index) => ({ productId: `p${index}`, metal: "18K Rose Gold", quantity: 1, cost: 0, taxRate: 0 })) }), ["lines"]);
+  assert.deepEqual(poFields({ adjustments: Array.from({ length: 21 }, () => ({ type: "Shipping", amount: 1 })) }), ["adjustments"]);
+  assert.deepEqual(poFields({ adjustments: [{ type: "Freight", amount: 1 }] }), ["adjustments.0.type"]);
+  assert.equal(purchasing.readPurchaseOrderInput(poInput(line({ quantity: "4" }))).ok, false, "a number sent as text is refused");
+  assert.equal(purchasing.readPurchaseOrderInput("nothing").ok, false);
+});
+
+test("a supplier needs a company that no other supplier has", () => {
+  assert.equal(purchasing.checkSupplier({ company: "  " }, []).problem.field, "company");
+  const mehta = purchasing.checkSupplier({ company: " Mehta Casting Works ", city: "Surat", email: "orders@mehta.example" }, []);
+  assert.ok(mehta.ok);
+  assert.deepEqual(mehta.supplier, { company: "Mehta Casting Works", city: "Surat", email: "orders@mehta.example" });
+  assert.equal(purchasing.checkSupplier({ company: "mehta casting works " }, [{ company: "Mehta Casting Works" }]).problem.field, "company", "compared without case and outer spaces");
+  assert.equal(purchasing.checkSupplier({ company: "Mehta", email: "orders@" }, []).problem.field, "email");
+  assert.equal(purchasing.checkSupplier({ company: "Mehta", phone: "call me" }, []).problem.field, "phone");
+  assert.ok(purchasing.checkSupplier({ company: "Mehta", phone: "+91 98765 43210" }, []).ok);
+  assert.equal(purchasing.checkSupplier({ company: "c".repeat(101) }, []).problem.field, "company");
+  assert.deepEqual(purchasing.supplierAddressLines({ address1: "12 Ring Road", city: "Surat", state: "Gujarat", postalCode: "395002", country: "India" }), ["12 Ring Road", "Surat, Gujarat, 395002", "India"]);
+});
+
+test("a draft is marked as ordered only with a supplier and lines of products that still offer their metal", () => {
+  const order = (patch) => ({ supplierId: "supplier-1", lines: [poLine(), kavyaLine()], ...patch });
+  assert.equal(purchasing.markOrderedProblem(order(), true, poProducts), null);
+  assert.equal(purchasing.markOrderedProblem(order({ supplierId: undefined }), false, poProducts).field, "supplierId");
+  assert.equal(purchasing.markOrderedProblem(order(), false, poProducts).field, "supplierId", "a supplier that no longer exists");
+  assert.equal(purchasing.markOrderedProblem(order({ lines: [] }), true, poProducts).field, "lines");
+  assert.match(purchasing.markOrderedProblem(order({ lines: [poLine({ productId: "gone", productName: "Gone Ring" })] }), true, poProducts).message, /Gone Ring was deleted/);
+  assert.match(purchasing.markOrderedProblem(order({ lines: [kavyaLine({ metal: "Platinum (950)" })] }), true, poProducts).message, /no longer offered in Platinum \(950\)/);
+});
+
+test("an ordered purchase order keeps what has arrived, and its edits change Incoming", () => {
+  let next = 0;
+  const newId = () => `new-${++next}`;
+  const stored = { status: "Partially received", lines: [poLine({ accepted: 3, rejected: 1 }), kavyaLine({ accepted: 1 })] };
+  const [aaria, kavya] = stored.lines;
+  const lowered = purchasing.applyLineEdit(stored, [lineInput(aaria, { quantity: 3 }), lineInput(kavya)], poProducts, newId);
+  assert.equal(lowered.ok, false);
+  assert.equal(lowered.problem.field, "lines.l1.quantity", "not below 4 accepted or rejected");
+  assert.ok(purchasing.applyLineEdit(stored, [lineInput(aaria, { quantity: 4 }), lineInput(kavya)], poProducts, newId).ok);
+  const removed = purchasing.applyLineEdit(stored, [lineInput(kavya)], poProducts, newId);
+  assert.equal(removed.ok, false);
+  assert.match(removed.problem.message, /cannot be removed/);
+  assert.equal(purchasing.applyLineEdit(stored, [lineInput(aaria), lineInput(kavya, { metal: "18K Rose Gold" })], poProducts, newId).ok, false, "a line's metal cannot change");
+  const raised = purchasing.applyLineEdit(stored, [lineInput(aaria), lineInput(kavya, { quantity: 3 })], poProducts, newId);
+  assert.deepEqual(raised.incoming, [{ productId: "prod-kav", metal: "18K White Gold", incoming: 1 }]);
+  assert.deepEqual(raised.lines.map(line => [line.id, line.quantity, line.accepted, line.rejected]), [["l1", 4, 3, 1], ["l2", 3, 1, 0]], "what arrived is kept from the stored lines");
+  const added = purchasing.applyLineEdit(stored, [lineInput(aaria), lineInput(kavya), { productId: "prod-002", metal: "Platinum (950)", quantity: 2, cost: 0, taxRate: 0 }], poProducts, newId);
+  assert.deepEqual(added.incoming, [{ productId: "prod-002", metal: "Platinum (950)", incoming: 2 }]);
+  assert.match(added.lines[2].id, /^new-/);
+  assert.equal(purchasing.applyLineEdit(stored, [lineInput(aaria), lineInput(kavya), { productId: "prod-kav", metal: "Platinum (950)", quantity: 1, cost: 0, taxRate: 0 }], poProducts, newId).ok, false, "a new line only in a metal the product offers");
+  const ordered = { status: "Ordered", lines: [poLine(), kavyaLine()] };
+  assert.deepEqual(purchasing.applyLineEdit(ordered, [lineInput(ordered.lines[0])], poProducts, newId).incoming, [{ productId: "prod-kav", metal: "18K White Gold", incoming: -2 }], "removing a line with nothing received takes it off Incoming");
+  assert.deepEqual(purchasing.applyLineEdit({ status: "Draft", lines: [poLine()] }, [], poProducts, newId), { ok: true, lines: [], incoming: [] }, "a draft holds no Incoming");
+  assert.equal(purchasing.statusAfterEdit([poLine()]), "Ordered");
+  assert.equal(purchasing.statusAfterEdit([poLine({ accepted: 1 })]), "Partially received");
+  assert.equal(purchasing.statusAfterEdit([poLine({ quantity: 4, accepted: 3, rejected: 1 })]), "Received");
+});
+
+test("a receive takes no more than is still to come, and decides the status", () => {
+  const order = { lines: [poLine(), kavyaLine()] };
+  const receive = (lines) => purchasing.checkReceive(order, { lines });
+  assert.equal(receive([{ lineId: "l1", accept: 3, reject: 2 }]).ok, false, "5 of 4");
+  for (const accept of [-1, 1.5, "2"]) assert.equal(receive([{ lineId: "l1", accept, reject: 0 }]).ok, false, String(accept));
+  assert.equal(receive([{ lineId: "l1", accept: 0, reject: 0 }]).problem.message, "Enter the pieces accepted or rejected for at least one line.");
+  assert.equal(receive([]).ok, false);
+  assert.equal(receive([{ lineId: "elsewhere", accept: 1, reject: 0 }]).ok, false);
+  assert.equal(receive([{ lineId: "l1", accept: 1, reject: 0 }, { lineId: "l1", accept: 1, reject: 0 }]).ok, false, "a line once");
+  assert.equal(purchasing.checkReceive(order, null).ok, false);
+  const ok = receive([{ lineId: "l1", accept: 3, reject: 1 }, { lineId: "l2", accept: 1, reject: 0 }]);
+  assert.deepEqual(ok.received.map(item => [item.line.id, item.accept, item.reject]), [["l1", 3, 1], ["l2", 1, 0]]);
+  assert.equal(purchasing.statusAfterReceive([poLine({ accepted: 3, rejected: 1 }), kavyaLine({ accepted: 1 })]), "Partially received");
+  assert.equal(purchasing.statusAfterReceive([poLine({ accepted: 3, rejected: 1 }), kavyaLine({ accepted: 2 })]), "Received");
+  assert.equal(purchasing.receiveNote(3, 1), "3 accepted, 1 rejected");
+  assert.deepEqual(purchasing.receivedCount({ lines: [poLine({ accepted: 3, rejected: 1 }), kavyaLine({ quantity: 3, accepted: 1 })] }), { accounted: 5, ordered: 7 }, "the list's \"5 of 7\"");
+});
+
+test("Incoming is what open purchase orders still have to come, per product and metal", () => {
+  const orders = [
+    { id: "a", number: 1, status: "Ordered", lines: [poLine({ accepted: 1, rejected: 1 })] },
+    { id: "b", number: 2, status: "Partially received", supplierId: "supplier-1", estimatedArrival: "2026-12-20", lines: [poLine({ quantity: 3 })] },
+    { id: "c", number: 3, status: "Draft", lines: [poLine({ quantity: 10 })] },
+    { id: "d", number: 4, status: "Received", lines: [poLine({ quantity: 5, accepted: 5 })] },
+    { id: "e", number: 5, status: "Closed", lines: [poLine({ quantity: 7, accepted: 1 })] },
+  ];
+  assert.deepEqual(purchasing.incomingByProduct(orders).get("prod-002"), { "18K Rose Gold": 5 });
+  assert.deepEqual(purchasing.incomingHolds(orders).get("prod-002::18K Rose Gold").map(hold => [hold.number, hold.quantity, hold.estimatedArrival ?? null]), [[2, 3, "2026-12-20"], [1, 2, null]], "newest first");
+  const rows = inventoryRows({ stock: 0, stockByMetal: { "18K Yellow Gold": 1 } }, ["18K Yellow Gold"], {}, { "18K Rose Gold": 2 });
+  assert.deepEqual(rows.map(row => [row.metal, row.offered, row.available, row.onHand, row.incoming, row.status]), [["18K Yellow Gold", true, 1, 1, 0, "Low"], ["18K Rose Gold", false, 0, 0, 2, "No longer offered"]], "a removed metal with pieces to come stays a row, and Incoming is not On hand");
+  assert.deepEqual(mergeStockChanges([{ productId: "p", metal: "18K Rose Gold", available: 0, committed: 0, incoming: 4 }, { productId: "p", metal: "18K Rose Gold", available: 3, committed: 0, incoming: -4 }]), [{ productId: "p", metal: "18K Rose Gold", available: 3, committed: 0, incoming: 0 }]);
+  for (const event of ["Purchase order placed", "Purchase order changed", "Purchase order received", "Purchase order closed"]) assert.ok(INVENTORY_EVENTS.includes(event), event);
+});
+
+test("each purchase order action is allowed only in the statuses that allow it", () => {
+  const table = {
+    edit: ["Draft", "Ordered", "Partially received"], editLines: ["Draft", "Ordered", "Partially received"], order: ["Draft"],
+    receive: ["Ordered", "Partially received"], close: ["Ordered", "Partially received"], delete: ["Draft"],
+    duplicate: purchasing.PURCHASE_ORDER_STATUSES, print: purchasing.PURCHASE_ORDER_STATUSES,
+  };
+  for (const [action, statuses] of Object.entries(table)) {
+    for (const status of purchasing.PURCHASE_ORDER_STATUSES) assert.equal(purchasing.canDo(status, action), statuses.includes(status), `${action} on ${status}`);
+  }
+  assert.equal(purchasing.statusRefusal({ number: 1, status: "Received" }, "receive"), "#PO1 has been received in full and cannot be received.");
+  assert.equal(purchasing.statusRefusal({ number: 1, status: "Ordered" }, "order"), "#PO1 has been ordered and cannot be marked as ordered again.");
+  assert.equal(purchasing.statusRefusal({ number: 1, status: "Ordered" }, "receive"), null);
+  const copy = purchasing.duplicateInput({ ...poInput(), id: "x", number: 1, status: "Closed", referenceNumber: "INV-9", carrier: "BlueDart", trackingNumber: "T1", estimatedArrival: "2026-12-20", deliverTo: "Studio", timeline: [{}], lines: [poLine({ accepted: 3, rejected: 1, supplierSku: "M-1" })] });
+  assert.deepEqual(copy.lines, [{ productId: "prod-002", metal: "18K Rose Gold", supplierSku: "M-1", quantity: 4, cost: 120050, taxRate: 300 }], "nothing received, no line ids");
+  assert.equal(copy.deliverTo, "Studio");
+  for (const left of ["referenceNumber", "carrier", "trackingNumber", "estimatedArrival", "timeline", "status", "number"]) assert.equal(copy[left], undefined, left);
+});
+
+test("purchase orders change stock only through the stock function, and only through their own routes", () => {
+  const route = read("src/app/api/admin/[resource]/route.ts");
+  assert.doesNotMatch(route.match(/const entities = new Set<EntityName>\(\[([\s\S]*?)\]\);/)[1], /supplier|purchase/i, "the generic route does not know suppliers or purchase orders");
+  assert.doesNotMatch(types.match(/export type EntityName = [^;]+;/)[0], /supplier|purchase/i);
+  assert.match(route, /try \{\s*adminRepository\.remove\(resource as EntityName, id, session\.email\);\s*\} catch/, "a refused delete answers with its reason");
+  assert.match(inventoryStore, /mergeStockChanges\(changes\)\.filter\(change => change\.available !== 0 \|\| change\.committed !== 0 \|\| \(change\.incoming \?\? 0\) !== 0\)/, "a change to Incoming alone is kept");
+  assert.match(inventoryStore, /incomingAfter: incoming\.get\(productId\)\?\.\[change\.metal\] \?\? 0/, "Incoming after is read back from the purchase orders");
+  assert.match(inventoryStore, /if \(!columns\.has\("incoming_change"\)\) db\.exec\("ALTER TABLE inventory_log ADD COLUMN incoming_change/, "a history table made before purchase orders gets the columns");
+  assert.match(repository, /const incomingProblem = kind === "products" \? productDeleteProblem\(db, id\) : null;\s*if \(incomingProblem\) throw new Error\(incomingProblem\);\s*if \(kind === "products"\) recordProductDeleted/, "a product with pieces to come is not deleted");
+  const store = read("src/lib/purchase-order-store.ts");
+  assert.match(store, /class Refused extends Error/);
+  assert.match(store, /return db\.transaction\(work\)\.immediate\(\);/, "a refusal rolls the whole action back");
+  assert.match(store, /if \(request\.seenUpdatedAt !== stored\.updatedAt\) return refuse\([^)]*409/, "a stale write is refused with 409");
+  assert.doesNotMatch(store, /stockByMetal|INSERT INTO inventory_log/, "stock and the history change only through changeStock");
+  for (const file of ["src/app/api/admin/suppliers/route.ts", "src/app/api/admin/purchase-orders/route.ts", "src/app/api/admin/purchase-orders/[id]/route.ts"]) {
+    for (const handler of read(file).split("export async function ").slice(1)) {
+      const session = handler.indexOf("getAdminSession()");
+      assert.ok(session >= 0, `${file}: every handler checks the session`);
+      const body = handler.indexOf("request.json(");
+      if (body >= 0) assert.ok(session < body, `${file}: the session is checked before the body is read`);
+    }
+  }
+  assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Inventory", href: "\/admin\/inventory", icon: "box" \}, \{ label: "Purchase orders", href: "\/admin\/purchase-orders"/);
 });
 
 test("an engraving takes up to 30 letters, numbers, spaces and simple punctuation, and is written the same way everywhere", () => {

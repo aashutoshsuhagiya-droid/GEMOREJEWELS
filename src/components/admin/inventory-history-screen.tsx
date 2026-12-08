@@ -42,10 +42,11 @@ function Quantity({ value }: { value: QuantityChange }) {
   return <span className="whitespace-nowrap tabular-nums"><strong className="text-sm font-semibold text-[#253e2b]">{value.after.toLocaleString("en-US")}</strong>{value.change !== 0 ? <span className={`ml-1 text-[11px] ${value.change > 0 ? "text-[#236339]" : "text-[#b42318]"}`}>({signed(value.change)})</span> : null}</span>;
 }
 
-function What({ entry }: { entry: Pick<InventoryLogEntry, "event" | "reason" | "note" | "orderCode"> }) {
+function What({ entry }: { entry: Pick<InventoryLogEntry, "event" | "reason" | "note" | "orderCode" | "purchaseOrderId" | "purchaseOrderNumber"> }) {
   return <span className="block min-w-0">
     <strong className="block text-xs font-medium text-[#253e2b]">{entry.event}{entry.reason ? `: ${entry.reason}` : ""}</strong>
     {entry.orderCode ? <span className="block font-mono text-[11px] text-[#5f5a55]">{entry.orderCode}</span> : null}
+    {entry.purchaseOrderNumber ? entry.purchaseOrderId ? <Link href={`/admin/purchase-orders/${entry.purchaseOrderId}`} className="block text-[11px] font-medium text-[#236339] underline underline-offset-2">{entry.purchaseOrderNumber}</Link> : <span className="block text-[11px] text-[#5f5a55]">{entry.purchaseOrderNumber}</span> : null}
     {entry.note ? <span className="block break-words text-[11px] text-[#5f5a55]">{entry.note}</span> : null}
   </span>;
 }
@@ -100,8 +101,8 @@ export function InventoryHistoryScreen({ initialProductId = "", initialMetal = "
       if (!response.ok) throw new Error();
       const all = (await response.json() as HistoryAnswer).entries;
       downloadAdminCsv("gemoire-inventory-history.csv",
-        ["Date", "Product", "SKU", "Metal", "What happened", "Reason", "Note", "Order", "Who", "Available change", "Available after", "Committed change", "Committed after", "On hand change", "On hand after"],
-        all.map(entry => [csvTime(entry.at), csvSafeText(entry.productName), csvSafeText(entry.sku), entry.metal, entry.event, entry.reason ?? "", csvSafeText(entry.note ?? ""), csvSafeText(entry.orderCode ?? ""), csvSafeText(entry.actor), entry.available.change, entry.available.after, entry.committed.change, entry.committed.after, entry.onHand.change, entry.onHand.after]));
+        ["Date", "Product", "SKU", "Metal", "What happened", "Reason", "Note", "Order", "Purchase order", "Who", "Available change", "Available after", "Committed change", "Committed after", "On hand change", "On hand after", "Incoming change", "Incoming after"],
+        all.map(entry => [csvTime(entry.at), csvSafeText(entry.productName), csvSafeText(entry.sku), entry.metal, entry.event, entry.reason ?? "", csvSafeText(entry.note ?? ""), csvSafeText(entry.orderCode ?? ""), csvSafeText(entry.purchaseOrderNumber ?? ""), csvSafeText(entry.actor), entry.available.change, entry.available.after, entry.committed.change, entry.committed.after, entry.onHand.change, entry.onHand.after, entry.incoming.change, entry.incoming.after]));
       notify(`${all.length} history ${all.length === 1 ? "entry" : "entries"} exported as CSV.`);
     } catch {
       notify("The history could not be exported. Try again.", "error");
@@ -117,11 +118,12 @@ export function InventoryHistoryScreen({ initialProductId = "", initialMetal = "
     { id: "available", label: "Available", className: "text-right", render: entry => <Quantity value={entry.available}/> },
     { id: "committed", label: "Committed", className: "text-right", render: entry => <Quantity value={entry.committed}/> },
     { id: "onHand", label: "On hand", className: "text-right", render: entry => <Quantity value={entry.onHand}/> },
+    { id: "incoming", label: "Incoming", className: "text-right", render: entry => <Quantity value={entry.incoming}/> },
   ];
   const empty = <EmptyAdminState title="No entries found" body={filtered ? "Clear a filter to see more of the history." : "Changes to stock will be listed here."}/>;
 
   return <section className="mx-auto max-w-[1440px]">
-    <PageHeading eyebrow="Catalog" title="Inventory history" description="Every change to stock, newest first. Each quantity is shown as it was after the change, with the change in brackets. Entries cannot be edited: correct a mistake with a new adjustment." action={<div className="flex flex-wrap gap-2"><Link href="/admin/inventory" className={smallButton}>Back to inventory</Link><button type="button" onClick={() => void exportCsv()} disabled={exporting || !total} className={`${smallButton} text-[#236339]`}>{exporting ? "Exporting…" : "Export CSV"}</button></div>}/>
+    <PageHeading eyebrow="Catalog" title="Inventory history" description="Every change to stock and to what is Incoming from suppliers, newest first. Each quantity is shown as it was after the change, with the change in brackets. Entries cannot be edited: correct a mistake with a new adjustment." action={<div className="flex flex-wrap gap-2"><Link href="/admin/inventory" className={smallButton}>Back to inventory</Link><button type="button" onClick={() => void exportCsv()} disabled={exporting || !total} className={`${smallButton} text-[#236339]`}>{exporting ? "Exporting…" : "Export CSV"}</button></div>}/>
     <div className="mb-4 grid gap-3 rounded-md border border-[#e3e0dc] bg-white p-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto_auto_auto] xl:items-end">
       <label className="min-w-0 text-xs font-medium text-[#253e2b]">Product<select value={filters.productId} onChange={(event) => change({ productId: event.target.value })} className={selectClass}><option value="">All products</option>{products.map(product => <option key={product.id} value={product.id}>{product.name}</option>)}</select></label>
       <label className="min-w-0 text-xs font-medium text-[#253e2b]">Metal<select value={filters.metal} onChange={(event) => change({ metal: event.target.value })} className={selectClass}><option value="">All metals</option>{metalOptions.map(option => <option key={option.name} value={option.name}>{option.name}</option>)}</select></label>
@@ -138,7 +140,7 @@ export function InventoryHistoryScreen({ initialProductId = "", initialMetal = "
         <p className="mb-2 mt-0.5 text-[11px] text-[#737373]">{entry.metal}</p>
         <What entry={entry}/>
         <p className="mb-0 mt-1 break-all text-[11px] text-[#737373]">By {entry.actor}</p>
-        <dl className="mt-3 grid grid-cols-3 gap-2 text-center">{([["Available", entry.available], ["Committed", entry.committed], ["On hand", entry.onHand]] as const).map(([label, value]) => <div key={label} className="rounded bg-[#faf6ef] px-1 py-2"><dt className="text-[10px] uppercase tracking-[0.08em] text-[#737373]">{label}</dt><dd className="mt-1"><Quantity value={value}/></dd></div>)}</dl>
+        <dl className="mt-3 grid grid-cols-2 gap-2 text-center min-[400px]:grid-cols-4">{([["Available", entry.available], ["Committed", entry.committed], ["On hand", entry.onHand], ["Incoming", entry.incoming]] as const).map(([label, value]) => <div key={label} className="rounded bg-[#faf6ef] px-1 py-2"><dt className="text-[10px] uppercase tracking-[0.08em] text-[#737373]">{label}</dt><dd className="mt-1"><Quantity value={value}/></dd></div>)}</dl>
       </li>) : <li className="rounded-md border border-[#e3e0dc] bg-white">{empty}</li>}</ul>
       <AdminPagination page={Math.min(page, totalPages)} totalPages={totalPages} onPageChange={setPage} total={total} pageSize={pageSize} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}/>
     </div>}
