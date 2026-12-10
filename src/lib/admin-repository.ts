@@ -6,7 +6,7 @@ import path from "node:path";
 import type {
   AdminProduct, Booking, Collection, CraftStage, CreditNote, Customer, Discount, EntityMap, EntityName, Faq, InstagramItem,
   Invoice, InvoiceBillingSnapshot, Order, OrderStatus, PaymentStatus, QuizOutcome, QuizQuestion, RedirectRule, Review, SeoAnalytics, SeoPage, SeoSite,
-  StoreSettings, Subscriber, BlogPost
+  StorePreferences, StoreSettings, Subscriber, BlogPost
 } from "@/shared/admin-types";
 import { siteUrl } from "@/shared/site-config";
 import { sqliteDatabasePath } from "@/lib/sqlite-storage";
@@ -43,7 +43,7 @@ const imagePool = [
 const firstNames = ["Maya", "Elliot", "Priya", "Olivia", "Amir", "Sofia", "Arjun", "Zoe", "Noah", "Isla"];
 const lastNames = ["Rao", "Bennett", "Patel", "Nguyen", "Morgan", "Kim", "Wilson", "Singh"];
 const settingsSeed: StoreSettings = {
-  id: "settings", storeName: "GEMOIREJEWELSLLP", currencyPair: "USD + local currencies", baseCurrency: "USD", locale: "en-US", timezone: "Australia/Sydney", freeShippingThreshold: 26,
+  id: "settings", storeName: "GEMOIREJEWELSLLP", storefrontPassword: "", currencyPair: "USD + local currencies", baseCurrency: "USD", locale: "en-US", timezone: "Australia/Sydney", freeShippingThreshold: 26,
   shippingZones: [
     { id: "australia", name: "Australia", rates: [{ id: "express", name: "Express", cost: 0, minDays: 1, maxDays: 3 }, { id: "standard", name: "Standard", cost: 10, minDays: 3, maxDays: 7 }] },
     { id: "international", name: "International", rates: [{ id: "express", name: "Express", cost: 42, minDays: 4, maxDays: 8 }, { id: "standard", name: "Standard", cost: 23, minDays: 8, maxDays: 14 }] }
@@ -55,7 +55,17 @@ const settingsSeed: StoreSettings = {
   instagramConnected: false,
   igi: { issuer: "International Gemological Institute", certificateUrl: "https://www.igi.org/verify-your-report" },
   billing: { prefix: "INV-GM-", gstin: "06ABCDE1234F1Z5", cin: "U74999MH2026PLC000001", gstRate: 18, splitGst: true, ringHsn: "7113", earringHsn: "7113", braceletHsn: "7113", autoEmail: true, footer: "Crafting begins on the date shared in your tracker." },
-  welcomeOffer: WELCOME_OFFER_DEFAULTS
+  welcomeOffer: WELCOME_OFFER_DEFAULTS,
+  preferences: {
+    privateMode: false,
+    restrictB2B: false,
+    socialSharingImage: imagePool[0],
+    homePageTitle: "Fine lab-grown diamond jewellery",
+    metaDescription: "A diamond cut to make a lifetime moment feel effortless.",
+    automaticHreflang: true,
+    trustedDomains: [],
+    crawlerSignatures: []
+  }
 };
 function invoiceBillingSnapshot(settings: StoreSettings): InvoiceBillingSnapshot {
   return {
@@ -366,9 +376,27 @@ function siteImageOverrides(): SiteImageOverrides {
   try { const stored = JSON.parse(row.json) as unknown; return stored && typeof stored === "object" && !Array.isArray(stored) ? stored as SiteImageOverrides : {}; } catch { return {}; }
 }
 
+function normalizePreferences(value: Partial<StorePreferences> | undefined, fallback: StorePreferences): StorePreferences {
+  const trustedDomains = Array.isArray(value?.trustedDomains)
+    ? value.trustedDomains.map(item => String(item).trim().toLowerCase()).filter(item => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(item)).slice(0, 50)
+    : fallback.trustedDomains;
+  const crawlerSignatures = Array.isArray(value?.crawlerSignatures)
+    ? value.crawlerSignatures.filter(item => item && typeof item === "object").map(item => ({ id: String(item.id), name: String(item.name || "Crawler signature"), token: String(item.token), createdAt: String(item.createdAt) })).filter(item => item.id && item.token && item.createdAt).slice(0, 25)
+    : fallback.crawlerSignatures;
+  return {
+    ...fallback,
+    ...value,
+    socialSharingImage: typeof value?.socialSharingImage === "string" ? value.socialSharingImage.trim() : fallback.socialSharingImage,
+    homePageTitle: typeof value?.homePageTitle === "string" ? value.homePageTitle.trim().slice(0, 70) : fallback.homePageTitle,
+    metaDescription: typeof value?.metaDescription === "string" ? value.metaDescription.trim().slice(0, 320) : fallback.metaDescription,
+    trustedDomains,
+    crawlerSignatures
+  };
+}
+
 function currentSettings(): StoreSettings {
   const stored = getMeta<Partial<StoreSettings> & Pick<StoreSettings, "id" | "billing">>("settings");
-  return { ...settingsSeed, ...stored, billing: { ...settingsSeed.billing, ...stored.billing }, bankDetails: { ...settingsSeed.bankDetails, ...stored.bankDetails }, igi: { ...settingsSeed.igi, ...stored.igi }, welcomeOffer: normalizeWelcomeOffer(stored.welcomeOffer, settingsSeed.welcomeOffer), shippingZones: stored.shippingZones?.length ? stored.shippingZones : settingsSeed.shippingZones };
+  return { ...settingsSeed, ...stored, billing: { ...settingsSeed.billing, ...stored.billing }, bankDetails: { ...settingsSeed.bankDetails, ...stored.bankDetails }, igi: { ...settingsSeed.igi, ...stored.igi }, welcomeOffer: normalizeWelcomeOffer(stored.welcomeOffer, settingsSeed.welcomeOffer), preferences: normalizePreferences(stored.preferences, settingsSeed.preferences), shippingZones: stored.shippingZones?.length ? stored.shippingZones : settingsSeed.shippingZones };
 }
 
 function synchronizeProductReviewSummary(productId: string) {
@@ -730,7 +758,8 @@ export const adminRepository = {
   listCustomers() { return entityList("customers").sort((a, b) => b.totalSpent - a.totalSpent); },
   listInvoices() { return entityList("invoices").sort((a, b) => b.issuedAt.localeCompare(a.issuedAt)); },
   getSettings() { return currentSettings(); },
-  updateSettings(patch: Partial<StoreSettings>) { const current = currentSettings(); return setMeta("settings", { ...current, ...patch, billing: patch.billing ? { ...current.billing, ...patch.billing } : current.billing, bankDetails: patch.bankDetails ? { ...current.bankDetails, ...patch.bankDetails } : current.bankDetails, igi: patch.igi ? { ...current.igi, ...patch.igi } : current.igi, welcomeOffer: patch.welcomeOffer ? normalizeWelcomeOffer(patch.welcomeOffer, current.welcomeOffer) : current.welcomeOffer }); },
+  updateSettings(patch: Partial<StoreSettings>) { const current = currentSettings(); return setMeta("settings", { ...current, ...patch, billing: patch.billing ? { ...current.billing, ...patch.billing } : current.billing, bankDetails: patch.bankDetails ? { ...current.bankDetails, ...patch.bankDetails } : current.bankDetails, igi: patch.igi ? { ...current.igi, ...patch.igi } : current.igi, welcomeOffer: patch.welcomeOffer ? normalizeWelcomeOffer(patch.welcomeOffer, current.welcomeOffer) : current.welcomeOffer, preferences: patch.preferences ? normalizePreferences({ ...current.preferences, ...patch.preferences }, current.preferences) : current.preferences }); },
+  createCrawlerSignature() { const current = currentSettings(); const signature = { id: `crawler-${crypto.randomUUID()}`, name: "Crawler signature", token: `gemoire_${crypto.randomUUID().replaceAll("-", "")}`, createdAt: new Date().toISOString() }; return setMeta("settings", { ...current, preferences: { ...current.preferences, crawlerSignatures: [signature, ...current.preferences.crawlerSignatures] } }); },
   // The welcome offer popup: its settings, the discount it gives, whether it shows on the storefront, and if not, why.
   getWelcomeOffer() { const settings = currentSettings().welcomeOffer; return { settings, ...welcomeOfferState(settings, entityList("discounts")) }; },
   getSeoSite() { return getMeta<SeoSite>("seo-site"); },

@@ -125,6 +125,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
       if (!Array.isArray(body.ids) || body.ids.some(id => typeof id !== "string")) return NextResponse.json({ error: "Invalid admin mutation" }, { status: 400 });
       return NextResponse.json(adminRepository.setCollectionMenuOrder(body.ids as string[]));
     }
+    if (resource === "settings" && body.action === "create-crawler-signature") {
+      return NextResponse.json(adminRepository.createCrawlerSignature());
+    }
     if (body.action === "mark-paid" && body.id) return NextResponse.json(adminRepository.markOrderPaid(body.id));
     if (body.action === "mark-shipped" && body.id) return NextResponse.json(adminRepository.markShipped(body.id, session.email));
     // Cancel order: the pieces go back into stock unless the admin unticked the box.

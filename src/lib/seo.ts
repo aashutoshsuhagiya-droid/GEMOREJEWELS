@@ -9,16 +9,18 @@ type JsonLdNode = Record<string, unknown>;
 export function metadataForPath(pathname: string, fallbackTitle: string, fallbackDescription: string): Metadata {
   const page = adminRepository.findSeoPage(pathname);
   const site = adminRepository.getSeoSite();
-  const pageTitle = page?.title || fallbackTitle;
+  const preferences = adminRepository.getSettings().preferences;
+  const pageTitle = pathname === "/" && preferences.homePageTitle ? preferences.homePageTitle : page?.title || fallbackTitle;
   const title = site.titleTemplate.includes("{page}") ? site.titleTemplate.replaceAll("{page}", pageTitle) : site.titleTemplate || pageTitle;
-  const description = page?.description || fallbackDescription || site.defaultOg.description;
-  const socialDescription = page?.description || site.defaultOg.description || description;
-  const image = page?.ogImage || site.defaultOg.image;
+  const description = pathname === "/" && preferences.metaDescription ? preferences.metaDescription : page?.description || fallbackDescription || site.defaultOg.description;
+  const socialDescription = description || site.defaultOg.description;
+  const image = pathname === "/" && preferences.socialSharingImage ? preferences.socialSharingImage : page?.ogImage || site.defaultOg.image;
+  const canonical = normalizeSiteCanonical(page?.canonical, pathname);
 
   return {
     title,
     description,
-    alternates: { canonical: normalizeSiteCanonical(page?.canonical, pathname) },
+    alternates: preferences.automaticHreflang ? { canonical, languages: { "en-AU": canonical, "en-US": canonical, "x-default": canonical } } : { canonical },
     openGraph: {
       title: String(title),
       description: socialDescription,
@@ -60,10 +62,11 @@ export function jsonLdForPath(
 ) {
   const site = adminRepository.getSeoSite();
   const page = adminRepository.findSeoPage(pathname);
+  const preferences = adminRepository.getSettings().preferences;
   const nodes: JsonLdNode[] = [];
 
   if (!product && page?.jsonLdType === "WebSite" && pathname === "/") {
-    nodes.push({ "@type": "WebSite", name: site.defaultOg.siteName, url: siteUrl("/"), description: page.description || site.defaultOg.description });
+    nodes.push({ "@type": "WebSite", name: site.defaultOg.siteName, url: siteUrl("/"), description: preferences.metaDescription || page.description || site.defaultOg.description });
   }
 
   if (!product && page?.jsonLdType === "Event") {
