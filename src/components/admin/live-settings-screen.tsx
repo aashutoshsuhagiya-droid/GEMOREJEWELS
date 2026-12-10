@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ShippingRate, StoreSettings } from "@/shared/admin-types";
+import { StorePreferencesScreen } from "./store-preferences-screen";
 import { useAdminToast } from "./toast";
 import { useDialogFocus } from "./use-dialog-focus";
 
@@ -83,6 +84,7 @@ export function LiveSettingsScreen() {
 
   const billing = settings.billing;
   return <section className="mx-auto max-w-[1080px] p-5 md:p-7">
+    <StorePreferencesScreen settings={settings} saving={saving} savedAt={savedAt} onChange={setSettings} onSave={persist}/>
     <p className="text-[10px] font-semibold uppercase tracking-[.18em] text-[#737373]">System</p><h1 className="mt-1 font-serif text-3xl text-[#253e2b]">Settings</h1><p className="mt-1 text-sm text-[#737373]">Controls that write directly to shared storefront, checkout, integration and billing data.</p>
     <div className="mt-6 grid gap-5">
       <SettingsCard title="General"><div className="grid gap-4 md:grid-cols-2"><Field label="Store name" value={settings.storeName} onChange={storeName => setSettings({ ...settings, storeName })}/><Field label="Currency pair" value={settings.currencyPair} onChange={currencyPair => setSettings({ ...settings, currencyPair })}/><Field label="Locale" value={settings.locale} onChange={locale => setSettings({ ...settings, locale })}/><Field label="Timezone" value={settings.timezone} onChange={timezone => setSettings({ ...settings, timezone })}/></div></SettingsCard>

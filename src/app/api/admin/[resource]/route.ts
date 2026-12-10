@@ -160,6 +160,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
     if ((resource === "settings" || body.action === "reset") && session.role !== "Admin") {
       return NextResponse.json({ error: "Admin role required" }, { status: 403 });
     }
+    if (resource === "settings" && body.action === "create-crawler-signature") {
+      return NextResponse.json(adminRepository.createCrawlerSignature());
+    }
     if (body.action === "mark-paid" && body.id) return NextResponse.json(adminRepository.markOrderPaid(body.id));
     if (body.action === "mark-shipped" && body.id) return NextResponse.json(adminRepository.markShipped(body.id));
     if (body.action === "refund" && body.id) return NextResponse.json(adminRepository.refundInvoice(body.id));

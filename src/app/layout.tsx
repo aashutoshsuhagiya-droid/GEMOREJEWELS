@@ -11,6 +11,9 @@ import { adminRepository } from "@/lib/admin-repository";
 import { WelcomeOffer } from "@/components/marketing/welcome-offer";
 import { siteImage } from "@/lib/site-image-store";
 import { welcomeOfferConfig } from "@/lib/welcome-offer";
+import { headers } from "next/headers";
+import { hasPrivateStorefrontAccess } from "@/lib/private-storefront-access";
+import { PrivateStorefrontGate } from "@/components/marketing/private-storefront-gate";
 
 const editorial = localFont({
   src: "./fonts/cormorant-garamond-latin-variable.woff2",
@@ -36,7 +39,9 @@ const ui = localFont({
 export const dynamic = "force-dynamic";
 export function generateMetadata(): Metadata { return metadataForPath("/", "Fine lab-grown diamond jewellery", "Fine lab-grown diamond jewellery, considered for a lifetime."); }
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const requestPath = (await headers()).get("x-gemoire-pathname") ?? "";
+  const settings = adminRepository.getSettings();
   const collectionRecords = adminRepository.list("collections").sort((a, b) => a.homepageOrder - b.homepageOrder);
   const collections = collectionRecords.map(({ id, name, slug }) => ({ id, name, slug }));
   const products = adminRepository.listProducts().filter(product => product.status === "active");
@@ -48,5 +53,6 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   const welcome = adminRepository.getWelcomeOffer();
   const welcomeOffer = welcome.live && welcome.discount ? welcomeOfferConfig(welcome.settings, welcome.discount) : null;
   const welcomePicture = siteImage("welcome.picture").src;
-  return <html lang="en" className={`${editorial.variable} ${ui.variable}`}><body><a href="#top" className="skip-link">Skip to main content</a><CurrencyProvider><CartProvider><Header collections={collections} featured={featured}/>{children}<Footer /><WelcomeOffer config={welcomeOffer} picture={welcomePicture}/></CartProvider></CurrencyProvider></body></html>;
+  const privateStore = Boolean(requestPath && !requestPath.startsWith("/admin") && !requestPath.startsWith("/login") && settings.preferences.privateMode && settings.storefrontPassword && !(await hasPrivateStorefrontAccess(settings.storefrontPassword)));
+  return <html lang="en" className={`${editorial.variable} ${ui.variable}`}><body>{privateStore ? <PrivateStorefrontGate storeName={settings.storeName}/> : <><a href="#top" className="skip-link">Skip to main content</a><CurrencyProvider><CartProvider><Header collections={collections} featured={featured}/>{children}<Footer /><WelcomeOffer config={welcomeOffer} picture={welcomePicture}/></CartProvider></CurrencyProvider></>}</body></html>;
 }

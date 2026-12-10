@@ -62,9 +62,21 @@ export type WelcomeOfferSettings = {
   askPhone: boolean;
   showAgainDays: number;   // a whole number from 1 to 90
 };
+export type CrawlerSignature = { id: string; name: string; token: string; createdAt: string };
+export type StorePreferences = {
+  privateMode: boolean;
+  restrictB2B: boolean;
+  socialSharingImage: string;
+  homePageTitle: string;
+  metaDescription: string;
+  automaticHreflang: boolean;
+  trustedDomains: string[];
+  crawlerSignatures: CrawlerSignature[];
+};
 export type StoreSettings = {
   id: "settings";
   storeName: string;
+  storefrontPassword?: string;
   currencyPair: string;
   baseCurrency?: "USD";
   locale: string;
@@ -80,6 +92,7 @@ export type StoreSettings = {
   quizPublished: boolean;
   instagramHandle: string;
   welcomeOffer: WelcomeOfferSettings;
+  preferences: StorePreferences;
 };
 export type EntityName = "products" | "orders" | "customers" | "invoices" | "creditNotes" | "collections" | "discounts" | "subscribers" | "instagram" | "seoPages" | "redirects" | "faqs" | "reviews" | "blog" | "bookings" | "craft" | "quizQuestions" | "quizOutcomes";
 export type EntityMap = { products: AdminProduct; orders: Order; customers: Customer; invoices: Invoice; creditNotes: CreditNote; collections: Collection; discounts: Discount; subscribers: Subscriber; instagram: InstagramItem; seoPages: SeoPage; redirects: RedirectRule; faqs: Faq; reviews: Review; blog: BlogPost; bookings: Booking; craft: CraftStage; quizQuestions: QuizQuestion; quizOutcomes: QuizOutcome };

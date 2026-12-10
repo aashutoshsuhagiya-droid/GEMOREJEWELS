@@ -14,7 +14,7 @@ export const adminNavGroups: AdminNavGroup[] = [
   { label: "Marketing", items: [{ label: "Discounts", href: "/admin/discounts", icon: "tag" }, { label: "Newsletter", href: "/admin/newsletter", icon: "mail" }, { label: "Welcome offer", href: "/admin/welcome-offer", icon: "spark" }, { label: "Instagram feed", href: "/admin/instagram", icon: "image" }, { label: "SEO & Analytics", href: "/admin/seo", icon: "chart" }] },
   { label: "Content", items: [{ label: "Site images", href: "/admin/site-images", icon: "image" }, { label: "FAQs", href: "/admin/faqs", icon: "help" }, { label: "Blog", href: "/admin/blog", icon: "pen" }, { label: "Review responses", href: "/admin/reviews", icon: "star" }] },
   { label: "Gemoire extras", items: [{ label: "Craft Tracker", href: "/admin/craft-tracker", icon: "spark" }, { label: "Quiz Builder", href: "/admin/quiz-builder", icon: "quiz" }, { label: "Showroom bookings", href: "/admin/bookings", icon: "calendar" }] },
-  { label: "System", items: [{ label: "Reports", href: "/admin/reports", icon: "report" }, { label: "Settings", href: "/admin/settings", icon: "settings" }] }
+  { label: "System", items: [{ label: "Reports", href: "/admin/reports", icon: "report" }, { label: "Preferences", href: "/admin/settings", icon: "settings" }] }
 ];
 
 export function AdminSidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
