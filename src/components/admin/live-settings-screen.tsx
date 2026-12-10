@@ -7,7 +7,7 @@ import { StorePreferencesScreen } from "./store-preferences-screen";
 import { useAdminToast } from "./toast";
 import { useDialogFocus } from "./use-dialog-focus";
 
-const resources = ["products", "orders", "customers", "invoices", "creditNotes", "collections", "discounts", "subscribers", "instagram", "seoPages", "redirects", "faqs", "reviews", "blog", "bookings", "craft", "quizQuestions", "quizOutcomes", "menus"];
+const resources = ["products", "orders", "customers", "invoices", "creditNotes", "collections", "discounts", "subscribers", "instagram", "seoPages", "redirects", "faqs", "reviews", "blog", "bookings", "craft", "quizQuestions", "quizOutcomes", "menus", "metaobjects"];
 
 export function LiveSettingsScreen() {
   const { notify } = useAdminToast();

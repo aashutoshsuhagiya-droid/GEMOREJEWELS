@@ -17,6 +17,7 @@ import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
 import { LOW_STOCK_DEFAULT, openingStockError, stockSettingsError } from "@/lib/inventory";
 import { ProductInventoryBlock } from "./product-inventory-block";
 import { Card, CharactersUsed, Switch, chipClass, hintText, inputClass, labelText, quietButton } from "./product-editor-ui";
+import { ProductMetaobjectsCard } from "./metaobjects/product-metaobjects-card";
 import { useLeaveGuard } from "./purchase-orders/purchase-ui";
 import { useAdminToast } from "./toast";
 
@@ -136,6 +137,8 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const [dragOver, setDragOver] = useState(false);
   const [description, setDescription] = useState(initial?.description ?? "");
   const [details, setDetails] = useState(initial?.details ?? "");
+  // The entries of Admin → Metaobjects this product has, by list (the Product details card).
+  const [metaobjects, setMetaobjects] = useState<Record<string, string[]>>(initial?.metaobjects ?? {});
   const [setting, setSetting] = useState(initial?.setting ?? "Solitaire");
   const [jewelryType, setJewelryType] = useState<AdminProduct["jewelryType"]>(initial?.jewelryType ?? "ring");
   const [shape, setShape] = useState(initial?.shape ?? "Oval");
@@ -246,7 +249,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   }), [badges, carat, clarity, color, description, details, hoverImage, igeCertNo, images, initial, jewelryType, metal, metalAmounts, name, priceUsd, primaryCollection, primaryImage, setting, shape, slug]);
 
   // Unsaved changes: everything the form would send, compared with what it held once the page had loaded.
-  const fingerprint = JSON.stringify([name, slug, status, selectedCollectionIds, priceUsd, cost, openingStock, continueSelling, lowStockAt, igeCertNo, images, hoverImage, description, details, setting, jewelryType, shape, carat, clarity, color, metal, metalAmounts, sizesOn, sizePrices, badges, readyToShip, featured, metaTitle, metaDescription, ogImage, jsonLd]);
+  const fingerprint = JSON.stringify([metaobjects, name, slug, status, selectedCollectionIds, priceUsd, cost, openingStock, continueSelling, lowStockAt, igeCertNo, images, hoverImage, description, details, setting, jewelryType, shape, carat, clarity, color, metal, metalAmounts, sizesOn, sizePrices, badges, readyToShip, featured, metaTitle, metaDescription, ogImage, jsonLd]);
   useEffect(() => { if (!collectionsLoading && baseline === null) setBaseline(fingerprint); }, [baseline, collectionsLoading, fingerprint]);
   const dirty = baseline !== null && baseline !== fingerprint;
   useLeaveGuard(dirty && !leaving, "Leave this product? Your changes have not been saved.");
@@ -431,6 +434,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
         badges,
         description,
         details,
+        metaobjects,
         seoTitle: metaTitle.trim() || name.trim(),
         seoDescription: metaDescription,
         ogImage: normalizedOgImage,
@@ -598,6 +602,8 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
               <label className={labelText}>IGI certificate number<input value={igeCertNo} onChange={(event) => setIgeCertNo(event.target.value)} className={inputClass} /></label>
             </div>
           </Card>
+
+          <ProductMetaobjectsCard value={metaobjects} onChange={setMetaobjects}/>
 
           <Card id="seo" title="Search engine listing">
             {seoTitle || metaDescription ? <div className="rounded-lg bg-[#fbfaf8] p-3" data-seo-preview>

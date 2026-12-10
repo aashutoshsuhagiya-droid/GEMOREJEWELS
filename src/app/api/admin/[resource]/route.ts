@@ -8,6 +8,8 @@ import { orderWriteError } from "@/lib/inventory";
 import { discountIsUsable, normalizeWelcomeOffer, welcomePrize } from "@/lib/welcome-offer";
 import { readSeoInput } from "@/lib/collection-rules";
 import { normalizeRedirect } from "@/lib/redirect-rules";
+import { cleanProductMetaobjects } from "@/lib/metaobjects";
+import { listDefinitions, listEntries } from "@/lib/metaobject-store";
 import type { EntityName } from "@/shared/admin-types";
 
 const entities = new Set<EntityName>([
@@ -160,7 +162,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
       if (entity === "collections") {
         return NextResponse.json(adminRepository.upsert("collections", body.value as never, { builtIn: body.builtIn === true, create: body.create === true, seo: readSeoInput(body.seo), redirect: body.redirect === true }));
       }
-      const value = entity === "redirects" ? normalizeRedirect(body.value, adminRepository.list("redirects")) : body.value;
+      // A product keeps only entries of Admin → Metaobjects that exist, each under its own definition.
+      const value = entity === "redirects" ? normalizeRedirect(body.value, adminRepository.list("redirects"))
+        : entity === "products" ? { ...body.value, metaobjects: adminRepository.metaobjects(db => cleanProductMetaobjects(body.value?.metaobjects, listDefinitions(db), listEntries(db))) }
+        : body.value;
       // actor: who the inventory history names for a new product's opening stock.
       return NextResponse.json(adminRepository.upsert(entity, value as never, { actor: session.email }));
     }

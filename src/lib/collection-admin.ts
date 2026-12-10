@@ -5,6 +5,8 @@ import { builtInCollection, builtInCollections, builtInSlugs, isBuiltInSlug } fr
 import { collectionContent } from "@/data/collection-content";
 import { COLLECTION_LIMITS, collectionKind, handleFromTitle, type CollectionKind } from "@/lib/collection-rules";
 import { conditionsText } from "@/lib/catalog-index";
+import { detailConditionOptions } from "@/lib/metaobjects";
+import { listDefinitions, listEntries } from "@/lib/metaobject-store";
 import type { AdminProduct, Collection } from "@/shared/admin-types";
 
 // What the two Admin → Collections screens are given by their server pages. Built-in rules need the storefront's
@@ -32,7 +34,10 @@ export type CollectionListRow = {
 // A product as the editor needs it: what its card shows, the fields a condition can read, its slug for the link to
 // the product editor, and siteOrder, its place in the order the site lists products (newest saved first), which is
 // the order a collection page shows its products in before a shopper picks a sort.
-export type EditorProduct = Pick<AdminProduct, "id" | "slug" | "name" | "sku" | "status" | "jewelryType" | "shape" | "setting" | "metal" | "metalPrices" | "priceUsd" | "readyToShip" | "badges"> & { image: string; siteOrder: number };
+export type EditorProduct = Pick<AdminProduct, "id" | "slug" | "name" | "sku" | "status" | "jewelryType" | "shape" | "setting" | "metal" | "metalPrices" | "priceUsd" | "readyToShip" | "badges" | "metaobjects"> & { image: string; siteOrder: number };
+// The entries of Admin → Metaobjects a "Product detail" condition can name, as "Ring design: Halo".
+const detailOptions = () => adminRepository.metaobjects(db => detailConditionOptions(listDefinitions(db), listEntries(db)));
+const detailLabels = () => Object.fromEntries(detailOptions().map(option => [option.value, option.label]));
 
 // The collections before and after one in the list's order, for the editor's previous and next arrows.
 export type CollectionNeighbour = { key: string; title: string };
@@ -54,6 +59,8 @@ export type CollectionEditorData = {
   products: EditorProduct[];
   // The settings products use now, offered when a condition reads the setting.
   settings: string[];
+  // The entries a "Product detail" condition can name.
+  detailOptions: Array<{ value: string; label: string; group: string }>;
   // Ids that exist already, so a new collection is given one of its own.
   takenIds: string[];
   // The neighbours in the list, for a saved collection or a built-in page. A new collection has none.
@@ -68,6 +75,7 @@ const listingPath = (slug: string) => `/collections/${slug}`;
 
 export function collectionListRows(): CollectionListRow[] {
   const collections = adminRepository.list("collections");
+  const labels = detailLabels();
   const rows: CollectionListRow[] = collections.map(collection => {
     const kind = collectionKind(collection);
     return {
@@ -81,7 +89,7 @@ export function collectionListRows(): CollectionListRow[] {
       image: collection.coverImage,
       inMenu: collection.homepage && !(kind !== "built-in" && collection.hidden),
       menuOrder: collection.homepageOrder,
-      conditions: kind === "built-in" ? builtInCollection(collection.slug)?.products ?? "" : kind === "automatic" ? conditionsText(collection.rule) : "",
+      conditions: kind === "built-in" ? builtInCollection(collection.slug)?.products ?? "" : kind === "automatic" ? conditionsText(collection.rule, labels) : "",
     };
   });
   // The built-in pages are listed whether or not they have a record yet.
@@ -94,7 +102,7 @@ export function collectionListRows(): CollectionListRow[] {
 
 function editorProducts(): EditorProduct[] {
   return adminRepository.listProducts()
-    .map(({ id, slug, name, sku, status, jewelryType, shape, setting, metal, metalPrices, priceUsd, readyToShip, badges, images }, siteOrder) => ({ id, slug, name, sku, status, jewelryType, shape, setting, metal, metalPrices, priceUsd, readyToShip, badges, image: images.find(image => image.isPrimary)?.src ?? images[0]?.src ?? "", siteOrder }))
+    .map(({ id, slug, name, sku, status, jewelryType, shape, setting, metal, metalPrices, priceUsd, readyToShip, badges, metaobjects, images }, siteOrder) => ({ id, slug, name, sku, status, jewelryType, shape, setting, metal, metalPrices, priceUsd, readyToShip, badges, metaobjects, image: images.find(image => image.isPrimary)?.src ?? images[0]?.src ?? "", siteOrder }))
     .sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
 }
 
@@ -124,6 +132,7 @@ function editorData(collection: Collection, saved: boolean): CollectionEditorDat
     titleTemplate: adminRepository.getSeoSite().titleTemplate,
     products,
     settings: [...new Set(products.map(product => product.setting.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    detailOptions: detailOptions(),
     takenIds: adminRepository.list("collections").map(item => item.id),
     // A saved record is listed by its id; a built-in page that has no record yet by its slug.
     ...(saved ? neighbours(collection.id) : builtIn && collection.id === collection.slug ? neighbours(collection.slug) : {}),

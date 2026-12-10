@@ -14,6 +14,7 @@ import { MENU_LIMITS, appendItem, checkMenu, countItems, defaultMenus, describeL
 import { BLOG_COLORS, blogHtmlToEditorHtml, blogHtmlToText, legacyBodyToHtml, parseVideoUrl, renderBlogHtml, sanitizeBlogHtml, storedBodyToHtml, textExcerpt } from "../src/lib/blog-content.ts";
 import { BLOG_LIMITS, DEFAULT_BLOG, blogNames, blogVisibility, checkBlogPost, isPostLive, postListingDescription, postListingTitle } from "../src/lib/blog-posts.ts";
 import { FILES_PER_PAGE, FILE_LIMITS, checkFileChange, cleanFileName, displayFileName, extensionFor, filterFiles, folderNameError, formatFileSize, pageOfFiles, referenceSummary, sortFiles } from "../src/lib/files.ts";
+import { META_LIMITS, blankDefinitionFields, checkDefinition, checkEntry, cleanProductMetaobjects, defaultMetaobjects, detailConditionOptions, detailConditionValue, entryLabel, metaobjectStats, parseDetailCondition, productDetailRows, typeFromName } from "../src/lib/metaobjects.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
 import { builtInCollections, builtInSlugs, isBuiltInSlug, selectBuiltInProducts } from "../src/data/built-in-collections.ts";
 import { COLLECTION_LIMITS, applyManualMembers, collectionHandleError, collectionKind, handPickedIds, handleFromTitle, hasHandPicked, matchesRule, readCollectionInput, readSeoInput, reconcileMembership, ruleError, ruleFields } from "../src/lib/collection-rules.ts";
@@ -1646,9 +1647,9 @@ test("collection descriptions and FAQs are plain text, belong to a real collecti
 });
 
 // ── Collections: conditions, built-in pages, membership and the server rules ──
-test("an automatic collection reads eight product fields, and a rule that cannot be read is refused", () => {
+test("an automatic collection reads nine product fields, and a rule that cannot be read is refused", () => {
   // An older record: metal names from before 10K and 14K, a shape and a setting typed with stray spaces and capitals.
-  const ring = { jewelryType: "ring", shape: "radiant ", setting: " Halo", metal: ["18ct Yellow Gold", "18ct White Gold"], priceUsd: 2500, readyToShip: true, badges: ["Bestseller"], name: "Kavya Radiant Bloom" };
+  const ring = { jewelryType: "ring", shape: "radiant ", setting: " Halo", metal: ["18ct Yellow Gold", "18ct White Gold"], priceUsd: 2500, readyToShip: true, badges: ["Bestseller"], name: "Kavya Radiant Bloom", metaobjects: { "meta-ring-design": ["meta-ring-design-halo"] } };
   const cases = [
     ["jewelryType", "is", "ring", true], ["jewelryType", "is", "earring", false], ["jewelryType", "is-not", "ring", false], ["jewelryType", "is-not", "earring", true],
     ["shape", "is", "Radiant", true], ["shape", "is", "Oval", false], ["shape", "is-not", "Radiant", false], ["shape", "is-not", "Oval", true],
@@ -1658,6 +1659,8 @@ test("an automatic collection reads eight product fields, and a rule that cannot
     ["readyToShip", "is", "yes", true], ["readyToShip", "is", "no", false],
     ["badge", "includes", "Bestseller", true], ["badge", "includes", "Sale", false], ["badge", "does-not-include", "Sale", true], ["badge", "does-not-include", "Bestseller", false],
     ["title", "contains", "radiant", true], ["title", "contains", " BLOOM ", true], ["title", "contains", "trilogy", false], ["title", "does-not-contain", "trilogy", true], ["title", "does-not-contain", "Kavya", false],
+    // Admin → Metaobjects: an entry the product has, by its list's and its own id.
+    ["metaobject", "is", "meta-ring-design:meta-ring-design-halo", true], ["metaobject", "is", "meta-ring-design:meta-ring-design-pave", false], ["metaobject", "is-not", "meta-ring-design:meta-ring-design-halo", false], ["metaobject", "is-not", "meta-ring-design:meta-ring-design-pave", true],
   ];
   for (const [field, relation, value, expected] of cases) {
     const rule = { match: "all", conditions: [{ field, relation, value }] };
@@ -1665,7 +1668,7 @@ test("an automatic collection reads eight product fields, and a rule that cannot
     assert.equal(matchesRule(ring, rule), expected, `${field} ${relation} "${value}"`);
   }
   // Every field is tried with every relation it offers.
-  assert.deepEqual(ruleFields.map(field => field.label), ["Product type", "Diamond shape", "Setting", "Metal", "Price (USD)", "Ready to ship", "Badge", "Title"]);
+  assert.deepEqual(ruleFields.map(field => field.label), ["Product type", "Diamond shape", "Setting", "Metal", "Price (USD)", "Ready to ship", "Badge", "Title", "Product detail"]);
   for (const field of ruleFields) for (const relation of field.relations) assert.ok(cases.some(([id, tried]) => id === field.id && tried === relation.id), `${field.label} ${relation.label} is not tried`);
   assert.deepEqual(ruleFields.find(field => field.id === "shape").options.map(option => option.value), [...diamondShapes]);
   assert.deepEqual(ruleFields.find(field => field.id === "metal").options.map(option => option.value), metalOptions.map(option => option.name));
@@ -2657,7 +2660,8 @@ test("the two lists get their rows from the server, and a bulk status change onl
   assert.match(server, /if \(!row\.offered\) continue;/, "Inventory counts the metals the product offers");
   assert.match(read("src/app/admin/products/page.tsx"), /<ProductsListScreen data=\{productListData\(\)\} initialQuery=\{readProductQuery\(params\)\} initialDays=\{readStatsPeriod\(params\.days\)\}\/>/);
   assert.match(read("src/app/admin/collections/page.tsx"), /<CollectionsListScreen rows=\{collectionListRows\(\)\} initialQuery=\{readCollectionQuery\(await searchParams\)\}\/>/);
-  assert.match(read("src/lib/collection-admin.ts"), /conditions: kind === "built-in" \? builtInCollection\(collection\.slug\)\?\.products \?\? "" : kind === "automatic" \? conditionsText\(collection\.rule\) : "",/);
+  // Since Admin → Metaobjects, a "Product detail" condition is written with its entry's name (labels).
+  assert.match(read("src/lib/collection-admin.ts"), /conditions: kind === "built-in" \? builtInCollection\(collection\.slug\)\?\.products \?\? "" : kind === "automatic" \? conditionsText\(collection\.rule, labels\) : "",/);
   const list = read("src/components/admin/products/products-list.tsx");
   assert.match(list, /\[csvSafeText\(row\.name\), csvSafeText\(row\.sku\), statusLabel\[row\.status\], categoryLabel\(row\.jewelryType\), row\.priceUsd, Math\.max\(0, row\.available\), row\.metals, csvSafeText\(row\.collections\.join\(", "\)\)/, "typed text cannot run as a formula, numbers stay numbers");
   assert.match(list, /fetch\("\/api\/admin\/product-status"/);
@@ -3433,4 +3437,124 @@ test("files: uploads are checked like the media route's, kept files are never cl
   assert.match(store, /UPDATE media_store SET folder_id=NULL WHERE folder_id=\?/, "deleting a folder keeps its files");
   assert.match(read("src/components/admin/image-upload.ts"), /"X-File-Name": encodeURIComponent\(file\.name\.slice\(0, 200\)\)/, "an upload carries its file's name");
   assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Files", href: "\/admin\/files", icon: "files" \}/);
+});
+
+// ── Admin → Metaobjects (src/lib/metaobjects.ts) ──
+
+const metaDefinition = (extra = {}) => ({ id: "d1", name: "Ring design", type: "ring_design", description: "", fields: [{ key: "name", name: "Name", type: "single_line_text", required: true }, { key: "swatch", name: "Swatch", type: "color", required: false }], displayKey: "name", storefront: true, createdAt: "2026-01-01T00:00:00.000Z", editedAt: "2026-01-01T00:00:00.000Z", ...extra });
+const metaEntry = (id, name, extra = {}) => ({ id, definitionId: "d1", handle: name.toLowerCase(), status: "active", values: { name }, createdAt: "", editedAt: "", ...extra });
+
+test("metaobjects: a definition is checked, and its type and the type of a field that holds values stay as saved", () => {
+  const context = (extra = {}) => ({ id: "new", now: "2026-12-10T00:00:00.000Z", takenTypes: new Set(["gemstone_type"]), hasEntries: false, ...extra });
+  const ok = checkDefinition({ name: " Ring  design ", fields: [{ name: "Name", type: "single_line_text", required: true }, { name: "Stone colour", type: "color" }] }, context());
+  assert.equal(ok.errors, undefined);
+  assert.equal(ok.definition.type, "ring_design", "the type is made from the name");
+  assert.deepEqual(ok.definition.fields.map(field => field.key), ["name", "stone_colour"], "keys are made from the field names");
+  assert.equal(ok.definition.displayKey, "name", "the first single line text field names the entries");
+  assert.equal(ok.definition.storefront, true);
+  assert.equal(checkDefinition({ name: "", fields: [] }, context()).errors.name, "Enter a name.");
+  assert.match(checkDefinition({ name: "x".repeat(META_LIMITS.name + 1), fields: blankDefinitionFields() }, context()).errors.name, /up to 60/);
+  assert.match(checkDefinition({ name: "Gemstone type", fields: blankDefinitionFields() }, context()).errors.type, /already has the type "gemstone_type"/);
+  assert.match(checkDefinition({ name: "A", type: "Bad Type", fields: blankDefinitionFields() }, context()).errors.type, /starts with a letter/);
+  assert.equal(checkDefinition({ name: "A", fields: [] }, context()).errors.fields, "Add at least one field.");
+  assert.match(checkDefinition({ name: "A", fields: Array.from({ length: META_LIMITS.fields + 1 }, (_, index) => ({ name: `F${index}`, type: "single_line_text" })) }, context()).errors.fields, /up to 20 fields/);
+  assert.match(checkDefinition({ name: "A", fields: [{ name: "Name", type: "single_line_text" }, { name: "name", type: "number" }] }, context()).errors["field.1.key"], /can't share the key "name"/);
+  assert.equal(checkDefinition({ name: "A", fields: [{ name: "Name", type: "rich" }] }, context()).errors["field.0.type"], "Choose a type.");
+  assert.match(checkDefinition({ name: "A", fields: [{ name: "Size", type: "number" }] }, context()).errors.displayKey, /single line text field/, "an entry needs a text field to be named by");
+  const stored = metaDefinition();
+  assert.equal(checkDefinition({ name: "Renamed", type: "other", fields: stored.fields }, context({ stored })).definition.type, "ring_design", "the type stays as first saved");
+  assert.match(checkDefinition({ name: "Ring design", fields: [stored.fields[0], { ...stored.fields[1], type: "single_line_text" }] }, context({ stored, hasEntries: true })).errors["field.1.type"], /holds values already/);
+  assert.equal(checkDefinition({ name: "Ring design", fields: [stored.fields[0], { ...stored.fields[1], type: "single_line_text" }] }, context({ stored, hasEntries: false })).errors, undefined, "with no entries a field's type may change");
+  assert.equal(checkDefinition({ name: "R", fields: blankDefinitionFields() }, context({ stored })).definition.createdAt, stored.createdAt);
+  assert.equal(typeFromName("Crème brûlée 2!"), "creme_brulee_2");
+  assert.equal(typeFromName("9 carat"), "_9_carat".slice(0, 40).replace(/^_/, "_"), "a type does not start with a digit");
+});
+
+test("metaobjects: an entry's values are checked by their field's type, and it is named by its display field", () => {
+  const definition = { ...metaDefinition(), fields: [
+    { key: "name", name: "Name", type: "single_line_text", required: true }, { key: "notes", name: "Notes", type: "multi_line_text", required: false },
+    { key: "carats", name: "Carats", type: "number", required: false }, { key: "featured", name: "Featured", type: "boolean", required: false },
+    { key: "swatch", name: "Swatch", type: "color", required: false }, { key: "link", name: "Link", type: "url", required: false }, { key: "picture", name: "Picture", type: "image", required: false },
+  ] };
+  const context = (extra = {}) => ({ id: "e1", now: "2026-12-10T00:00:00.000Z", takenHandles: new Set(["taken"]), ...extra });
+  const ok = checkEntry({ values: { name: "  Hidden   halo ", notes: "a\r\nb", carats: "1.5", featured: "true", swatch: "#C5A880", link: "/collections/halo", picture: "/media/0123456789abcdef01234567.webp" }, status: "draft" }, definition, context());
+  assert.equal(ok.errors, undefined);
+  assert.deepEqual(ok.entry.values, { name: "Hidden halo", notes: "a\nb", carats: 1.5, featured: true, swatch: "#c5a880", link: "/collections/halo", picture: "/media/0123456789abcdef01234567.webp" });
+  assert.equal(ok.entry.handle, "hidden-halo", "the handle is made from the name");
+  assert.equal(ok.entry.status, "draft");
+  assert.equal(entryLabel(ok.entry, definition), "Hidden halo");
+  const error = (values, key) => checkEntry({ values: { name: "A", ...values } }, definition, context()).errors?.[key];
+  assert.match(checkEntry({ values: {} }, definition, context()).errors.name, /Enter name/, "a required field");
+  const needsCarats = { ...definition, fields: definition.fields.map(field => field.key === "carats" ? { ...field, required: true } : field) };
+  assert.equal(checkEntry({ values: { name: "A" } }, needsCarats, context()).errors.carats, "Enter carats.", "a required field other than the name");
+  assert.equal(checkEntry({ values: { name: "A", carats: "0.5" } }, needsCarats, context()).errors, undefined);
+  assert.match(error({ carats: "two" }, "carats"), /enter a number/);
+  assert.match(error({ swatch: "red" }, "swatch"), /#c5a880/);
+  assert.match(error({ link: "javascript:alert(1)" }, "link"), /https:\/\//);
+  assert.match(error({ link: "//evil.example" }, "link"), /https:\/\//);
+  assert.match(error({ picture: "data:image/png;base64,AA" }, "picture"), /Files/);
+  assert.match(error({ name: "x".repeat(META_LIMITS.singleLine + 1) }, "name"), /up to 255/);
+  assert.match(error({ notes: "x\u0007" }, "notes"), /control characters/);
+  assert.equal(error({ featured: false }, "featured"), undefined);
+  assert.match(checkEntry({ values: { name: "Taken" } }, definition, context()).errors.handle, /already has the handle "taken"/);
+  assert.match(checkEntry({ values: { name: "A" }, handle: "Bad Handle" }, definition, context()).errors.handle, /lowercase letters/);
+  const stored = { ...ok.entry, createdAt: "2026-01-01T00:00:00.000Z" };
+  assert.equal(checkEntry({ values: { name: "Renamed" } }, definition, context({ stored })).entry.handle, "hidden-halo", "a saved entry keeps its handle when its name changes");
+  assert.equal(checkEntry({ values: { name: "Renamed" } }, definition, context({ stored })).entry.createdAt, "2026-01-01T00:00:00.000Z");
+});
+
+test("metaobjects: products keep known entries, the product page lists active ones, and collections can match them", () => {
+  const definitions = [metaDefinition(), metaDefinition({ id: "d2", name: "Admin notes", type: "admin_notes", storefront: false })];
+  const entries = [metaEntry("e1", "Halo"), metaEntry("e2", "Solitaire", { status: "draft" }), { ...metaEntry("e3", "Internal"), definitionId: "d2" }];
+  assert.deepEqual(cleanProductMetaobjects({ d1: ["e1", "e1", "e3", "nope", 4], d2: ["e3"], gone: ["e1"] }, definitions, entries), { d1: ["e1"], d2: ["e3"] }, "only entries of their own list, once each");
+  assert.deepEqual(cleanProductMetaobjects("junk", definitions, entries), {});
+  assert.deepEqual(cleanProductMetaobjects({ d1: Array.from({ length: 30 }, (_, index) => `e${index}`) }, definitions, Array.from({ length: 30 }, (_, index) => metaEntry(`e${index}`, `N${index}`))).d1.length, META_LIMITS.perProduct);
+  assert.deepEqual(productDetailRows({ d1: ["e1", "e2"], d2: ["e3"] }, definitions, entries), [{ label: "Ring design", values: ["Halo"] }], "drafts and admin-only lists stay off the product page");
+  assert.deepEqual(productDetailRows(undefined, definitions, entries), []);
+
+  assert.equal(detailConditionValue("d1", "e1"), "d1:e1");
+  assert.deepEqual(parseDetailCondition("d1:e1"), { definitionId: "d1", entryId: "e1" });
+  assert.equal(parseDetailCondition("d1:e1:x"), null);
+  assert.deepEqual(detailConditionOptions(definitions, entries).map(option => option.label), ["Admin notes: Internal", "Ring design: Halo", "Ring design: Solitaire"]);
+  const field = ruleFields.find(item => item.id === "metaobject");
+  assert.equal(field.label, "Product detail");
+  assert.equal(ruleError({ match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:e1" }] }), null);
+  assert.match(ruleError({ match: "all", conditions: [{ field: "metaobject", relation: "is", value: "" }] }), /choose a detail/);
+  const product = { jewelryType: "ring", shape: "Oval", setting: "Halo", metal: ["Platinum"], priceUsd: 1000, readyToShip: false, badges: [], name: "R", metaobjects: { d1: ["e1"] } };
+  assert.equal(matchesRule(product, { match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:e1" }] }), true);
+  assert.equal(matchesRule(product, { match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:e2" }] }), false);
+  assert.equal(matchesRule(product, { match: "all", conditions: [{ field: "metaobject", relation: "is-not", value: "d1:e2" }] }), true);
+  assert.equal(matchesRule({ ...product, metaobjects: undefined }, { match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:e1" }] }), false, "a product saved before has none");
+
+  const stats = metaobjectStats(definitions, entries, [{ metaobjects: { d1: ["e1"] } }, {}]);
+  assert.deepEqual(stats, { storefront: 1, onProducts: 1, active: 2, draft: 1 });
+  const seed = defaultMetaobjects("2026-12-10T00:00:00.000Z");
+  assert.deepEqual(seed.definitions.map(definition => definition.name), ["Ring design", "Gemstone type", "Target gender"]);
+  for (const definition of seed.definitions) {
+    assert.equal(checkDefinition(definition, { id: definition.id, now: "", takenTypes: new Set(), hasEntries: false }).errors, undefined, `${definition.name} passes its own check`);
+    for (const entry of seed.entries.filter(item => item.definitionId === definition.id)) assert.equal(checkEntry(entry, definition, { id: entry.id, now: "", takenHandles: new Set() }).errors, undefined, `${entry.handle} passes its own check`);
+  }
+  assert.equal(new Set(seed.entries.map(entry => entry.id)).size, seed.entries.length);
+});
+
+test("metaobjects: lists change only through their routes, a used entry is never deleted, and saves carry a product's entries", async () => {
+  const { conditionsText } = await import("../src/lib/catalog-index.ts");
+  assert.equal(conditionsText({ match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:e1" }] }, { "d1:e1": "Ring design: Halo" }), "Product detail is Ring design: Halo");
+  assert.equal(conditionsText({ match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:gone" }] }), "Product detail is a detail that was removed");
+  const store = read("src/lib/metaobject-store.ts");
+  assert.match(store, /const used = entries\.find\(entry => uses\.has\(entry\.id\)\);\s*if \(used\) return \{ status: 400/, "a definition with a used entry is not deleted");
+  assert.match(store, /const use = entryUses\(db\)\.get\(id\);\s*if \(use\) return \{ status: 400/, "a used entry is not deleted");
+  assert.match(store, /if \(stored && seenEditedAt !== stored\.editedAt\) return \{ status: 409, error: STALE_METAOBJECT \};/);
+  for (const route of ["src/app/api/admin/metaobjects/route.ts", "src/app/api/admin/metaobjects/definitions/route.ts", "src/app/api/admin/metaobjects/definitions/[id]/route.ts", "src/app/api/admin/metaobjects/definitions/[id]/entries/route.ts", "src/app/api/admin/metaobjects/entries/[id]/route.ts"]) {
+    for (const handler of read(route).split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: 401 first`);
+  }
+  assert.match(read("src/app/api/admin/[resource]/route.ts"), /entity === "products" \? \{ \.\.\.body\.value, metaobjects: adminRepository\.metaobjects\(db => cleanProductMetaobjects\(body\.value\?\.metaobjects, listDefinitions\(db\), listEntries\(db\)\)\) \}/, "a product keeps only entries that exist");
+  const editor = read("src/components/admin/connected-product-editor.tsx");
+  assert.match(editor, /<ProductMetaobjectsCard value=\{metaobjects\} onChange=\{setMetaobjects\}\/>/);
+  assert.match(editor, /        details,\r?\n        metaobjects,\r?\n/, "the product's entries are saved with it");
+  assert.match(editor, /const fingerprint = JSON\.stringify\(\[metaobjects, /, "a change of entries is an unsaved change");
+  assert.match(read("src/app/products/[slug]/page.tsx"), /detailRows=\{adminRepository\.metaobjects\(db => productDetailRows\(adminProduct\.metaobjects, listDefinitions\(db\), listEntries\(db\)\)\)\}/);
+  assert.match(read("src/components/commerce/product-detail.tsx"), /\{detailRows\.map\(row => <Fragment key=\{row\.label\}><span>\{row\.label\}<\/span><b>\{row\.values\.join\(", "\)\}<\/b><\/Fragment>\)\}<\/div><\/details>/);
+  assert.match(repository, /ensureMenus\(db\); ensureMetaobjects\(db\);/, "Reset demo data brings the starting lists back");
+  assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Metaobjects", href: "\/admin\/metaobjects", icon: "metaobjects" \}/);
 });

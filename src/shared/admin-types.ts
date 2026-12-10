@@ -17,6 +17,8 @@ export type AdminProduct = {
   id: string; slug: string; name: string; collectionIds: string[]; metal: string[]; shape: string; setting: string;
   carat: string; clarity: string; color: string; priceAud: number; priceUsd: number; cost: number; sku: string;
   stock: number; igeCertNo: string; images: ProductImage[]; hoverImage?: string; badges: string[]; description: string;
+  // metaobjects: the entries of Admin → Metaobjects the product has, by definition id (src/lib/metaobjects.ts).
+  metaobjects?: Record<string, string[]>;
   details?: string; seoTitle?: string; seoDescription?: string; ogImage?: string; jsonLdEnabled?: boolean;
   readyToShip: boolean; featured: boolean; status: RecordStatus; createdAt: string; rating: number; reviewCount: number; baseCurrency?: "USD";
   // Diamond size dropdown on the product page (src/lib/diamond-sizes.ts). Absent on older records, which means off.

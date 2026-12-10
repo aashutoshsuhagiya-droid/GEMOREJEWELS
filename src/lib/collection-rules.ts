@@ -38,8 +38,9 @@ export type RuleField = {
   id: string;
   label: string;
   relations: readonly RuleRelation[];
-  // choice: one of options. text: typed. number: 0 or more.
-  input: "choice" | "text" | "number";
+  // choice: one of options. text: typed. number: 0 or more. detail: a metaobject entry, as "definitionId:entryId"
+  // (src/lib/metaobjects.ts); the editor offers the entries Admin → Metaobjects holds.
+  input: "choice" | "text" | "number" | "detail";
   options?: readonly RuleOption[];
 };
 
@@ -60,6 +61,7 @@ export const ruleFields: readonly RuleField[] = [
   { id: "readyToShip", label: "Ready to ship", relations: [IS], input: "choice", options: [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }] },
   { id: "badge", label: "Badge", relations: [INCLUDES, EXCLUDES], input: "choice", options: same(productBadges) },
   { id: "title", label: "Title", relations: [{ id: "contains", label: "contains" }, { id: "does-not-contain", label: "does not contain" }], input: "text" },
+  { id: "metaobject", label: "Product detail", relations: [IS, IS_NOT], input: "detail" },
 ];
 
 export const ruleField = (id: unknown): RuleField | undefined => ruleFields.find(field => field.id === id);
@@ -78,6 +80,7 @@ const PRICE = /^\d{1,9}(?:\.\d{1,4})?$/;
 function conditionValueError(field: RuleField, value: unknown): string | null {
   if (typeof value !== "string") return `${field.label}: choose a value.`;
   if (field.input === "choice") return field.options?.some(option => option.value === value) ? null : `${field.label}: "${value}" is not one of the choices.`;
+  if (field.input === "detail") return /^[A-Za-z0-9_-]{1,80}:[A-Za-z0-9_-]{1,80}$/.test(value.trim()) ? null : `${field.label}: choose a detail.`;
   const text = value.trim();
   if (field.input === "number") return PRICE.test(text) ? null : `${field.label}: enter a number of 0 or more.`;
   if (!text) return `${field.label}: enter a value.`;
@@ -118,7 +121,7 @@ export function normalizeRule(rule: CollectionRule): CollectionRule {
 }
 
 // What a condition reads from a product. The raw admin record, so the same function runs in the editor and on the server.
-export type RuleProduct = Pick<AdminProduct, "jewelryType" | "shape" | "setting" | "metal" | "priceUsd" | "readyToShip" | "badges" | "name"> & Pick<Partial<AdminProduct>, "metalPrices">;
+export type RuleProduct = Pick<AdminProduct, "jewelryType" | "shape" | "setting" | "metal" | "priceUsd" | "readyToShip" | "badges" | "name"> & Pick<Partial<AdminProduct>, "metalPrices" | "metaobjects">;
 
 function matchesCondition(product: RuleProduct, condition: CollectionCondition): boolean {
   const { field, relation, value } = condition;
@@ -137,6 +140,11 @@ function matchesCondition(product: RuleProduct, condition: CollectionCondition):
     case "readyToShip": return Boolean(product.readyToShip) === (wanted === "yes");
     case "badge": return (Array.isArray(product.badges) ? product.badges : []).some(badge => fold(badge) === wanted) === (relation === "includes");
     case "title": return fold(product.name).includes(wanted) === (relation === "contains");
+    // The entry chosen in the product editor (Admin → Metaobjects), by id: renaming an entry keeps the condition.
+    case "metaobject": {
+      const [definitionId, entryId] = value.trim().split(":");
+      return (product.metaobjects?.[definitionId] ?? []).includes(entryId) === (relation === "is");
+    }
     default: return false;
   }
 }
