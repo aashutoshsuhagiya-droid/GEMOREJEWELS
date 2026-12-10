@@ -4,6 +4,7 @@ import { adminRepository } from "@/lib/admin-repository";
 import { builtInCollection, builtInCollections, builtInSlugs, isBuiltInSlug } from "@/data/built-in-collections";
 import { collectionContent } from "@/data/collection-content";
 import { COLLECTION_LIMITS, collectionKind, handleFromTitle, type CollectionKind } from "@/lib/collection-rules";
+import { conditionsText } from "@/lib/catalog-index";
 import type { AdminProduct, Collection } from "@/shared/admin-types";
 
 // What the two Admin → Collections screens are given by their server pages. Built-in rules need the storefront's
@@ -23,6 +24,9 @@ export type CollectionListRow = {
   image: string;
   inMenu: boolean;
   menuOrder: number;
+  // The Conditions column: an automatic collection's conditions as a sentence, a built-in page's own sentence (from
+  // src/data/built-in-collections.ts), or nothing for a collection whose products are chosen by hand.
+  conditions: string;
 };
 
 // A product as the editor needs it: what its card shows, the fields a condition can read, its slug for the link to
@@ -77,12 +81,13 @@ export function collectionListRows(): CollectionListRow[] {
       image: collection.coverImage,
       inMenu: collection.homepage && !(kind !== "built-in" && collection.hidden),
       menuOrder: collection.homepageOrder,
+      conditions: kind === "built-in" ? builtInCollection(collection.slug)?.products ?? "" : kind === "automatic" ? conditionsText(collection.rule) : "",
     };
   });
   // The built-in pages are listed whether or not they have a record yet.
   for (const slug of builtInSlugs) {
     if (collections.some(collection => collection.slug === slug)) continue;
-    rows.push({ key: slug, title: builtInCollections[slug].title, slug, kind: "built-in", count: adminRepository.builtInProductIds(slug).length, hidden: false, image: adminRepository.findSeoPage(listingPath(slug))?.ogImage ?? "", inMenu: false, menuOrder: 0 });
+    rows.push({ key: slug, title: builtInCollections[slug].title, slug, kind: "built-in", count: adminRepository.builtInProductIds(slug).length, hidden: false, image: adminRepository.findSeoPage(listingPath(slug))?.ogImage ?? "", inMenu: false, menuOrder: 0, conditions: builtInCollections[slug].products });
   }
   return rows.sort((a, b) => a.title.localeCompare(b.title, "en", { sensitivity: "base" }));
 }

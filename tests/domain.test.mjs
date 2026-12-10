@@ -2284,6 +2284,26 @@ test("the Collections list: views, search, sort, the Conditions sentence, and bu
   assert.deepEqual(index.readColumns(null, index.COLLECTION_COLUMNS), ["products", "conditions", "type"]);
 });
 
+test("the two lists get their rows from the server, and a bulk status change only ever changes the status", () => {
+  const route = read("src/app/api/admin/product-status/route.ts");
+  assert.ok(route.indexOf("{ status: 401 }") > 0 && route.indexOf("{ status: 401 }") < route.indexOf("request.json()"), "401 before the body is read");
+  assert.match(route, /setProductsStatus\(body\?\.ids, body\?\.status, session\.email\)/);
+  const server = read("src/lib/product-admin.ts");
+  assert.match(server, /^import "server-only";/);
+  assert.match(server, /const stored = adminRepository\.get\("products", id\) as AdminProduct \| undefined;/, "the stored record, never one sent by the browser");
+  assert.match(server, /if \(stored\.status !== status\) adminRepository\.upsert\("products", \{ \.\.\.stored, status: status as RecordStatus \}, \{ actor \}\);/);
+  assert.match(server, /if \(!PRODUCT_STATUSES\.includes\(status as RecordStatus\)\) return \{ status: 400/);
+  assert.match(server, /order\.status !== "Cancelled"/, "cancelled orders are not sales");
+  assert.match(server, /if \(!row\.offered\) continue;/, "Inventory counts the metals the product offers");
+  assert.match(read("src/app/admin/products/page.tsx"), /<ProductsListScreen data=\{productListData\(\)\} initialQuery=\{readProductQuery\(params\)\} initialDays=\{readStatsPeriod\(params\.days\)\}\/>/);
+  assert.match(read("src/app/admin/collections/page.tsx"), /<CollectionsListScreen rows=\{collectionListRows\(\)\} initialQuery=\{readCollectionQuery\(await searchParams\)\}\/>/);
+  assert.match(read("src/lib/collection-admin.ts"), /conditions: kind === "built-in" \? builtInCollection\(collection\.slug\)\?\.products \?\? "" : kind === "automatic" \? conditionsText\(collection\.rule\) : "",/);
+  const list = read("src/components/admin/products/products-list.tsx");
+  assert.match(list, /\[csvSafeText\(row\.name\), csvSafeText\(row\.sku\), statusLabel\[row\.status\], categoryLabel\(row\.jewelryType\), row\.priceUsd, Math\.max\(0, row\.available\), row\.metals, csvSafeText\(row\.collections\.join\(", "\)\)/, "typed text cannot run as a formula, numbers stay numbers");
+  assert.match(list, /fetch\("\/api\/admin\/product-status"/);
+  assert.match(read("src/components/admin/collections/collections-list.tsx"), /body: JSON\.stringify\(\{ action: "menu-order", ids: ordered\.flatMap\(row => row\.recordId \? \[row\.recordId\] : \[\]\) \}\)/, "the header menu order is still saved through the collection rules");
+});
+
 // ---- Purchase orders (src/lib/purchase-orders.ts and src/lib/purchase-order-store.ts) ----
 const PO_CURRENCIES = purchasing.purchaseCurrencies(currencyOptions.map(option => option.code));
 const poLine = (overrides = {}) => ({ id: "l1", productId: "prod-002", metal: "18K Rose Gold", productName: "Aaria East-West Oval", sku: "GM-AAR-002", quantity: 4, cost: 120050, taxRate: 300, accepted: 0, rejected: 0, ...overrides });
