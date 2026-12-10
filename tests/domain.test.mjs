@@ -10,6 +10,7 @@ import { RING_SIZES, RING_SIZE_CHART, isRingSize, ringSizeText } from "../src/li
 import { TYPEAHEAD_RESET_MS, typeaheadMatch } from "../src/lib/option-select.ts";
 import { ENGRAVING_MAX_LENGTH, engravingError, engravingText, normalizeEngraving } from "../src/lib/engraving.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
+import { MENU_LIMITS, appendItem, checkMenu, countItems, defaultMenus, describeLink, findItem, handleFromName, indentItem, itemHeight, itemMoves, megaColumns, menuPlaces, menuSummary, moveItem, moveItemTo, outdentItem, placeMenu, removeItem, resolveMenuItems, tidyLink, updateItem, walkItems } from "../src/lib/menus.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
 import { builtInCollections, builtInSlugs, isBuiltInSlug, selectBuiltInProducts } from "../src/data/built-in-collections.ts";
 import { COLLECTION_LIMITS, applyManualMembers, collectionHandleError, collectionKind, handPickedIds, handleFromTitle, hasHandPicked, matchesRule, readCollectionInput, readSeoInput, reconcileMembership, ruleError, ruleFields } from "../src/lib/collection-rules.ts";
@@ -1418,7 +1419,7 @@ test("the welcome offer code reaches a visitor only in answer to an email, and t
   const newsletter = read("src/components/admin/repository-marketing-content.tsx");
 
   // The popup is inside CartProvider, and is handed the words and the size of the offer only.
-  assert.match(layout, /<CartProvider>.*<Footer \/><WelcomeOffer config=\{welcomeOffer\} picture=\{welcomePicture\}\/><\/CartProvider>/);
+  assert.match(layout, /<CartProvider>.*<Footer menu=\{footerMenu\}\/><WelcomeOffer config=\{welcomeOffer\} picture=\{welcomePicture\}\/><\/CartProvider>/);
   assert.match(layout, /const welcomeOffer = welcome\.live && welcome\.discount \? welcomeOfferConfig\(welcome\.settings, welcome\.discount\) : null;/, "nothing is passed while the offer is not live");
   assert.doesNotMatch(layout, /discount\.code|discountId/, "the code and the discount's id never reach the page's HTML");
 
@@ -3044,4 +3045,162 @@ test("the ring size reaches the bag, the discount quote and the order", () => {
   assert.match(repository, /type StorefrontLineInput = \{ key\?: string; slug: string; quantity: number; usdPrice\?: number; metal\?: string; carat\?: string; ringSize\?: string; engraving\?: string \};/);
   assert.doesNotMatch(repository, /item\.setting/, "checkout no longer takes a setting from the browser");
   assert.match(repository, /if \(product\.jewelryType !== "ring"\) return undefined;\s*if \(!isRingSize\(item\.ringSize\)\) throw new Error/, "checkout must refuse a ring without a valid size");
+});
+
+// ── Admin → Menus (src/lib/menus.ts) ──
+
+const menuContext = (extra = {}) => ({ id: "menu-x", now: "2026-12-10T10:00:00.000Z", takenHandles: new Set(["footer"]), ...extra });
+const menuItem = (id, title, url, children = [], extra = {}) => ({ id, title, url, children, ...extra });
+
+test("menus: a save is checked field by field, and what passes is stored tidy", () => {
+  const ok = checkMenu({ title: "  Holiday   menu ", items: [menuItem("a", " Sale ", "/collections/sale")] }, menuContext());
+  assert.equal(ok.errors, undefined);
+  assert.equal(ok.menu.title, "Holiday menu", "the name is one line, trimmed");
+  assert.equal(ok.menu.handle, "holiday-menu", "an empty handle is made from the name");
+  assert.equal(ok.menu.items[0].title, "Sale");
+  assert.equal(ok.menu.createdAt, "2026-12-10T10:00:00.000Z");
+  assert.equal(ok.menu.editedAt, "2026-12-10T10:00:00.000Z");
+  const stored = { ...ok.menu, createdAt: "2026-01-01T00:00:00.000Z" };
+  assert.equal(checkMenu({ title: "Holiday menu", items: [] }, menuContext({ stored, now: "2026-12-11T00:00:00.000Z" })).menu.createdAt, "2026-01-01T00:00:00.000Z", "createdAt comes from the stored menu");
+
+  assert.equal(checkMenu({ title: "", items: [] }, menuContext()).errors.title, "Enter a name for the menu.");
+  assert.equal(checkMenu({ title: "x".repeat(MENU_LIMITS.name), items: [] }, menuContext()).errors, undefined, "a name at the limit");
+  assert.match(checkMenu({ title: "x".repeat(MENU_LIMITS.name + 1), items: [] }, menuContext()).errors.title, /up to 60 characters/);
+  assert.match(checkMenu({ title: "Footer", items: [] }, menuContext()).errors.handle, /already has the handle "footer"/, "handles are unique");
+  assert.match(checkMenu({ title: "A", handle: "Bad Handle", items: [] }, menuContext()).errors.handle, /lowercase letters/);
+  assert.match(checkMenu({ title: "A", handle: "a--b", items: [] }, menuContext()).errors.handle, /single hyphens/);
+  assert.equal(checkMenu({ title: "A", handle: "MAIN-menu", items: [] }, menuContext()).menu.handle, "main-menu", "a typed handle is read in lower case");
+  assert.equal(handleFromName("Crème Brûlée — Menu!"), "creme-brulee-menu");
+
+  const label = (title) => checkMenu({ title: "A", items: [menuItem("i", title, "/")] }, menuContext()).errors?.["item.i.title"];
+  assert.equal(label(""), "Enter a label.");
+  assert.equal(label("x".repeat(MENU_LIMITS.label)), undefined);
+  assert.match(label("x".repeat(MENU_LIMITS.label + 1)), /up to 80 characters/);
+
+  const link = (url, children = []) => checkMenu({ title: "A", items: [menuItem("i", "Item", url, children)] }, menuContext()).errors?.["item.i.url"];
+  for (const good of ["/", "/collections/sale?filter=Platinum", "/about#origins", "#top", "https://www.instagram.com/gemoire", "http://example.com/x", "mailto:hello@gemoire.com", "tel:+918849760876"]) assert.equal(link(good), undefined, good);
+  for (const [bad, why] of [["javascript:alert(1)", /starts with \//], ["ftp://example.com", /starts with \//], ["//evil.example", /single \//], ["/a\\b", /single \//], ["/a b", /spaces/], ["https://localhost", /full web address/], ["#", /heading/], ["mailto:nobody", /starts with \//], ["/" + "x".repeat(MENU_LIMITS.url), /500 characters/]]) assert.match(link(bad), why, bad);
+  assert.match(link(""), /Add a link, or add sub-items/, "an item with no link and nothing under it goes nowhere");
+  assert.equal(link("", [menuItem("c", "Child", "/faq")]), undefined, "an item with sub-items may be a heading without a link");
+  const auto = checkMenu({ title: "A", items: [menuItem("h", "Panel", "", [menuItem("c", "Collections", "", [menuItem("x", "Dropped", "/")], { auto: "header-collections" })])] }, menuContext());
+  assert.equal(auto.errors, undefined, "an automatic item needs no link");
+  assert.deepEqual(auto.menu.items[0].children[0].children, [], "an automatic item keeps no sub-items of its own");
+  assert.equal(checkMenu({ title: "A", items: [menuItem("c", "Collections", "", [], { auto: "something-else" })] }, menuContext()).errors["item.c.url"].startsWith("Add a link"), true, "an unknown automatic kind is no automatic item");
+
+  const deep = (levels) => { let node = menuItem(`l${levels}`, "Leaf", "/"); for (let level = levels - 1; level >= 1; level -= 1) node = menuItem(`l${level}`, "Level", "", [node]); return [node]; };
+  assert.equal(checkMenu({ title: "A", items: deep(MENU_LIMITS.depth) }, menuContext()).errors, undefined, "three levels");
+  assert.match(checkMenu({ title: "A", items: deep(MENU_LIMITS.depth + 1) }, menuContext()).errors.items, /3 levels deep at most/);
+  const many = (count) => Array.from({ length: count }, (_, index) => menuItem(`n${index}`, `Item ${index}`, "/"));
+  assert.equal(checkMenu({ title: "A", items: many(MENU_LIMITS.items) }, menuContext()).errors, undefined, "200 items");
+  assert.match(checkMenu({ title: "A", items: many(MENU_LIMITS.items + 1) }, menuContext()).errors.items, /up to 200 items. This one has 201/);
+
+  const ids = checkMenu({ title: "A", items: [menuItem("same", "One", "/"), menuItem("same", "Two", "/"), menuItem("bad id!", "Three", "/")] }, menuContext()).menu.items.map(item => item.id);
+  assert.equal(ids[0], "same");
+  assert.equal(new Set(ids).size, 3, "a repeated or malformed item id is replaced");
+  assert.match(ids[2], /^item-[a-z0-9]+$/);
+});
+
+test("menus: items move up, down, into the item above and out a level, never past three levels", () => {
+  const tree = [menuItem("a", "A", "/a"), menuItem("b", "B", "", [menuItem("b1", "B1", "/b1", [menuItem("b1x", "B1x", "/x")]), menuItem("b2", "B2", "/b2")]), menuItem("c", "C", "/c"), menuItem("auto", "Collections", "", [], { auto: "header-collections" }), menuItem("d", "D", "/d")];
+  const titles = (items) => items.map(item => item.id + (item.children.length ? `(${titles(item.children)})` : "")).join(",");
+  assert.equal(titles(moveItem(tree, "c", -1)), "a,c,b(b1(b1x),b2),auto,d");
+  assert.equal(titles(moveItem(tree, "b2", -1)), "a,b(b2,b1(b1x)),c,auto,d", "moves stay among siblings");
+  assert.equal(titles(moveItem(tree, "a", -1)), titles(tree), "the first item can't move up");
+  assert.equal(titles(moveItemTo(tree, "a", 99)), "b(b1(b1x),b2),c,auto,d,a", "a drag past the end is the last place");
+  assert.equal(titles(indentItem(tree, "c")), "a,b(b1(b1x),b2,c),auto,d", "into the item above, as its last sub-item");
+  assert.equal(titles(indentItem(tree, "b2")), "a,b(b1(b1x,b2)),c,auto,d");
+  assert.equal(titles(indentItem(tree, "b")), titles(tree), "B and its two levels below can't go a level deeper");
+  assert.equal(itemMoves(tree, "b").into, null);
+  assert.equal(itemMoves(tree, "d").into, null, "nothing moves into an automatic item");
+  assert.equal(titles(outdentItem(tree, "b1")), "a,b(b2),b1(b1x),c,auto,d", "out of its parent, right after it");
+  assert.equal(titles(outdentItem(tree, "a")), titles(tree), "a top-level item has no level to move out to");
+  assert.deepEqual(itemMoves(tree, "b1"), { up: false, down: true, into: null, out: true });
+  assert.equal(titles(removeItem(tree, "b1")), "a,b(b2),c,auto,d", "deleting an item deletes its sub-items");
+  assert.equal(titles(appendItem(tree, "b2", menuItem("new", "New", "/n"))), "a,b(b1(b1x),b2(new)),c,auto,d");
+  assert.equal(updateItem(tree, "b1x", { title: "Changed" })[1].children[0].children[0].title, "Changed");
+  assert.equal(countItems(tree), 8);
+  assert.equal(itemHeight(tree[1]), 3);
+  assert.equal(findItem(tree, "b1x").depth, 3);
+  assert.equal(findItem(tree, "b1x").parent.id, "b1");
+});
+
+test("menus: the storefront draws the placed menus, and a new database starts with the links it showed before", () => {
+  const lists = { "header-collections": [{ title: "Aaria", url: "/collections/aaria" }, { title: "Mira", url: "/collections/mira" }] };
+  const resolved = resolveMenuItems([
+    menuItem("top", "Rings", "/collections/engagement", [menuItem("auto", "Collections", "", [], { auto: "header-collections" }), menuItem("empty", "Heading", "", [menuItem("emptyauto", "Nothing", "", [], { auto: "header-collections" })])]),
+  ], lists);
+  assert.deepEqual(resolved[0].children[0].children.map(item => [item.id, item.title, item.url]), [["auto-0", "Aaria", "/collections/aaria"], ["auto-1", "Mira", "/collections/mira"]], "an automatic item becomes its list");
+  assert.equal(resolveMenuItems([menuItem("h", "Collections", "", [], { auto: "header-collections" })], { "header-collections": [] }).length, 0, "an empty automatic list without a link is left out");
+  assert.equal(resolveMenuItems([menuItem("h", "Heading", "", [menuItem("a", "Collections", "", [], { auto: "header-collections" })])], { "header-collections": [] }).length, 0, "and so is a heading left with nothing under it");
+
+  const columns = megaColumns({ id: "p", title: "Panel", url: "", children: [
+    { id: "l1", title: "Loose one", url: "/1", children: [] },
+    { id: "c1", title: "Column", url: "/col", children: [{ id: "x", title: "X", url: "/x", children: [] }] },
+    { id: "l2", title: "Loose two", url: "/2", children: [] },
+  ] });
+  assert.deepEqual(columns.map(column => [column.title, column.links.map(link => link.title)]), [["", ["Loose one", "Loose two"]], ["Column", ["X"]]], "sub-items without sub-items share one column, placed where the first is");
+
+  const { menus, placement } = defaultMenus("2026-12-10T00:00:00.000Z");
+  assert.deepEqual(placement, { header: "menu-main", footer: "menu-footer" });
+  const [main, footer] = menus;
+  assert.deepEqual(main.items.map(item => [item.title, item.url]), [["Sale", "/collections/sale"], ["Ready-to-Ship", "/collections/ready-to-ship"], ["Engagement Rings", "/collections/engagement"], ["Wedding Rings", "/collections/wedding"], ["Jewelry", "/collections/fine-jewelry"], ["Ring Styles", "/ring-styles"], ["Loose Stones", "/collections/loose-stones"], ["Gifts", "/collections/gifts"]], "the header's eight links, in their order");
+  for (const title of ["Engagement Rings", "Wedding Rings", "Jewelry"]) {
+    const panel = main.items.find(item => item.title === title);
+    assert.deepEqual(panel.children.map(child => child.title), ["Shop by metal", "Collections", "Guidance"], `${title} opens the mega menu it opened before`);
+    assert.equal(panel.children[1].auto, "header-collections");
+    assert.deepEqual(panel.children[2].children.map(link => [link.title, link.url]), [["Diamond education", "/faq"], ["Our craft promise", "/faq"], ["Book an appointment", "/showroom"], ["Find your setting", "/"]]);
+  }
+  assert.deepEqual(footer.items.map(group => [group.title, group.children.length]), [["Shop", 5], ["About us", 4], ["Client care", 4], ["Policies", 4]]);
+  assert.equal(footer.items[0].children.find(link => link.title === "Fine jewellery").url, "/collections/fine-jewelry", "the footer's broken Fine jewellery link goes to the real page");
+  for (const menu of menus) assert.equal(checkMenu(menu, menuContext({ takenHandles: new Set() })).errors, undefined, `${menu.title} passes its own check`);
+  const allIds = [...walkItems([...main.items, ...footer.items])].map(entry => entry.item.id);
+  assert.equal(new Set(allIds).size, allIds.length, "every seeded item has its own id");
+
+  assert.match(placeMenu(placement, "menu-main", "none").error, /header always shows a menu/, "a menu can't leave its place empty");
+  assert.match(placeMenu(placement, "menu-main", "footer").error, /header always shows a menu/);
+  assert.deepEqual(placeMenu(placement, "menu-main", "header").placement, placement);
+  assert.deepEqual(placeMenu(placement, "menu-new", "footer").placement, { header: "menu-main", footer: "menu-new" }, "another menu takes the footer's place");
+  assert.deepEqual(placeMenu(placement, "menu-new", "none").placement, placement);
+  assert.deepEqual(menuPlaces(placement, "menu-footer"), ["footer"]);
+
+  const targets = [{ url: "/collections/sale", title: "Sale", kind: "collection" }, { url: "/", title: "Home", kind: "page" }];
+  assert.equal(describeLink("/collections/sale?filter=Gold#top", targets).target.title, "Sale");
+  assert.equal(describeLink("/collections/sale/", targets).target.title, "Sale", "a trailing slash is the same page");
+  assert.equal(describeLink("/", targets).target.title, "Home");
+  assert.equal(describeLink("/collections/nope", targets).missing, true);
+  assert.equal(describeLink("https://example.com", targets).missing, false, "another website is not judged");
+  assert.equal(tidyLink(" https://gemorejewels.vercel.app/collections/sale?x=1#y ", ["gemorejewels.vercel.app"]), "/collections/sale?x=1#y", "a pasted address on this site is kept as its path");
+  assert.equal(tidyLink("https://example.com/a", ["gemorejewels.vercel.app"]), "https://example.com/a");
+  assert.equal(menuSummary(main), "Sale, Ready-to-Ship, Engagement Rings, Wedding Rings, Jewelry, Ring Styles, Loose Stones, Gifts");
+});
+
+test("menus: the header, the mobile menu and the footer draw the placed menus, which change only through their own routes", () => {
+  const layout = read("src/app/layout.tsx");
+  assert.match(layout, /const placedMenus = adminRepository\.menus\(db => storefrontMenus\(db\)\);/);
+  assert.match(layout, /"header-collections": collectionRecords\.map\(\(\{ name, slug \}\) => \(\{ title: name, url: `\/collections\/\$\{slug\}` \}\)\)/, "the automatic item lists the header menu's collections, in their order");
+  assert.match(layout, /<Header menu=\{mainMenu\} featured=\{featured\}\/>\{children\}<Footer menu=\{footerMenu\}\/>/);
+  const mobile = read("src/components/layout/mobile-menu.tsx");
+  const footerSource = read("src/components/layout/footer.tsx");
+  for (const [name, source] of [["header", header], ["mobile menu", mobile], ["footer", footerSource]]) {
+    assert.doesNotMatch(source, /const (nav|navHref|groups) = /, `the ${name} keeps no links of its own`);
+    assert.match(source, /<MenuLink /, `the ${name} draws menu links`);
+  }
+  assert.match(header, /<MegaMenu open=\{megaId !== null\} item=\{panel\} featured=\{featured\}\/>/);
+  assert.match(mobile, /\{menu\.map\(\(item\) => item\.children\.length \?/);
+  assert.match(footerSource, /style=\{\{ "--footer-columns": Math\.max\(1, menu\.length\) \} as CSSProperties\}/);
+  assert.match(storefrontCss, /grid-template-columns: 1\.5fr repeat\(var\(--footer-columns, 4\), minmax\(0, 1fr\)\);/, "the footer grid has a column per menu column, 4 as before");
+  assert.match(read("src/components/layout/menu-link.tsx"), /if \(href\.startsWith\("\/"\)\) return <Link href=\{href\}/);
+
+  const generic = read("src/app/api/admin/[resource]/route.ts");
+  const entitiesList = generic.slice(generic.indexOf("const entities"), generic.indexOf("]);"));
+  assert.doesNotMatch(entitiesList, /"menus"/, "the generic admin route can't write menus");
+  const store = read("src/lib/menu-store.ts");
+  assert.match(store, /if \(seenEditedAt !== stored\.editedAt\) return \{ status: 409, error: STALE_MENU, menu: stored \};/, "a save from an old copy of the menu is refused");
+  assert.match(store, /if \(stored\.places\.length\) \{/, "a menu shown on the site can't be deleted");
+  assert.match(store, /if \(db\.prepare\("SELECT 1 FROM meta_store WHERE key=\?"\)\.get\(PLACEMENT_KEY\)\) return false;/, "the seed runs once per database");
+  for (const route of ["src/app/api/admin/menus/route.ts", "src/app/api/admin/menus/[id]/route.ts"]) {
+    const source = read(route);
+    for (const handler of source.split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: every handler answers 401 first`);
+  }
+  assert.match(repository, /resetDemoData\(\) \{[^}]*ensureMenus\(db\);/, "Reset demo data brings the menus back");
 });

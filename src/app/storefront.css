@@ -1087,6 +1087,49 @@ img {
   min-height: 44px;
 }
 
+/* Admin → Menus: a top-level item without sub-items is a plain link row, drawn like the accordion rows beside it.
+   A sub-item with its own sub-items is a small heading over them. */
+.mobile-menu nav > .mobile-menu-link {
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 255, 255, .25);
+  color: inherit;
+  display: flex;
+  font-family: var(--display);
+  font-size: 23px;
+  line-height: 1.2;
+  min-height: 60px;
+  padding-block: 12px;
+}
+
+.mobile-menu .mobile-menu-group {
+  margin-top: 6px;
+}
+
+.mobile-menu .mobile-menu-heading {
+  color: rgba(255, 255, 255, .55);
+  font-size: 11px;
+  letter-spacing: .12em;
+  margin: 8px 0 0;
+  text-transform: uppercase;
+}
+
+.mobile-menu .mobile-menu-heading a {
+  color: inherit;
+}
+
+/* A header item with sub-items and no link of its own opens its panel from a button that looks like the links. */
+button.nav-button {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+  min-height: 0;
+}
+
+.mega h4 a {
+  color: inherit;
+}
+
 .mobile-menu-contact {
   display: grid;
   margin-top: 14px;
@@ -3238,7 +3281,8 @@ button.video-play-badge:hover {
 .footer-grid {
   display: grid;
   gap: 32px;
-  grid-template-columns: 1.5fr repeat(4, minmax(0, 1fr));
+  /* --footer-columns: how many columns the footer menu has (Admin → Menus); 4 before menus could be edited. */
+  grid-template-columns: 1.5fr repeat(var(--footer-columns, 4), minmax(0, 1fr));
 }
 
 @media (max-width: 1023px) {

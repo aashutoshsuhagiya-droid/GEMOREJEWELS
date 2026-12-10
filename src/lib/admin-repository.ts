@@ -26,12 +26,13 @@ import { isBuiltInSlug, selectBuiltInProducts } from "@/data/built-in-collection
 import { applyManualMembers, handPickedIds, hasHandPicked, readCollectionInput, reconcileMembership } from "@/lib/collection-rules";
 import { normalizeRedirect } from "@/lib/redirect-rules";
 import { migrateLegacyDiscount, quoteInUsd, toCents, fromCents, type DiscountQuote, type LegacyDiscount, type PricingLine } from "@/lib/discounts";
+import { ensureMenus } from "@/lib/menu-store";
 import { DiscountsChangedError, collectionDiscountProblem, moveLegacyDiscounts, orderDiscounts, priceBagFor, productDiscountProblem, recordDiscountUse, type Membership as DiscountMembership } from "@/lib/discount-store";
 
 type Sqlite = Database.Database;
 // __gemoireInventoryDbV2: the history table gained the Incoming and purchase order columns. A server that was already
 // running set the first marker before they existed, so the marker was renamed to make it add them.
-declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; var __gemoireInventoryDbV2: Sqlite | undefined; var __gemoireDiscountsDb: Sqlite | undefined; }
+declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; var __gemoireInventoryDbV2: Sqlite | undefined; var __gemoireDiscountsDb: Sqlite | undefined; var __gemoireMenusDb: Sqlite | undefined; }
 
 const imagePool = [
   "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85",
@@ -189,6 +190,7 @@ function database(): Sqlite {
     migrateProductJewelryTypes(global.__gemoireDb);
     ensureInventory(global.__gemoireDb);
     ensureDiscounts(global.__gemoireDb);
+    ensureMenusOnce(global.__gemoireDb);
     return global.__gemoireDb;
   }
   const filename = sqliteDatabasePath();
@@ -202,8 +204,16 @@ function database(): Sqlite {
   migrateProductJewelryTypes(db);
   ensureInventory(db);
   ensureDiscounts(db);
+  ensureMenusOnce(db);
   synchronizeAllProductReviewSummaries();
   return db;
+}
+// The header and footer menus (src/lib/menu-store.ts): a database without them gets the links the storefront showed
+// before menus could be edited. Called on every database() call, like ensureDiscounts, so a running server gets them.
+function ensureMenusOnce(db: Sqlite) {
+  if (global.__gemoireMenusDb === db) return;
+  global.__gemoireMenusDb = db;
+  try { ensureMenus(db); } catch (error) { global.__gemoireMenusDb = undefined; throw error; }
 }
 // Discounts saved before they could combine are moved to the record of src/lib/discounts.ts. Called on every
 // database() call, like ensureInventory, so a server that was already running moves them too. Records in the new
@@ -929,6 +939,8 @@ export const adminRepository = {
   purchasing<T>(work: (db: Sqlite) => T): T { return work(database()); },
   // Admin → Discounts (src/lib/discount-store.ts), with what the store needs to know about the built-in pages.
   discounts<T>(work: (db: Sqlite, membership: DiscountMembership) => T): T { return work(database(), discountMembership); },
+  // Admin → Menus and the storefront's header and footer (src/lib/menu-store.ts).
+  menus<T>(work: (db: Sqlite) => T): T { return work(database()); },
   refundInvoice(id: string) { const invoice = entityGet("invoices", id); if (!invoice) throw new Error("Invoice not found"); if (invoice.status === "refunded") return { invoice, credit: invoice.creditNoteId ? entityGet("creditNotes", invoice.creditNoteId) : undefined, order: entityGet("orders", invoice.orderId) }; const order = entityGet("orders", invoice.orderId); if (!order) throw new Error("Order not found"); if (order.status !== "Cancelled") throw new Error("Only a cancelled order can be refunded."); const refundedAt = new Date().toISOString(); const credit: CreditNote = { id: `credit-${crypto.randomUUID()}`, number: `CN-GM-2026-${String(entityList("creditNotes").length + 1).padStart(4, "0")}`, invoiceId: invoice.id, orderId: invoice.orderId, amount: invoice.totalUsd, reason: "Refunded by demo administrator", createdAt: refundedAt, baseCurrency: "USD" }; const refunded: Invoice = { ...invoice, status: "refunded", stampDate: refundedAt, creditNoteId: credit.id }; const refundedOrder: Order = { ...order, status: "Cancelled", paymentStatus: "Refunded", timeline: [...order.timeline, { stage: "Refunded", at: refundedAt }] }; put(database(), "creditNotes", credit); put(database(), "invoices", refunded); put(database(), "orders", refundedOrder); return { invoice: refunded, credit, order: refundedOrder }; },
   resolveRedirect(source: string) { const rule = entityList("redirects").find(item => item.active && item.from === source); if (!rule) return undefined; const changed = { ...rule, hits: rule.hits + 1 }; put(database(), "redirects", changed); return changed; },
   getSiteImageOverrides: siteImageOverrides,
@@ -948,7 +960,7 @@ export const adminRepository = {
   getMedia(id: string) { return mediaDatabase().prepare("SELECT id,mime,bytes,size,width,height FROM media_store WHERE id=?").get(id) as StoredMedia | undefined; },
   getMediaInfo(id: string) { return mediaDatabase().prepare("SELECT id,mime,size,width,height FROM media_store WHERE id=?").get(id) as Omit<StoredMedia, "bytes"> | undefined; },
   // The history is emptied with the records, and the starting balances are written again from the fresh seed.
-  resetDemoData() { const db = mediaDatabase(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store;"); clearInventoryLog(db); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); startInventoryTracking(db); synchronizeAllProductReviewSummaries(); }
+  resetDemoData() { const db = mediaDatabase(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store;"); clearInventoryLog(db); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); startInventoryTracking(db); ensureMenus(db); synchronizeAllProductReviewSummaries(); }
 };
 
 export type StorefrontProduct = {

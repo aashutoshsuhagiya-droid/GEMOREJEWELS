@@ -11,6 +11,8 @@ import { adminRepository } from "@/lib/admin-repository";
 import { WelcomeOffer } from "@/components/marketing/welcome-offer";
 import { siteImage } from "@/lib/site-image-store";
 import { welcomeOfferConfig } from "@/lib/welcome-offer";
+import { storefrontMenus } from "@/lib/menu-store";
+import { resolveMenuItems } from "@/lib/menus";
 import { headers } from "next/headers";
 import { hasPrivateStorefrontAccess } from "@/lib/private-storefront-access";
 import { PrivateStorefrontGate } from "@/components/marketing/private-storefront-gate";
@@ -45,7 +47,12 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // The mega menu lists the collections whose "Show in the header menu" is on (Admin → Collections) and that are not
   // hidden, in the menu order set there. Only those can supply the featured tile.
   const collectionRecords = adminRepository.list("collections").filter(collection => collection.homepage && !collection.hidden).sort((a, b) => a.homepageOrder - b.homepageOrder);
-  const collections = collectionRecords.map(({ id, name, slug }) => ({ id, name, slug }));
+  // The header and footer menus (Admin → Menus). The header menu's automatic "Collections" item lists the collections
+  // above, in their menu order.
+  const placedMenus = adminRepository.menus(db => storefrontMenus(db));
+  const autoLists = { "header-collections": collectionRecords.map(({ name, slug }) => ({ title: name, url: `/collections/${slug}` })) };
+  const mainMenu = resolveMenuItems(placedMenus.header?.items ?? [], autoLists);
+  const footerMenu = resolveMenuItems(placedMenus.footer?.items ?? [], autoLists);
   const products = adminRepository.listProducts().filter(product => product.status === "active");
   const featureId = collectionRecords.find(collection => collection.megaProductId)?.megaProductId;
   const featureProduct = products.find(product => product.id === featureId) ?? products.find(product => product.featured);
@@ -56,5 +63,5 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const welcomeOffer = welcome.live && welcome.discount ? welcomeOfferConfig(welcome.settings, welcome.discount) : null;
   const welcomePicture = siteImage("welcome.picture").src;
   const privateStore = Boolean(requestPath && !requestPath.startsWith("/admin") && !requestPath.startsWith("/login") && settings.preferences.privateMode && settings.storefrontPassword && !(await hasPrivateStorefrontAccess(settings.storefrontPassword)));
-  return <html lang="en" className={`${editorial.variable} ${ui.variable}`}><body>{privateStore ? <PrivateStorefrontGate storeName={settings.storeName}/> : <><a href="#top" className="skip-link">Skip to main content</a><CurrencyProvider><CartProvider><Header collections={collections} featured={featured}/>{children}<Footer /><WelcomeOffer config={welcomeOffer} picture={welcomePicture}/></CartProvider></CurrencyProvider></>}</body></html>;
+  return <html lang="en" className={`${editorial.variable} ${ui.variable}`}><body>{privateStore ? <PrivateStorefrontGate storeName={settings.storeName}/> : <><a href="#top" className="skip-link">Skip to main content</a><CurrencyProvider><CartProvider><Header menu={mainMenu} featured={featured}/>{children}<Footer menu={footerMenu}/><WelcomeOffer config={welcomeOffer} picture={welcomePicture}/></CartProvider></CurrencyProvider></>}</body></html>;
 }

@@ -2,20 +2,20 @@
 
 import { useRef } from "react";
 import { useDialogFocus } from "@/components/admin/use-dialog-focus";
-import type { HeaderCollection } from "@/components/layout/header";
+import type { StorefrontMenuItem } from "@/lib/menus";
+import { MenuLink } from "./menu-link";
 import { CurrencySelector } from "./currency-selector";
 import { useScrollLock } from "./use-scroll-lock";
 
 interface MobileMenuProps {
   open: boolean;
   onClose: () => void;
-  collections: HeaderCollection[];
+  // The menu shown in the header (Admin → Menus): an item with sub-items opens as an accordion row, with a link to
+  // the item itself first; a sub-item with its own sub-items is a small heading over them.
+  menu: StorefrontMenuItem[];
 }
 
-const nav = ["Sale", "Ready-to-Ship", "Engagement Rings", "Wedding Rings", "Jewelry", "Ring Styles", "Loose Stones", "Gifts"];
-const navHref: Record<string, string> = { Sale: "/collections/sale", "Ready-to-Ship": "/collections/ready-to-ship", "Engagement Rings": "/collections/engagement", "Wedding Rings": "/collections/wedding", Jewelry: "/collections/fine-jewelry", "Ring Styles": "/ring-styles", "Loose Stones": "/collections/loose-stones", Gifts: "/collections/gifts" };
-
-export function MobileMenu({ open, onClose }: MobileMenuProps) {
+export function MobileMenu({ open, onClose, menu }: MobileMenuProps) {
   const menuRef = useRef<HTMLElement>(null);
   // Escape is handled at document level (focus starts on the hamburger, outside the
   // menu), focus moves into the menu and returns to the hamburger on close.
@@ -44,13 +44,19 @@ export function MobileMenu({ open, onClose }: MobileMenuProps) {
         </div>
         <input className="mobile-search" aria-label="Search products" placeholder="Search diamonds and settings" />
         <nav>
-          {nav.map((item) => (
-            <details key={item}>
-              <summary>{item}</summary>
-              <a onClick={onClose} href={navHref[item]}>
-                Shop {item}
-              </a>
+          {menu.map((item) => item.children.length ? (
+            <details key={item.id}>
+              <summary>{item.title}</summary>
+              {item.url ? <MenuLink onClick={onClose} href={item.url}>Shop {item.title}</MenuLink> : null}
+              {item.children.map((child) => child.children.length ? (
+                <div className="mobile-menu-group" key={child.id}>
+                  <p className="mobile-menu-heading">{child.url ? <MenuLink onClick={onClose} href={child.url}>{child.title}</MenuLink> : child.title}</p>
+                  {child.children.map((link) => <MenuLink key={link.id} onClick={onClose} href={link.url}>{link.title}</MenuLink>)}
+                </div>
+              ) : <MenuLink key={child.id} onClick={onClose} href={child.url}>{child.title}</MenuLink>)}
             </details>
+          ) : (
+            <MenuLink key={item.id} className="mobile-menu-link" onClick={onClose} href={item.url}>{item.title}</MenuLink>
           ))}
           <details>
             <summary>Client care</summary>
