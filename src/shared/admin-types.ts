@@ -71,7 +71,10 @@ export type RedirectRule = { id: string; from: string; to: string; type: 301 | 3
 export type SeoAnalytics = { id: "analytics"; topTerms: Array<{ term: string; clicks: number; ctr: number; position: number; trend: "up" | "down" }>; landingPages: Array<{ page: string; clicks: number; impressions: number }>; vitals: { LCP: number; CLS: number; INP: number }; orphanedPages: number; notFoundClicks: number };
 export type Faq = { id: string; question: string; answer: string; position: number; published: boolean };
 export type Review = { id: string; productId: string; customerName: string; city: string; rating: number; quote: string; status: "published" | "hidden"; reply?: string; createdAt: string; platform?: "Google" | "Trustpilot" | "Jagga" | "Facebook"; externalUrl?: string; productImage?: string };
-export type BlogPost = { id: string; title: string; slug: string; cover: string; body: string; category: string; publishDate: string; excerpt: string; status: "draft" | "published" };
+// body: HTML in the set of src/lib/blog-content.ts (older posts: paragraphs and four tags, read the same way).
+// category is the post's blog (Shopify's "Blog"). publishDate is when it shows: a draft never, a published post
+// from that time. The optional fields came with Admin → Blog posts in Shopify's layout.
+export type BlogPost = { id: string; title: string; slug: string; cover: string; body: string; category: string; publishDate: string; excerpt: string; status: "draft" | "published"; coverAlt?: string; author?: string; tags?: string[]; seoTitle?: string; seoDescription?: string; createdAt?: string; editedAt?: string };
 export type Booking = { id: string; name: string; email: string; city: string; date: string; preferredTime: string; status: "New" | "Confirmed" | "No-show" };
 export type CraftStage = { id: string; orderId: string; stage: 0 | 1 | 2 | 3; dates: string[]; expectedDates: string[]; blocked?: boolean; note?: string };
 export type QuizQuestion = { id: string; question: string; answers: string[]; position: number };

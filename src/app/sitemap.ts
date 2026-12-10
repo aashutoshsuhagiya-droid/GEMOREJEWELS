@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { adminRepository } from "@/lib/admin-repository";
 import { SITE_ORIGIN } from "@/shared/site-config";
+import { isPostLive } from "@/lib/blog-posts";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +15,9 @@ export default function sitemap(): MetadataRoute.Sitemap {
     .filter(page => page.status === "published")
     .filter(page => page.pageType !== "product" || activeProducts.has(page.slug.replace(/^\/products\//, "")))
     .map(page => page.slug);
-  const publishedPosts = adminRepository.list("blog").filter(post => post.status === "published");
+  // A post shows once it is visible and its visibility date has come (Admin → Blog posts).
+  const now = Date.now();
+  const publishedPosts = adminRepository.list("blog").filter(post => isPostLive(post, now));
   const paths = [...new Set([...seoPaths, ...newCollectionPaths, ...(publishedPosts.length ? ["/blog"] : []), ...publishedPosts.map(post => `/blog/${post.slug}`)])];
 
   return paths.map(path => ({ url: `${root}${path}`, lastModified: new Date() }));

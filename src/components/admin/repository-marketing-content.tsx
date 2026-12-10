@@ -4,19 +4,14 @@ import Link from "next/link";
 import {
   useCallback,
   useEffect,
-  useId,
   useMemo,
-  useRef,
   useState,
   type DragEvent,
-  type FormEvent,
   type ReactNode
 } from "react";
-import type { AdminProduct, BlogPost, InstagramItem, Subscriber } from "@/shared/admin-types";
+import type { AdminProduct, InstagramItem, Subscriber } from "@/shared/admin-types";
 import { downloadAdminCsv } from "./data-table";
 import { useAdminToast } from "./toast";
-import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
-import { BLOG_COVER_SIZE, sizeLabel } from "@/lib/site-images";
 
 type ResourceName = "subscribers" | "instagram" | "products" | "blog" | "storefront-config";
 type StorefrontConfig = { quizPublished: boolean; instagramHandle: string };
@@ -51,10 +46,6 @@ async function deleteResource(resource: ResourceName, id: string) {
     body: JSON.stringify({ id })
   });
   if (!response.ok) throw new Error(await responseError(response, `Unable to delete ${resource}.`));
-}
-
-function slugify(value: string) {
-  return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 }
 
 function formatDate(value: string) {
@@ -357,175 +348,5 @@ export function RepositoryInstagramScreen() {
         <div className="p-3"><h2 className="truncate text-sm font-medium text-[#253e2b]">{product?.name ?? "Curated image"}</h2><p className="mt-1 text-[11px] text-[#737373]">Drag handle: card surface</p><div className="mt-3 flex flex-wrap items-center gap-1"><SecondaryButton onClick={() => moveItem(item.id, -1)} disabled={index === 0} className="!min-h-8 !px-2"><span aria-hidden="true">←</span><span className="sr-only">Move {product?.name ?? `image ${index + 1}`} earlier</span></SecondaryButton><SecondaryButton onClick={() => moveItem(item.id, 1)} disabled={index === items.length - 1} className="!min-h-8 !px-2"><span aria-hidden="true">→</span><span className="sr-only">Move {product?.name ?? `image ${index + 1}`} later</span></SecondaryButton><button type="button" onClick={() => updateItems(items.map((value) => value.id === item.id ? { ...value, underReview: !value.underReview } : value))} className="ml-auto text-xs text-[#236339] underline">{item.underReview ? "Approve" : "Review"}</button><button type="button" onClick={() => removeItem(item.id)} disabled={items.length <= 8} className="text-xs text-red-700 underline disabled:cursor-not-allowed disabled:opacity-35" aria-label={`Remove ${product?.name ?? `image ${index + 1}`} from feed`}>Remove</button></div></div>
       </article>;
     })}</div> : <EmptyState title="No Instagram images" body="Add at least eight images from the product library to create the homepage feed." />}
-  </section>;
-}
-
-function AccessibleDrawer({ title, onClose, children, busy = false }: { title: string; onClose: () => void; children: ReactNode; busy?: boolean }) {
-  const titleId = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    closeRef.current?.focus();
-    const keydown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onClose();
-      if (event.key !== "Tab") return;
-      const focusable = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? []);
-      if (!focusable.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    };
-    document.addEventListener("keydown", keydown);
-    return () => { document.removeEventListener("keydown", keydown); previous?.focus(); };
-  }, [busy, onClose]);
-
-  return <div className="fixed inset-0 z-[75] bg-black/30" role="presentation" onMouseDown={() => { if (!busy) onClose(); }}><div ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} onMouseDown={(event) => event.stopPropagation()} className="absolute bottom-0 right-0 top-0 flex w-full max-w-2xl flex-col border-l border-[#d4d0cc] bg-white shadow-2xl"><header className="flex min-h-16 items-center justify-between gap-3 border-b border-[#e3e0dc] px-4 sm:px-6"><h2 id={titleId} className="font-[family-name:var(--font-cormorant)] text-2xl text-[#253e2b]">{title}</h2><button ref={closeRef} type="button" disabled={busy} onClick={onClose} aria-label="Close editor" className="rounded p-2 text-[#737373] hover:bg-[#faf6ef] disabled:opacity-35">×</button></header><div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">{children}</div></div></div>;
-}
-
-function BlogEditor({ post, isNew, saving, onSave, onDelete }: { post: BlogPost; isNew: boolean; saving: boolean; onSave: (post: BlogPost) => Promise<void>; onDelete: () => Promise<void> }) {
-  const [draft, setDraft] = useState(post);
-  const [slugTouched, setSlugTouched] = useState(!isNew);
-  const [uploadingCover, setUploadingCover] = useState(false);
-  const { notify } = useAdminToast();
-  const bodyId = useId();
-  const valid = Boolean(draft.title.trim() && draft.slug.trim() && draft.cover.trim() && draft.body.trim() && draft.category.trim() && draft.publishDate && draft.excerpt.trim());
-  const update = <K extends keyof BlogPost,>(key: K, value: BlogPost[K]) =>
-    setDraft((current) => ({ ...current, [key]: value }));
-  const insertMarkup = (markup: string) => update("body", `${draft.body}${draft.body ? "\n\n" : ""}${markup}`);
-
-  // The file is resized to the cover size, stored on the site and its address goes into the cover field.
-  async function uploadCover(file: File | undefined) {
-    if (!file) return;
-    try {
-      setUploadingCover(true);
-      const uploaded = await uploadImage(file, BLOG_COVER_SIZE);
-      update("cover", uploaded.src);
-      notify("Cover uploaded. Save the story to publish it.");
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "That image could not be uploaded.", "error");
-    } finally {
-      setUploadingCover(false);
-    }
-  }
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!valid) return;
-    await onSave({ ...draft, title: draft.title.trim(), slug: slugify(draft.slug), category: draft.category.trim(), excerpt: draft.excerpt.trim() });
-  }
-
-  const field = "mt-1 w-full rounded-md border border-[#d4d0cc] bg-white px-3 py-2 text-sm outline-none focus:border-[#236339] focus:ring-2 focus:ring-[#236339]/15";
-  return <form onSubmit={(event) => void submit(event)} className="space-y-5">
-    <div className="grid gap-4 sm:grid-cols-2">
-      <label className="text-xs font-medium text-[#253e2b] sm:col-span-2">Title<input required value={draft.title} onChange={(event) => { const title = event.target.value; setDraft((current) => ({ ...current, title, slug: slugTouched ? current.slug : slugify(title) })); }} className={field} /></label>
-      <label className="text-xs font-medium text-[#253e2b]">Slug<input required value={draft.slug} onChange={(event) => { setSlugTouched(true); update("slug", slugify(event.target.value)); }} className={field} /></label>
-      <label className="text-xs font-medium text-[#253e2b]">Category<input required value={draft.category} onChange={(event) => update("category", event.target.value)} className={field} /></label>
-      <label className="text-xs font-medium text-[#253e2b]">Publish date<input required type="date" value={draft.publishDate.slice(0, 10)} onChange={(event) => update("publishDate", event.target.value)} className={field} /></label>
-      <label className="text-xs font-medium text-[#253e2b]">Status<select value={draft.status} onChange={(event) => update("status", event.target.value as BlogPost["status"])} className={field}><option value="draft">Draft</option><option value="published">Published</option></select></label>
-      <div className="sm:col-span-2">
-        <label className="text-xs font-medium text-[#253e2b]">Cover image<input required value={draft.cover} onChange={(event) => update("cover", event.target.value)} placeholder="Upload a photo, or paste an address that starts with https://" className={field} /></label>
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-          <label className={`inline-flex min-h-10 cursor-pointer items-center rounded-full border border-[#d4d0cc] bg-white px-4 text-xs font-medium text-[#253e2b] hover:bg-[#faf6ef] focus-within:ring-2 focus-within:ring-[#236339]/30 ${uploadingCover ? "opacity-50" : ""}`}>{uploadingCover ? "Uploading…" : "Upload a photo"}<input type="file" accept={IMAGE_ACCEPT} disabled={uploadingCover} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void uploadCover(file); }} className="sr-only" /></label>
-          <p className="text-[11px] leading-5 text-[#737373]"><strong className="font-semibold text-[#253e2b]">Cover size: {sizeLabel(BLOG_COVER_SIZE.width, BLOG_COVER_SIZE.height)}</strong>, JPG, PNG or WebP. A larger photo is resized and compressed for you.</p>
-        </div>
-      </div>
-      <label className="text-xs font-medium text-[#253e2b] sm:col-span-2">Excerpt<textarea required value={draft.excerpt} onChange={(event) => update("excerpt", event.target.value)} className={`${field} min-h-24 resize-y`} /></label>
-      <div className="sm:col-span-2">
-        <label htmlFor={bodyId} className="text-xs font-medium text-[#253e2b]">Article body</label>
-        <div role="toolbar" className="mt-2 flex flex-wrap gap-1 rounded-t-md border border-b-0 border-[#d4d0cc] bg-[#faf6ef] p-2" aria-label="Rich text controls">
-          <button type="button" onClick={() => insertMarkup("<strong>Bold text</strong>")} className="rounded border bg-white px-2 py-1 font-bold" aria-label="Insert bold text">B</button>
-          <button type="button" onClick={() => insertMarkup("<em>Italic text</em>")} className="rounded border bg-white px-2 py-1 italic" aria-label="Insert italic text">I</button>
-          <button type="button" onClick={() => insertMarkup('<a href="https://">Link text</a>')} className="rounded border bg-white px-2 py-1 underline" aria-label="Insert link">Link</button>
-          <button type="button" onClick={() => insertMarkup("<h3>Section heading</h3>")} className="rounded border bg-white px-2 py-1" aria-label="Insert level three heading">H3</button>
-        </div>
-        <textarea id={bodyId} required value={draft.body} onChange={(event) => update("body", event.target.value)} className={`${field} mt-0 min-h-56 rounded-t-none resize-y leading-6`} />
-      </div>
-    </div>
-    {draft.cover ? <div className="overflow-hidden rounded-md border border-[#e3e0dc]"><img src={draft.cover} alt="Blog cover preview" className="aspect-video w-full object-cover" /></div> : null}
-    <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-[#e3e0dc] bg-white py-3"><div>{!isNew ? <button type="button" disabled={saving} onClick={() => void onDelete()} className="text-xs font-medium text-red-700 underline disabled:opacity-35">Delete story</button> : null}</div><div className="flex gap-2">{isNew ? <span className="inline-flex min-h-10 items-center rounded-full border border-[#d4d0cc] px-4 text-xs text-[#737373]" title="Save this story before previewing it">Save to preview</span> : <Link href={`/blog/${draft.slug}?preview=1`} target="_blank" className="inline-flex min-h-10 items-center rounded-full border border-[#d4d0cc] px-4 text-xs text-[#236339]">Preview ↗</Link>}<PrimaryButton type="submit" disabled={!valid || saving}>{saving ? "Saving…" : draft.status === "published" ? "Publish story" : "Save draft"}</PrimaryButton></div></div>
-  </form>;
-}
-
-export function RepositoryBlogScreen() {
-  const { notify } = useAdminToast();
-  const [posts, setPosts] = useState<BlogPost[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<"all" | BlogPost["status"]>("all");
-  const [editing, setEditing] = useState<{ post: BlogPost; isNew: boolean } | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const values = await readResource<BlogPost[]>("blog");
-      setPosts(values.sort((a, b) => b.publishDate.localeCompare(a.publishDate)));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Blog posts could not load.", "error");
-    } finally {
-      setLoading(false);
-    }
-  }, [notify]);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const closeEditor = useCallback(() => { if (!saving) setEditing(null); }, [saving]);
-  const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return posts.filter((post) => (status === "all" || post.status === status) && (!needle || `${post.title} ${post.slug} ${post.category} ${post.excerpt}`.toLowerCase().includes(needle)));
-  }, [posts, query, status]);
-
-  function createPost() {
-    const id = typeof crypto !== "undefined" && "randomUUID" in crypto ? `blog-${crypto.randomUUID()}` : `blog-${Date.now()}`;
-    setEditing({ isNew: true, post: { id, title: "", slug: "", cover: "", body: "", category: "Style", publishDate: new Date().toISOString().slice(0, 10), excerpt: "", status: "draft" } });
-  }
-
-  async function savePost(post: BlogPost) {
-    setSaving(true);
-    try {
-      const saved = await saveResource("blog", post);
-      setPosts((current) => [saved, ...current.filter((item) => item.id !== saved.id)].sort((a, b) => b.publishDate.localeCompare(a.publishDate)));
-      setEditing(null);
-      notify(saved.status === "published" ? "Blog story published to the shared repository." : "Blog draft saved.");
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Blog story could not be saved.", "error");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function deletePost(post: BlogPost) {
-    if (!window.confirm(`Delete “${post.title || "this story"}”? This cannot be undone.`)) return;
-    setSaving(true);
-    try {
-      await deleteResource("blog", post.id);
-      setPosts((current) => current.filter((item) => item.id !== post.id));
-      setEditing(null);
-      notify("Blog story deleted.");
-    } catch (error) {
-      notify(error instanceof Error ? error.message : "Blog story could not be deleted.", "error");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const publishedCount = posts.filter((post) => post.status === "published").length;
-  const draftCount = posts.length - publishedCount;
-
-  return <section className="mx-auto w-full max-w-[1440px]">
-    <ScreenHeading eyebrow="Content" title="Blog" body="Draft, preview and publish editorial stories from the shared content repository." action={<PrimaryButton onClick={createPost}>New story</PrimaryButton>} />
-    <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center">
-      <label className="min-w-0 flex-1 lg:max-w-md"><span className="sr-only">Search blog stories</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search title, category or excerpt…" className="h-10 w-full rounded-md border border-[#d4d0cc] bg-white px-3 text-sm outline-none focus:border-[#236339] focus:ring-2 focus:ring-[#236339]/15" /></label>
-      <div className="flex max-w-full gap-1 overflow-x-auto pb-1">
-        <FilterButton active={status === "all"} onClick={() => setStatus("all")}>All {posts.length}</FilterButton>
-        <FilterButton active={status === "published"} onClick={() => setStatus("published")}>Published {publishedCount}</FilterButton>
-        <FilterButton active={status === "draft"} onClick={() => setStatus("draft")}>Drafts {draftCount}</FilterButton>
-      </div>
-    </div>
-    {loading ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{Array.from({ length: 6 }, (_, index) => <div key={index} className="h-80 animate-pulse rounded-md border border-[#e3e0dc] bg-[#f1eee9]" />)}</div> : visible.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{visible.map((post) => <article key={post.id} className="overflow-hidden rounded-md border border-[#e3e0dc] bg-white"><img src={post.cover} alt="" className="aspect-video w-full bg-[#faf6ef] object-cover" /><div className="p-4"><div className="flex items-center justify-between gap-3"><span className={`rounded-full px-2 py-1 text-[10px] font-medium ${post.status === "published" ? "bg-[#eaf5ee] text-[#236339]" : "bg-[#f8f1df] text-[#80631c]"}`}>{post.status === "published" ? "Published" : "Draft"}</span><time dateTime={post.publishDate} className="text-[11px] text-[#737373]">{formatDate(post.publishDate)}</time></div><h2 className="mt-3 font-[family-name:var(--font-cormorant)] text-2xl leading-tight text-[#253e2b]">{post.title}</h2><p className="mt-1 text-[10px] font-semibold uppercase tracking-[.1em] text-[#c09a62]">{post.category}</p><p className="mt-3 line-clamp-3 text-sm leading-6 text-[#737373]">{post.excerpt}</p><div className="mt-5 flex flex-wrap items-center gap-3"><button type="button" onClick={() => setEditing({ post, isNew: false })} className="text-xs font-medium text-[#236339] underline">Edit</button><Link href={`/blog/${post.slug}?preview=1`} target="_blank" className="text-xs text-[#236339] underline">Preview storefront ↗</Link><button type="button" onClick={() => void deletePost(post)} className="ml-auto text-xs text-red-700 underline">Delete</button></div></div></article>)}</div> : <EmptyState title="No stories found" body="Clear the search or status filter, or create a new editorial story." />}
-    {editing ? <AccessibleDrawer title={editing.isNew ? "New story" : `Edit ${editing.post.title}`} onClose={closeEditor} busy={saving}><BlogEditor post={editing.post} isNew={editing.isNew} saving={saving} onSave={savePost} onDelete={() => deletePost(editing.post)} /></AccessibleDrawer> : null}
   </section>;
 }

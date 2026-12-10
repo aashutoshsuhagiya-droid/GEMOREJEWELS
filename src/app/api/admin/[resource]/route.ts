@@ -20,6 +20,8 @@ const entities = new Set<EntityName>([
 // src/lib/admin-repository.ts), and restock to cancelling an order.
 type AdminBody = { action?: string; id?: string; value?: Record<string, unknown>; restock?: unknown; builtIn?: unknown; create?: unknown; seo?: unknown; redirect?: unknown; ids?: unknown };
 const DISCOUNTS_ELSEWHERE = "Discounts are saved through Admin → Discounts.";
+// A post's body must pass sanitizeBlogHtml (src/lib/blog-content.ts), so posts are saved through their own routes.
+const POSTS_ELSEWHERE = "Blog posts are saved through Admin → Blog posts.";
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 // What Admin → Welcome offer and the storefront preview read. Only a signed-in admin gets here, and the answer still
@@ -97,6 +99,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
   const { resource } = await params;
   // Discounts have their own routes (src/app/api/admin/discounts), which check every rule.
   if (resource === "discounts") return NextResponse.json({ error: DISCOUNTS_ELSEWHERE }, { status: 400 });
+  if (resource === "blog") return NextResponse.json({ error: POSTS_ELSEWHERE }, { status: 400 });
   const body = await request.json().catch(() => ({})) as AdminBody;
 
   try {
@@ -174,6 +177,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ r
   const { id } = await request.json().catch(() => ({})) as { id?: string };
   if (resource === "orders") return NextResponse.json({ error: "Orders cannot be deleted" }, { status: 405 });
   if (resource === "discounts") return NextResponse.json({ error: DISCOUNTS_ELSEWHERE }, { status: 400 });
+  if (resource === "blog") return NextResponse.json({ error: POSTS_ELSEWHERE }, { status: 400 });
   if (!id || !entities.has(resource as EntityName)) return NextResponse.json({ error: "Invalid delete" }, { status: 400 });
   // A refused delete answers with its reason: a collection that is a built-in page's record or that a discount names,
   // or a product with pieces still to come on a purchase order or that a discount names.

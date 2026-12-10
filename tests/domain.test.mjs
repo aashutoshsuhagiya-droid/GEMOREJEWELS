@@ -11,6 +11,8 @@ import { TYPEAHEAD_RESET_MS, typeaheadMatch } from "../src/lib/option-select.ts"
 import { ENGRAVING_MAX_LENGTH, engravingError, engravingText, normalizeEngraving } from "../src/lib/engraving.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
 import { MENU_LIMITS, appendItem, checkMenu, countItems, defaultMenus, describeLink, findItem, handleFromName, indentItem, itemHeight, itemMoves, megaColumns, menuPlaces, menuSummary, moveItem, moveItemTo, outdentItem, placeMenu, removeItem, resolveMenuItems, tidyLink, updateItem, walkItems } from "../src/lib/menus.ts";
+import { BLOG_COLORS, blogHtmlToEditorHtml, blogHtmlToText, legacyBodyToHtml, parseVideoUrl, renderBlogHtml, sanitizeBlogHtml, storedBodyToHtml, textExcerpt } from "../src/lib/blog-content.ts";
+import { BLOG_LIMITS, DEFAULT_BLOG, blogNames, blogVisibility, checkBlogPost, isPostLive, postListingDescription, postListingTitle } from "../src/lib/blog-posts.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
 import { builtInCollections, builtInSlugs, isBuiltInSlug, selectBuiltInProducts } from "../src/data/built-in-collections.ts";
 import { COLLECTION_LIMITS, applyManualMembers, collectionHandleError, collectionKind, handPickedIds, handleFromTitle, hasHandPicked, matchesRule, readCollectionInput, readSeoInput, reconcileMembership, ruleError, ruleFields } from "../src/lib/collection-rules.ts";
@@ -600,7 +602,8 @@ test("image uploads need an admin session, are stored by content and are served 
   const productEditor = read("src/components/admin/connected-product-editor.tsx");
   assert.doesNotMatch(productEditor, /readAsDataURL|FileReader/, "a product photo is uploaded, not stored inside the product as a data: URL");
   assert.match(productEditor, /uploadImage\(file, PRODUCT_IMAGE_SIZE\)/);
-  assert.match(read("src/components/admin/repository-marketing-content.tsx"), /uploadImage\(file, BLOG_COVER_SIZE\)/);
+  // Since Admin → Blog posts was laid out like Shopify's, the cover is uploaded from the post's own page.
+  assert.match(read("src/components/admin/blog/blog-post-editor.tsx"), /uploadImage\(file, BLOG_COVER_SIZE\)/);
 
   assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Site images", href: "\/admin\/site-images", icon: "image" \}/);
   assert.equal(existsSync(resolve(root, "src/app/admin/site-images/page.tsx")), true);
@@ -3203,4 +3206,145 @@ test("menus: the header, the mobile menu and the footer draw the placed menus, w
     for (const handler of source.split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: every handler answers 401 first`);
   }
   assert.match(repository, /resetDemoData\(\) \{[^}]*ensureMenus\(db\);/, "Reset demo data brings the menus back");
+});
+
+// ── Admin → Blog posts (src/lib/blog-content.ts, src/lib/blog-posts.ts) ──
+
+test("blog posts: the body keeps only the tags the post page draws, and nothing that can run", () => {
+  const clean = sanitizeBlogHtml;
+  assert.equal(clean("<p>Hello <b>bold</b>, <i>it</i> and <u>u</u></p>"), "<p>Hello <strong>bold</strong>, <em>it</em> and <u>u</u></p>", "the browser's own bold and italic are stored as strong and em");
+  assert.equal(clean("plain text"), "<p>plain text</p>", "text at the top level is a paragraph");
+  assert.equal(clean("<p style=\"text-align: center;\">a</p><h2 align=\"right\">b</h2><p style=\"text-align:left\">c</p>"), "<p style=\"text-align:center\">a</p><h2 style=\"text-align:right\">b</h2><p>c</p>", "alignment is kept as one style, left as none");
+  assert.equal(clean("<h1>a</h1><h5>b</h5><h6>c</h6>"), "<h2>a</h2><h4>b</h4><h4>c</h4>", "headings are H2 to H4: the post's title is the page's H1");
+  for (const [input, expected] of [
+    ["<p>x<script>alert(1)</script>y</p>", "<p>xy</p>"],
+    ["<style>p{color:red}</style><p>a</p>", "<p>a</p>"],
+    ["<p onclick=\"x()\" class=\"c\" id=\"i\">a</p>", "<p>a</p>"],
+    ["<p><a href=\"javascript:alert(1)\">a</a></p>", "<p>a</p>"],
+    ["<p><a href=\" JAVASCRIPT:alert(1)\">a</a></p>", "<p>a</p>"],
+    ["<p><a href=\"//evil.example\">a</a></p>", "<p>a</p>"],
+    ["<p><a href=\"data:text/html,x\">a</a></p>", "<p>a</p>"],
+    ["<iframe src=\"https://evil.example\"></iframe><p>a</p>", "<p>a</p>"],
+    ["<p><img src=\"x\" onerror=\"alert(1)\"></p>", ""],
+    ["<p><img src=\"javascript:alert(1)\"></p>", ""],
+    ["<p><img src=\"data:image/png;base64,AA\"></p>", ""],
+    ["<p><span style=\"color:red;background:url(javascript:x)\">a</span></p>", "<p>a</p>"],
+    ["<svg><script>alert(1)</script></svg><p>a</p>", "<p>a</p>"],
+    ["<p>a < b & c > d</p>", "<p>a &lt; b &amp; c &gt; d</p>"],
+    ["<p title=\"\"><a href=\"/x\" onmouseover=\"y\">a</a></p>", "<p><a href=\"/x\">a</a></p>"],
+    ["<!-- <script>alert(1)</script> --><p>a</p>", "<p>a</p>"],
+    ["<p>\"><script>alert(1)</script></p>", "<p>\"&gt;</p>"],
+  ]) assert.equal(clean(input), expected, input);
+  assert.equal(clean("<p><a href=\"https://x.com/a?b=1&amp;c=2\">a</a> <a href=\"/about#x\">b</a> <a href=\"mailto:a@b.co\">c</a> <a href=\"tel:+918849760876\">d</a></p>"), "<p><a href=\"https://x.com/a?b=1&amp;c=2\">a</a> <a href=\"/about#x\">b</a> <a href=\"mailto:a@b.co\">c</a> <a href=\"tel:+918849760876\">d</a></p>", "safe links are kept, their ampersands escaped once");
+  assert.equal(clean("<p><span style=\"color: rgb(27, 56, 43);\">a</span> <span style=\"color:#123456\">b</span> <font color=\"#A3262A\">c</font></p>"), "<p><span style=\"color:#1b382b\">a</span> b <span style=\"color:#a3262a\">c</span></p>", "only the palette's colours are kept");
+  for (const color of BLOG_COLORS) assert.match(color.value, /^#[0-9a-f]{6}$/);
+  assert.equal(clean("<b style=\"font-weight:normal\" id=\"docs-internal\"><p><span style=\"font-weight:700\">Docs</span> text</p></b>"), "<p><strong>Docs</strong> text</p>", "a Google Docs paste keeps its bold and not its wrapper");
+  assert.equal(clean("<b style=\"font-weight:normal;\" id=\"docs-internal\"><span style=\"font-weight:400\">one line</span></b>"), "<p>one line</p>", "a one-line Docs paste is not bold");
+  assert.equal(clean("<ul><li><p>one</p></li><li>two</li></ul><li>orphan</li>"), "<ul><li>one</li><li>two</li></ul><ul><li>orphan</li></ul>");
+  assert.equal(clean("<blockquote><p>one</p><p>two</p></blockquote>"), "<blockquote>one<br>two</blockquote>", "a quote's paragraphs are lines of one quote");
+  assert.equal(clean("<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td><td></td></tr></tbody></table>"), "<table><tbody><tr><th>A</th></tr></tbody><tbody><tr><td>1</td><td><br></td></tr></tbody></table>");
+  assert.equal(clean("<tr><td>no table</td></tr>"), "<p>no table</p>", "a row outside a table is no row, and its text is kept as a paragraph");
+  assert.equal(clean("<div data-video=\"youtube:dQw4w9WgXcQ\" contenteditable=\"false\">YouTube video · <b>x</b></div><p>after</p>"), "<div data-video=\"youtube:dQw4w9WgXcQ\"></div><p>after</p>", "a video is one tag, whatever the editor drew inside it");
+  assert.equal(clean("<div data-video=\"youtube:x&quot;onload\"></div>"), "", "a video with a bad id is dropped");
+  assert.equal(clean("<p><img src=\"/media/abc123.webp\" alt=\"a &quot;ring&quot;\"> <img src=\"https://cdn.example/x.jpg\"></p>"), "<p><img src=\"/media/abc123.webp\" alt=\"a &quot;ring&quot;\"> <img src=\"https://cdn.example/x.jpg\" alt=\"\"></p>");
+  assert.equal(clean("<p>unclosed <strong>bold"), "<p>unclosed <strong>bold</strong></p>");
+  assert.equal(clean("</p></strong>stray"), "<p>stray</p>");
+  assert.equal(clean("<a href=\"/x\"><a href=\"/y\">nested</a></a>"), "<p><a href=\"/x\">nested</a></p>", "no link inside a link");
+  const samples = ["<p>a <b>b <i>c</i></b></p><ul><li>x</li></ul>", "<blockquote><p>q</p><p>r</p></blockquote><table><tr><td>1</td></tr></table>", "text<br>more<h3>h</h3>"];
+  for (const sample of samples) assert.equal(clean(clean(sample)), clean(sample), "sanitizing twice changes nothing");
+});
+
+test("blog posts: old bodies, videos, the page's HTML and plain text", () => {
+  assert.equal(legacyBodyToHtml("Intro with <strong>bold</strong>.\n\n<h3>Heading</h3>\n\nLine one\nline two <a href=\"/faq\">faq</a>"), "<p>Intro with <strong>bold</strong>.</p><h3>Heading</h3><p>Line one<br>line two <a href=\"/faq\">faq</a></p>", "a post saved before keeps its paragraphs, heading, line break and link");
+  assert.equal(storedBodyToHtml("A thoughtful editorial note."), "<p>A thoughtful editorial note.</p>");
+  assert.equal(storedBodyToHtml("<p>New</p>"), "<p>New</p>");
+  assert.equal(storedBodyToHtml("   "), "");
+  assert.deepEqual(parseVideoUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3"), { provider: "youtube", id: "dQw4w9WgXcQ" });
+  assert.deepEqual(parseVideoUrl("youtu.be/dQw4w9WgXcQ"), { provider: "youtube", id: "dQw4w9WgXcQ" });
+  assert.deepEqual(parseVideoUrl("https://youtube.com/shorts/dQw4w9WgXcQ"), { provider: "youtube", id: "dQw4w9WgXcQ" });
+  assert.deepEqual(parseVideoUrl("https://vimeo.com/76979871"), { provider: "vimeo", id: "76979871" });
+  assert.deepEqual(parseVideoUrl("https://player.vimeo.com/video/76979871"), { provider: "vimeo", id: "76979871" });
+  for (const bad of ["https://evil.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/watch?v=<x>", "not a link", "https://vimeo.com/abc"]) assert.equal(parseVideoUrl(bad), null, bad);
+  const page = renderBlogHtml("<div data-video=\"vimeo:76979871\"></div><p><a href=\"https://x.com\">x</a> <a href=\"/faq\">f</a><img src=\"/media/a1.webp\" alt=\"\"></p><table><tbody><tr><td>1</td></tr></tbody></table>");
+  assert.match(page, /<div class="blog-video"><iframe src="https:\/\/player\.vimeo\.com\/video\/76979871" title="Vimeo video" loading="lazy"/);
+  assert.match(renderBlogHtml("<div data-video=\"youtube:dQw4w9WgXcQ\"></div>"), /src="https:\/\/www\.youtube-nocookie\.com\/embed\/dQw4w9WgXcQ"/, "YouTube plays from its no-cookie address");
+  assert.match(page, /<a href="https:\/\/x\.com" rel="noopener noreferrer">x<\/a> <a href="\/faq">f<\/a>/, "links to other websites get rel, the site's own do not");
+  assert.match(page, /<img loading="lazy" src="\/media\/a1\.webp" alt="">/);
+  assert.match(page, /<div class="blog-table"><table>.*<\/table><\/div>/, "a wide table scrolls on its own on a phone");
+  assert.doesNotMatch(renderBlogHtml("<p><script>x</script><img src=x onerror=y></p>"), /script|onerror/, "the page sanitizes again");
+  assert.equal(blogHtmlToText("<h2>Title</h2><p>One &amp; two<br>three</p><div data-video=\"youtube:dQw4w9WgXcQ\"></div>"), "Title One & two three");
+  assert.equal(textExcerpt(`<p>${"word ".repeat(60)}</p>`, 40), "word word word word word word word…");
+  assert.match(blogHtmlToEditorHtml("<div data-video=\"youtube:dQw4w9WgXcQ\"></div>"), /contenteditable="false"/, "in the editor a video can't be typed into");
+});
+
+test("blog posts: a save is checked field by field, and visibility follows status and date", () => {
+  const now = "2026-12-10T10:00:00.000Z";
+  const context = (extra = {}) => ({ id: "blog-x", now, takenHandles: new Set(["taken-handle"]), defaultAuthor: "Asha", ...extra });
+  const ok = checkBlogPost({ title: "  A  guide to  oval diamonds ", body: "<p>Hi<script>x</script></p>", tags: "Rings, rings, Guides ,", status: "published" }, context());
+  assert.equal(ok.errors, undefined);
+  assert.equal(ok.post.title, "A guide to oval diamonds");
+  assert.equal(ok.post.slug, "a-guide-to-oval-diamonds", "the handle is made from the title");
+  assert.equal(ok.post.body, "<p>Hi</p>", "the body is sanitized on save");
+  assert.deepEqual(ok.post.tags, ["Rings", "Guides"], "tags are trimmed, one of each whatever the case");
+  assert.equal(ok.post.author, "Asha", "an empty author is the signed-in admin");
+  assert.equal(ok.post.category, DEFAULT_BLOG);
+  assert.equal(ok.post.publishDate, now, "a post made visible without a date goes live now");
+  assert.equal(ok.post.createdAt, now);
+  assert.equal(checkBlogPost({ title: "T" }, context({ stored: { ...ok.post, createdAt: "2026-01-01T00:00:00.000Z" } })).post.createdAt, "2026-01-01T00:00:00.000Z");
+  assert.equal(checkBlogPost({ title: "Crème brûlée’s day" }, context()).post.slug, "creme-brulees-day");
+
+  const error = (value, field) => checkBlogPost({ title: "T", ...value }, context()).errors?.[field];
+  assert.equal(checkBlogPost({ title: "" }, context()).errors.title, "Enter a title.");
+  assert.equal(error({ title: "x".repeat(BLOG_LIMITS.title) }, "title"), undefined);
+  assert.match(error({ title: "x".repeat(BLOG_LIMITS.title + 1) }, "title"), /up to 255/);
+  assert.equal(error({ excerpt: "x".repeat(BLOG_LIMITS.excerpt) }, "excerpt"), undefined);
+  assert.match(error({ excerpt: "x".repeat(BLOG_LIMITS.excerpt + 1) }, "excerpt"), /up to 500/);
+  assert.equal(error({ seoTitle: "x".repeat(70) }, "seoTitle"), undefined);
+  assert.match(error({ seoTitle: "x".repeat(71) }, "seoTitle"), /up to 70/);
+  assert.equal(error({ seoDescription: "x".repeat(160) }, "seoDescription"), undefined);
+  assert.match(error({ seoDescription: "x".repeat(161) }, "seoDescription"), /up to 160/);
+  assert.match(error({ slug: "taken-handle" }, "slug"), /already uses the handle/);
+  assert.match(error({ slug: "Bad Handle" }, "slug"), /lowercase letters/);
+  assert.match(error({ cover: "javascript:alert(1)" }, "cover"), /Upload an image/);
+  assert.equal(error({ cover: "/media/abc.webp" }, "cover"), undefined);
+  assert.match(error({ tags: Array.from({ length: 21 }, (_, index) => `t${index}`) }, "tags"), /up to 20 tags/);
+  assert.match(error({ tags: ["x".repeat(41)] }, "tags"), /up to 40/);
+  assert.match(error({ author: "x".repeat(81) }, "author"), /up to 80/);
+  assert.match(error({ category: "x".repeat(61) }, "category"), /up to 60/);
+  assert.match(error({ publishDate: "soon" }, "publishDate"), /valid date/);
+  assert.match(error({ body: `<p>${"x".repeat(200_001)}</p>` }, "body"), /at most 200,000/);
+
+  assert.equal(blogVisibility({ status: "draft", publishDate: "2020-01-01" }, Date.parse(now)), "hidden");
+  assert.equal(blogVisibility({ status: "published", publishDate: "2026-12-10T09:59:59.000Z" }, Date.parse(now)), "visible");
+  assert.equal(blogVisibility({ status: "published", publishDate: now }, Date.parse(now)), "visible", "visible from that very moment");
+  assert.equal(blogVisibility({ status: "published", publishDate: "2026-12-10T10:00:00.001Z" }, Date.parse(now)), "scheduled");
+  assert.equal(blogVisibility({ status: "published", publishDate: "2026-12-03" }, Date.parse(now)), "visible", "a date saved before posts had times still reads");
+  assert.equal(isPostLive({ status: "published", publishDate: "2027-01-01" }, Date.parse(now)), false);
+  assert.equal(postListingTitle({ title: "T", seoTitle: " " }), "T");
+  assert.equal(postListingDescription({ excerpt: "", body: "<p>First words</p>", seoDescription: "" }), "First words");
+  assert.deepEqual(blogNames([{ category: "Style" }, { category: "Guides" }, { category: "Style" }]), ["Guides", "News", "Style"], "News is always a choice, as on Shopify");
+  assert.deepEqual(blogNames([]), [DEFAULT_BLOG]);
+});
+
+test("blog posts: the journal shows live posts through the sanitizer, and posts change only through their own routes", () => {
+  const post = read("src/app/blog/[slug]/page.tsx");
+  assert.match(post, /dangerouslySetInnerHTML=\{\{ __html: renderBlogHtml\(post\.body\) \}\}/, "the post page draws the body through renderBlogHtml");
+  assert.doesNotMatch(post, /sanitizeLimitedMarkup|post\.body\.split/, "the old line-by-line drawing is gone");
+  assert.match(post, /if \(isPostLive\(post, Date\.now\(\)\)\) return \{ post, isPreview: false \};/);
+  const asks = post.indexOf("adminRepository.resolveRedirect(`/blog/${slug}`)");
+  assert.ok(asks > 0 && asks < post.indexOf("notFound();"), "a changed handle's old address redirects before 404");
+  assert.match(read("src/app/blog/page.tsx"), /adminRepository\.blogPosts\(db => livePosts\(db\)\)/);
+  assert.match(read("src/app/sitemap.ts"), /\.filter\(post => isPostLive\(post, now\)\)/, "a scheduled post is not in the sitemap before its time");
+  const generic = read("src/app/api/admin/[resource]/route.ts");
+  assert.equal(generic.split('if (resource === "blog") return NextResponse.json({ error: POSTS_ELSEWHERE }, { status: 400 });').length - 1, 2, "the generic route refuses to save or delete a post");
+  const store = read("src/lib/blog-store.ts");
+  assert.match(store, /if \(seenEditedAt !== \(stored\.editedAt \?\? null\)\) return \{ status: 409, error: STALE_POST/, "a save from an old copy is refused");
+  assert.match(store, /const check = checkBlogPost\(value,/, "every save passes the checks, the sanitizer among them");
+  for (const route of ["src/app/api/admin/blog-posts/route.ts", "src/app/api/admin/blog-posts/[id]/route.ts"]) {
+    for (const handler of read(route).split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*(?:const session = await getAdminSession\(\);\s*if \(!session\)|if \(!await getAdminSession\(\)\)) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: 401 first`);
+  }
+  const editor = read("src/components/admin/blog/blog-content-editor.tsx");
+  assert.match(editor, /const html = sanitizeBlogHtml\(element\.innerHTML\);/, "what the browser writes is read back through the sanitizer");
+  assert.match(editor, /const \[initialMarkup\] = useState\(\(\) => \(\{ __html: blogHtmlToEditorHtml\(value\) \}\)\);/, "the editor's markup object is made once");
+  assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Blog posts", href: "\/admin\/blog", icon: "pen" \}/);
 });
