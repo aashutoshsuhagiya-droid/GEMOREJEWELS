@@ -925,6 +925,326 @@ test("payment, shipping and refund mutations keep linked records in sync", () =>
   assert.match(adminRoute, /Use the payment or refund action/, "generic order writes must not bypass invoice invariants");
 });
 
+// ── Discounts (src/lib/discounts.ts) ──
+// A small catalogue: Aaria rings pA and pB, an Aaria ring pC, hoops pH (a built-in Earrings page), and the
+// built-in Engagement Rings page holding the rings.
+const loadDiscounts = () => import("../src/lib/discounts.ts");
+const DISCOUNT_NOW = Date.parse("2026-12-10T12:00:00.000Z");
+const DISCOUNT_NOW_ISO = new Date(DISCOUNT_NOW).toISOString();
+const discountCollections = { pA: ["aaria"], pB: ["aaria"], pC: ["aaria"], pH: [], pa: [], pb: [] };
+const discountBuiltIn = { engagement: ["pA", "pB", "pC"], earrings: ["pH"] };
+const discountCovers = (items, productId) => items.kind === "products"
+  ? items.productIds.includes(productId)
+  : items.collections.some(ref => "builtIn" in ref ? (discountBuiltIn[ref.builtIn] ?? []).includes(productId) : (discountCollections[productId] ?? []).includes(ref.id));
+const discountRecord = (overrides = {}) => ({
+  id: "d1", type: "amount-off-order", method: "code", code: "SAVE10", title: "", value: { kind: "percentage", percent: 10 },
+  eligibility: { kind: "all" }, minimum: { kind: "none" }, usageLimit: null, oncePerCustomer: false,
+  combinesWith: { product: false, order: false, shipping: false }, startsAt: "2026-12-01T00:00:00.000Z", endsAt: null,
+  tags: [], used: 0, createdAt: "2026-12-01T00:00:00.000Z", editedAt: "2026-12-01T00:00:00.000Z", baseCurrency: "USD", ...overrides,
+});
+const bagLines = (...lines) => lines.map(([productId, unitCents, quantity = 1], index) => ({ key: `line-${index}`, productId, unitCents, quantity }));
+const aaria = { kind: "collections", collections: [{ id: "aaria" }] };
+const builtIn = slug => ({ kind: "collections", collections: [{ builtIn: slug }] });
+const productsList = (...productIds) => ({ kind: "products", productIds });
+async function priceWith(discounts, lines, codes = [], extra = {}) {
+  const { priceBag } = await loadDiscounts();
+  return priceBag({ lines, discounts, codes, customer: null, customerUses: () => 0, now: DISCOUNT_NOW, covers: discountCovers, ...extra });
+}
+const codeStatus = (price, code) => price.codes.find(item => item.code === code)?.status;
+const appliedIds = price => price.applied.map(item => item.id);
+
+test("a discount's fields are checked at their limits, and an automatic discount drops the fields only codes have", async () => {
+  const { checkDiscount } = await loadDiscounts();
+  const context = {
+    id: "new-1", takenCodes: new Set(["TAKEN"]), now: DISCOUNT_NOW_ISO,
+    productExists: id => ["pA", "pB", "pH"].includes(id),
+    collectionExists: ref => "builtIn" in ref ? ["engagement", "earrings"].includes(ref.builtIn) : ref.id === "aaria",
+    customerExists: id => id === "c1",
+  };
+  const base = { type: "amount-off-products", method: "code", code: "aaria15", value: { kind: "percentage", percent: 15 }, appliesTo: aaria, startsAt: "2026-12-10T10:00:00.000Z", endsAt: null };
+  const check = (changes, stored) => checkDiscount({ ...base, ...changes }, stored ? { ...context, stored } : context);
+  const fields = (changes, stored) => Object.keys(check(changes, stored).errors ?? {});
+
+  const saved = check({}).discount;
+  assert.equal(saved.code, "AARIA15", "a code is stored in capitals");
+  assert.deepEqual([saved.id, saved.used, saved.createdAt, saved.editedAt, saved.endsAt], ["new-1", 0, DISCOUNT_NOW_ISO, DISCOUNT_NOW_ISO, null]);
+  assert.deepEqual(saved.combinesWith, { product: false, order: false, shipping: false }, "nothing combines unless it is ticked");
+
+  for (const [code, ok] of [["ab", false], ["abc", true], ["A".repeat(40), true], ["A".repeat(41), false], ["BAD CODE", false], ["A%B", false], ["taken", false], ["a-b_c", true]]) {
+    assert.deepEqual(fields({ code }), ok ? [] : ["code"], `code ${code}`);
+  }
+  for (const [percent, ok] of [[0, false], [0.01, true], [12.34, true], [12.345, false], [100, true], [100.01, false], ["10", false]]) {
+    assert.deepEqual(fields({ value: { kind: "percentage", percent } }), ok ? [] : ["value"], `percent ${percent}`);
+  }
+  for (const [amount, ok] of [[0, false], [0.01, true], [1_000_000, true], [1_000_000.01, false], [5.555, false]]) {
+    assert.deepEqual(fields({ value: { kind: "fixed", amount, oncePerOrder: false } }), ok ? [] : ["value"], `amount ${amount}`);
+  }
+  assert.deepEqual(fields({ appliesTo: productsList() }), ["appliesTo"], "at least one product");
+  assert.deepEqual(fields({ appliesTo: productsList("pA", "gone") }), ["appliesTo"], "every product must exist");
+  assert.deepEqual(fields({ appliesTo: productsList(...Array.from({ length: 101 }, (_, index) => `p${index}`)) }), ["appliesTo"], "100 at most");
+  assert.deepEqual(check({ appliesTo: productsList("pA", "pA", "pB") }).discount.appliesTo.productIds, ["pA", "pB"], "each once");
+  assert.deepEqual(fields({ appliesTo: { kind: "collections", collections: [{ builtIn: "engagement" }, { id: "aaria" }] } }), []);
+  assert.deepEqual(fields({ appliesTo: { kind: "collections", collections: [{ id: "engagement" }] } }), ["appliesTo"], "a built-in page is named by its slug, not as a record");
+  for (const [usageLimit, ok] of [[0, false], [1, true], [1_000_000, true], [1_000_001, false], [2.5, false], [null, true]]) {
+    assert.deepEqual(fields({ usageLimit }), ok ? [] : ["usageLimit"], `usage limit ${usageLimit}`);
+  }
+  assert.deepEqual(fields({ eligibility: { kind: "segments", tags: Array.from({ length: 21 }, (_, index) => `tag${index}`) } }), ["eligibility"], "20 segments at most");
+  assert.deepEqual(fields({ eligibility: { kind: "segments", tags: ["x".repeat(41)] } }), ["eligibility"], "a segment has 40 characters at most");
+  assert.deepEqual(check({ eligibility: { kind: "segments", tags: ["VIP", "vip", " Repeat "] } }).discount.eligibility.tags, ["VIP", "Repeat"]);
+  assert.deepEqual(fields({ eligibility: { kind: "customers", customerIds: ["c1", "c9"] } }), ["eligibility"], "every customer must exist");
+  assert.deepEqual(fields({ minimum: { kind: "quantity", quantity: 101 } }), ["minimum"]);
+  assert.deepEqual(fields({ minimum: { kind: "amount", amount: 500 } }), []);
+  assert.deepEqual(fields({ tags: Array.from({ length: 21 }, (_, index) => `t${index}`) }), ["tags"], "20 admin tags at most");
+  assert.deepEqual(fields({ endsAt: "2026-12-10T10:00:00.000Z" }), ["endsAt"], "the end must be after the start");
+  assert.deepEqual(fields({ endsAt: "2026-12-10T10:01:00.000Z" }), []);
+  assert.deepEqual(fields({ startsAt: "not a date" }), ["startsAt"]);
+
+  const bxgy = { type: "buy-x-get-y", buys: { requirement: "quantity", quantity: 1, items: builtIn("engagement") }, gets: { quantity: 1, items: builtIn("earrings"), maxUsesPerOrder: null, value: { kind: "free" } } };
+  assert.deepEqual(fields(bxgy), []);
+  assert.deepEqual(fields({ ...bxgy, buys: { ...bxgy.buys, quantity: 0 } }), ["buysQuantity"]);
+  assert.deepEqual(fields({ ...bxgy, buys: { requirement: "amount", amount: 0, items: aaria } }), ["buysAmount"]);
+  assert.deepEqual(fields({ ...bxgy, gets: { ...bxgy.gets, quantity: 101 } }), ["getsQuantity"]);
+  assert.deepEqual(fields({ ...bxgy, gets: { ...bxgy.gets, maxUsesPerOrder: 0 } }), ["maxUsesPerOrder"]);
+  assert.deepEqual(fields({ ...bxgy, gets: { ...bxgy.gets, value: { kind: "percentage", percent: 101 } } }), ["getsValue"]);
+  assert.equal(check({ ...bxgy, minimum: { kind: "amount", amount: 50 } }).discount.minimum.kind, "none", "buy X get Y has no minimum");
+
+  const automatic = check({ type: "amount-off-order", method: "automatic", title: "  Winter   sale ", code: "IGNORED", appliesTo: undefined, usageLimit: 5, oncePerCustomer: true }).discount;
+  assert.deepEqual([automatic.code, automatic.title, automatic.usageLimit, automatic.oncePerCustomer], ["", "Winter sale", null, false], "an automatic discount has a title and no usage fields");
+  assert.deepEqual(fields({ method: "automatic", title: "" }), ["title"]);
+  assert.deepEqual(fields({ method: "automatic", title: "x".repeat(81) }), ["title"]);
+  assert.equal(check({ type: "free-shipping", value: { kind: "percentage", percent: 10 } }).discount.value, undefined, "free shipping has no value");
+
+  // An edit: the type and the method are fixed, and used and createdAt come from the stored record.
+  const stored = { ...saved, id: "d7", code: "OLD CODE!", used: 34, createdAt: "2026-01-01T00:00:00.000Z" };
+  assert.deepEqual(fields({ type: "amount-off-order" }, stored), ["type"]);
+  assert.deepEqual(fields({ method: "automatic", title: "x" }, stored), ["method"]);
+  const edited = check({ code: "old code!", used: 999, createdAt: "2030-01-01T00:00:00.000Z" }, stored).discount;
+  assert.deepEqual([edited.code, edited.used, edited.createdAt], ["OLD CODE!", 34, "2026-01-01T00:00:00.000Z"], "an old code keeps its characters, and used is never taken from the request");
+  assert.deepEqual(fields({ code: "NEW CODE!" }, stored), ["code"], "a changed code follows the new rules");
+});
+
+test("a discount is Scheduled before its start, Active from it, and Expired from its end", async () => {
+  const { discountStatus, discountEndDay } = await loadDiscounts();
+  const record = { startsAt: "2026-12-10T12:00:00.000Z", endsAt: "2026-12-11T00:00:00.000Z" };
+  assert.equal(discountStatus(record, Date.parse(record.startsAt) - 1), "scheduled");
+  assert.equal(discountStatus(record, Date.parse(record.startsAt)), "active");
+  assert.equal(discountStatus(record, Date.parse(record.endsAt) - 1), "active");
+  assert.equal(discountStatus(record, Date.parse(record.endsAt)), "expired");
+  assert.equal(discountStatus({ ...record, endsAt: null }, Date.parse("2099-01-01")), "active", "no end date never expires");
+  assert.equal(discountEndDay("2027-01-01T00:00:00.000Z"), "2026-12-31", "the last day is the day before a midnight end");
+  assert.equal(discountEndDay("2026-12-31T18:29:00.000Z"), "2026-12-31");
+  assert.equal(discountEndDay(null), null);
+});
+
+test("discounts from before this change are moved once, and run through the date they showed", async () => {
+  const { isLegacyDiscount, migrateLegacyDiscount } = await loadDiscounts();
+  const context = { now: DISCOUNT_NOW_ISO, products: [{ id: "prod-1", slug: "aaria-pear-poise" }], collections: [{ id: "aaria", slug: "aaria" }, { id: "ready-to-ship", slug: "ready-to-ship" }], isBuiltInSlug: slug => slug === "ready-to-ship" || slug === "engagement" };
+  const old = { id: "disc-1", code: "GEMOIRE-10", type: "percentage", value: 10, scope: "sitewide", expiresAt: "2026-12-31", usageCount: 34, usageCap: 100, status: "active" };
+  const moved = migrateLegacyDiscount(old, context);
+  assert.deepEqual(
+    { type: moved.type, method: moved.method, code: moved.code, value: moved.value, used: moved.used, usageLimit: moved.usageLimit, endsAt: moved.endsAt, startsAt: moved.startsAt, eligibility: moved.eligibility, minimum: moved.minimum, oncePerCustomer: moved.oncePerCustomer, combinesWith: moved.combinesWith, tags: moved.tags },
+    { type: "amount-off-order", method: "code", code: "GEMOIRE-10", value: { kind: "percentage", percent: 10 }, used: 34, usageLimit: 100, endsAt: "2027-01-01T00:00:00.000Z", startsAt: DISCOUNT_NOW_ISO, eligibility: { kind: "all" }, minimum: { kind: "none" }, oncePerCustomer: false, combinesWith: { product: false, order: false, shipping: false }, tags: [] },
+  );
+  const shipping = migrateLegacyDiscount({ ...old, id: "disc-2", code: "SHIPWITHCARE", type: "shipping", value: 0, expiresAt: "2027-01-31", usageCount: 18, usageCap: 50 }, context);
+  assert.deepEqual([shipping.type, shipping.value, shipping.used, shipping.usageLimit, shipping.endsAt], ["free-shipping", undefined, 18, 50, "2027-02-01T00:00:00.000Z"]);
+  const fixedProduct = migrateLegacyDiscount({ ...old, type: "fixed", value: 50, scope: "product", scopeId: "aaria-pear-poise" }, context);
+  assert.deepEqual([fixedProduct.type, fixedProduct.value, fixedProduct.appliesTo], ["amount-off-products", { kind: "fixed", amount: 50, oncePerOrder: true }, productsList("prod-1")], "a slug becomes the product's id, and a fixed amount stays once per order");
+  assert.deepEqual(migrateLegacyDiscount({ ...old, scope: "category", scopeId: "ready-to-ship" }, context).appliesTo, builtIn("ready-to-ship"), "the built-in page's own record becomes the page");
+  assert.deepEqual(migrateLegacyDiscount({ ...old, scope: "category", scopeId: "aaria" }, context).appliesTo, aaria);
+  assert.equal(migrateLegacyDiscount({ ...old, status: "expired" }, context).endsAt, DISCOUNT_NOW_ISO, "a stored expired code ends at the move");
+  assert.equal(migrateLegacyDiscount({ ...old, status: "scheduled" }, context).endsAt, DISCOUNT_NOW_ISO, "so does one stored as scheduled, which checkout refused");
+  assert.equal(isLegacyDiscount(old), true);
+  assert.equal(isLegacyDiscount(moved), false, "a record in the new shape is left alone");
+});
+
+test("amount off products: a percentage per line, a fixed amount per piece or once per order to the cent, and a minimum on covered lines only", async () => {
+  const { percentOf, shareByTotals, quoteInUsd } = await loadDiscounts();
+  assert.deepEqual([percentOf(10, 15), percentOf(10, 5), percentOf(30, 5), percentOf(29, 5), percentOf(246914, 15)], [2, 1, 2, 1, 37037], "rounded half up");
+  assert.deepEqual(shareByTotals(1, [1, 1]), [1, 0], "a tie goes to the earlier line");
+  assert.deepEqual(shareByTotals(5, [1, 1, 1]), [2, 2, 1]);
+  const lines = bagLines(["pA", 200000], ["pB", 123457, 2], ["pH", 339900]);
+  const percent = await priceWith([discountRecord({ type: "amount-off-products", value: { kind: "percentage", percent: 15 }, appliesTo: aaria })], lines, ["save10"]);
+  assert.deepEqual(percent.lines.map(line => line.discount), [30000, 37037, 0]);
+  assert.equal(percent.discountTotal, 67037);
+  const each = await priceWith([discountRecord({ type: "amount-off-products", value: { kind: "fixed", amount: 1500, oncePerOrder: false }, appliesTo: aaria })], lines, ["SAVE10"]);
+  assert.deepEqual(each.lines.map(line => line.discount), [150000, 246914, 0], "never more than a piece's price");
+  // The cap counts when discounts are weighed against each other: $1,500 off each of two $1,234.57 pieces is $2,469.14,
+  // less than $2,500 off the order.
+  const eachOnB = discountRecord({ id: "each", code: "EACH", type: "amount-off-products", value: { kind: "fixed", amount: 1500, oncePerOrder: false }, appliesTo: productsList("pB") });
+  const flat2500 = discountRecord({ id: "flat", code: "FLAT", value: { kind: "fixed", amount: 2500, oncePerOrder: true } });
+  assert.deepEqual(appliedIds(await priceWith([eachOnB, flat2500], lines, ["EACH", "FLAT"])), ["flat"]);
+  const once = await priceWith([discountRecord({ type: "amount-off-products", value: { kind: "fixed", amount: 100, oncePerOrder: true }, appliesTo: aaria })], lines, ["SAVE10"]);
+  assert.deepEqual(once.lines.map(line => line.discount), [4475, 5525, 0], "$100 shared by the covered lines' totals, adding up exactly");
+  const minimum = await priceWith([discountRecord({ type: "amount-off-products", value: { kind: "percentage", percent: 15 }, appliesTo: aaria, minimum: { kind: "amount", amount: 5000 } })], lines, ["SAVE10"]);
+  assert.deepEqual(minimum.codes, [{ code: "SAVE10", status: "minimum", missingCents: 53086 }], "only the Aaria lines count towards the minimum, though the bag is over $5,000");
+  assert.deepEqual(quoteInUsd(minimum).codes, [{ code: "SAVE10", status: "minimum", missingAmount: 530.86 }]);
+  const pieces = await priceWith([discountRecord({ type: "amount-off-products", value: { kind: "percentage", percent: 15 }, appliesTo: aaria, minimum: { kind: "quantity", quantity: 4 } })], lines, ["SAVE10"]);
+  assert.deepEqual(pieces.codes, [{ code: "SAVE10", status: "minimum", missingPieces: 1 }]);
+});
+
+test("amount off order is worked out on the subtotal less the product discounts, and order discounts share one base", async () => {
+  const lines = bagLines(["pA", 200000], ["pH", 339900]);
+  const product = discountRecord({ id: "p15", code: "AARIA15", type: "amount-off-products", value: { kind: "percentage", percent: 15 }, appliesTo: aaria, combinesWith: { product: false, order: true, shipping: false } });
+  const order = discountRecord({ id: "o10", code: "TEN", combinesWith: { product: true, order: false, shipping: false } });
+  const both = await priceWith([product, order], lines, ["TEN", "AARIA15"]);
+  assert.deepEqual(both.applied.map(item => [item.id, item.amount]), [["o10", 50990], ["p15", 30000]], "10% of $5,099 after $300 off the ring");
+  assert.deepEqual([both.subtotal, both.discountTotal, both.total], [539900, 80990, 458910]);
+  const ten = discountRecord({ id: "o10", code: "TEN", combinesWith: { product: false, order: true, shipping: false } });
+  const flat = discountRecord({ id: "o200", code: "FLAT", value: { kind: "fixed", amount: 200, oncePerOrder: true }, combinesWith: { product: false, order: true, shipping: false } });
+  assert.equal((await priceWith([ten, flat], lines, ["TEN", "FLAT"])).discountTotal, 53990 + 20000, "each on the same base");
+  const big = discountRecord({ id: "o90", code: "NINETY", value: { kind: "percentage", percent: 90 }, combinesWith: { product: false, order: true, shipping: false } });
+  const half = discountRecord({ id: "o50", code: "HALF", value: { kind: "percentage", percent: 50 }, combinesWith: { product: false, order: true, shipping: false } });
+  const capped = await priceWith([big, half], lines, ["HALF", "NINETY"]);
+  assert.deepEqual(capped.applied.map(item => [item.id, item.amount]), [["o90", 485910], ["o50", 53990]], "the one kept last gives way");
+  assert.deepEqual([capped.discountTotal, capped.total], [539900, 0], "never below 0");
+});
+
+test("buy X get Y discounts the cheapest pieces it gets, takes pieces only one side holds first, and stops at its limits", async () => {
+  const { buyXGetYAmounts } = await loadDiscounts();
+  const bxgy = (buys, gets) => ({ buys, gets: { maxUsesPerOrder: null, value: { kind: "free" }, quantity: 1, ...gets } });
+  const amounts = (discount, lines) => buyXGetYAmounts(discount, lines, discountCovers);
+  const sameSet = bxgy({ requirement: "quantity", quantity: 1, items: aaria }, { items: aaria });
+  assert.deepEqual(amounts(sameSet, bagLines(["pA", 200000], ["pB", 100000])), { lineAmounts: [0, 100000], uses: 1 }, "buy 1 get 1: the cheaper piece is free");
+  assert.deepEqual(amounts(sameSet, bagLines(["pA", 200000], ["pB", 100000, 2])), { lineAmounts: [0, 100000], uses: 1 }, "the third piece has nothing left to be bought with");
+  assert.deepEqual(amounts(sameSet, bagLines(["pA", 200000, 2], ["pB", 100000, 2])), { lineAmounts: [0, 200000], uses: 2 });
+  const half = { ...sameSet, gets: { ...sameSet.gets, value: { kind: "percentage", percent: 50 } } };
+  assert.deepEqual(amounts(half, bagLines(["pA", 200000], ["pB", 100000], ["pC", 50001])).lineAmounts, [0, 0, 25001], "50% of the cheapest, rounded half up");
+  const ringAndHoops = bxgy({ requirement: "quantity", quantity: 1, items: builtIn("engagement") }, { items: builtIn("earrings"), value: { kind: "percentage", percent: 50 } });
+  const ringsAndHoops = bagLines(["pA", 200000, 2], ["pH", 339900, 2]);
+  assert.deepEqual(amounts(ringAndHoops, ringsAndHoops), { lineAmounts: [0, 339900], uses: 2 });
+  assert.deepEqual(amounts({ ...ringAndHoops, gets: { ...ringAndHoops.gets, maxUsesPerOrder: 1 } }, ringsAndHoops), { lineAmounts: [0, 169950], uses: 1 }, "at most 1 use per order");
+  // B inside Y, and Y inside B: taking a shared piece first would miss the one use there is.
+  assert.deepEqual(amounts(bxgy({ requirement: "quantity", quantity: 1, items: productsList("pa") }, { items: productsList("pa", "pb") }), bagLines(["pa", 3000], ["pb", 5000])), { lineAmounts: [0, 5000], uses: 1 });
+  assert.deepEqual(amounts(bxgy({ requirement: "quantity", quantity: 1, items: productsList("pa", "pb") }, { items: productsList("pb") }), bagLines(["pb", 5000], ["pa", 3000])), { lineAmounts: [5000, 0], uses: 1 });
+  assert.deepEqual(amounts(bxgy({ requirement: "quantity", quantity: 1, items: productsList("pa", "pb") }, { items: productsList("pb") }), bagLines(["pa", 3000, 2], ["pb", 5000, 2])), { lineAmounts: [0, 10000], uses: 2 }, "the dearer pb is not spent as a buy while a cheaper pa can be");
+  const spend = bxgy({ requirement: "amount", amount: 2500, items: aaria }, { items: builtIn("earrings") });
+  assert.deepEqual(amounts(spend, bagLines(["pA", 200000], ["pB", 100000], ["pH", 339900])), { lineAmounts: [0, 0, 339900], uses: 1 }, "$3,000 of Aaria reaches the $2,500");
+  assert.deepEqual(amounts(spend, bagLines(["pA", 200000], ["pH", 339900])).uses, 0, "$2,000 does not");
+  const each = bxgy({ requirement: "quantity", quantity: 1, items: aaria }, { items: builtIn("earrings"), value: { kind: "amount-off-each", amount: 5000 } });
+  assert.deepEqual(amounts(each, bagLines(["pA", 200000], ["pH", 339900])).lineAmounts, [0, 339900], "never more than the piece");
+  assert.deepEqual(amounts({ ...each, gets: { ...each.gets, quantity: 2 } }, bagLines(["pA", 200000], ["pH", 339900])).uses, 0, "too few pieces to get");
+  const price = await priceWith([discountRecord({ type: "buy-x-get-y", method: "automatic", code: "", title: "Ring and hoops", value: undefined, ...ringAndHoops })], bagLines(["pA", 200000]));
+  assert.deepEqual([price.applied, price.codes], [[], []], "an automatic discount the bag does not qualify for is left out without a word");
+});
+
+test("discounts that can't be combined: the one that saves more is kept, codes first on a tie, one product discount per line", async () => {
+  const { canCombine } = await loadDiscounts();
+  const ofKind = (type, combinesWith) => ({ type, combinesWith: { product: false, order: false, shipping: false, ...combinesWith } });
+  assert.equal(canCombine(ofKind("amount-off-products", { order: true }), ofKind("amount-off-order", { product: true })), true);
+  assert.equal(canCombine(ofKind("amount-off-products", { order: true }), ofKind("amount-off-order", {})), false, "both sides must allow it");
+  assert.equal(canCombine(ofKind("amount-off-order", { product: true }), ofKind("amount-off-products", {})), false);
+  assert.equal(canCombine(ofKind("buy-x-get-y", { product: true }), ofKind("amount-off-products", { product: true })), true, "two product discounts both tick product");
+  const lines = bagLines(["pA", 200000], ["pH", 339900]);
+  const ten = discountRecord({ id: "o10", code: "TEN" });
+  const flat = discountRecord({ id: "o1000", code: "FLAT", value: { kind: "fixed", amount: 1000, oncePerOrder: true } });
+  for (const codes of [["TEN", "FLAT"], ["FLAT", "TEN"]]) {
+    const price = await priceWith([ten, flat], lines, codes);
+    assert.deepEqual(appliedIds(price), ["o1000"], "$1,000 saves more than 10% of $5,399");
+    assert.deepEqual(price.codes.find(item => item.code === "TEN"), { code: "TEN", status: "combination", against: "FLAT" });
+  }
+  const a = discountRecord({ id: "a", code: "A1", value: { kind: "fixed", amount: 100, oncePerOrder: true } });
+  const b = discountRecord({ id: "b", code: "A2", value: { kind: "fixed", amount: 100, oncePerOrder: true } });
+  assert.deepEqual(appliedIds(await priceWith([a, b], lines, ["A2", "A1"])), ["b"], "a tie keeps the code added first");
+  const autoFirst = discountRecord({ id: "auto1", method: "automatic", code: "", title: "Early", value: { kind: "fixed", amount: 100, oncePerOrder: true }, startsAt: "2026-11-01T00:00:00.000Z" });
+  const autoLater = discountRecord({ id: "auto0", method: "automatic", code: "", title: "Later", value: { kind: "fixed", amount: 100, oncePerOrder: true }, startsAt: "2026-12-01T00:00:00.000Z" });
+  assert.deepEqual(appliedIds(await priceWith([autoLater, autoFirst, a], lines, ["A1"])), ["a"], "a code before an automatic discount on a tie");
+  assert.deepEqual(appliedIds(await priceWith([autoLater, autoFirst], lines)), ["auto1"], "automatic discounts by their start");
+  // One product discount per line: the line takes the one that gives it the most.
+  const aariaTen = discountRecord({ id: "aaria10", code: "AARIA10", type: "amount-off-products", appliesTo: aaria, combinesWith: { product: true, order: false, shipping: false } });
+  const ringTwenty = discountRecord({ id: "ring20", code: "RING20", type: "amount-off-products", value: { kind: "percentage", percent: 20 }, appliesTo: productsList("pA"), combinesWith: { product: true, order: true, shipping: false } });
+  const perLine = await priceWith([aariaTen, ringTwenty], bagLines(["pA", 200000], ["pB", 100000]), ["AARIA10", "RING20"]);
+  assert.deepEqual(perLine.lines.map(line => line.discounts.map(item => [item.id, item.amount])), [[["ring20", 40000]], [["aaria10", 10000]]]);
+  // A kept discount that ends up giving nothing is dropped, and the choice is made again without it.
+  const ringTen = discountRecord({ id: "ring10", code: "RING10", type: "amount-off-products", appliesTo: productsList("pA"), combinesWith: { product: true, order: false, shipping: false } });
+  const fifty = discountRecord({ id: "o50", code: "FIFTY", value: { kind: "fixed", amount: 50, oncePerOrder: true }, combinesWith: { product: true, order: false, shipping: false } });
+  const rerun = await priceWith([ringTwenty, ringTen, fifty], bagLines(["pA", 200000]), ["RING20", "RING10", "FIFTY"]);
+  assert.deepEqual(rerun.applied.map(item => [item.id, item.amount]), [["ring20", 40000], ["o50", 5000]], "RING10 no longer blocks FIFTY once it is dropped");
+  assert.deepEqual([codeStatus(rerun, "RING10"), codeStatus(rerun, "FIFTY")], ["no-effect", "applied"]);
+  // Free shipping saves nothing in money: it is kept beside a money discount it combines with, and loses to one it does not.
+  const ship = discountRecord({ id: "ship", code: "SHIP", type: "free-shipping", value: undefined, combinesWith: { product: false, order: true, shipping: false } });
+  const tenShip = discountRecord({ id: "o10", code: "TEN", combinesWith: { product: false, order: false, shipping: true } });
+  const together = await priceWith([ship, tenShip], lines, ["SHIP", "TEN"]);
+  assert.deepEqual([appliedIds(together), together.freeShipping], [["o10", "ship"], true]);
+  const apart = await priceWith([ship, ten], lines, ["SHIP", "TEN"]);
+  assert.deepEqual([appliedIds(apart), apart.freeShipping, codeStatus(apart, "SHIP")], [["o10"], false, "combination"]);
+});
+
+test("every code that is not applied says why, and the sentence is written in the shopper's currency", async () => {
+  const { codeReasonText, quoteInUsd } = await loadDiscounts();
+  const lines = bagLines(["pA", 200000], ["pH", 339900]);
+  const reason = async (discount, extra = {}) => codeStatus(await priceWith([discount], lines, [discount.code], extra), discount.code);
+  assert.equal(codeStatus(await priceWith([], lines, ["nope"]), "NOPE"), "unknown");
+  assert.equal(await reason(discountRecord({ code: "LATER", startsAt: "2026-12-12T00:00:00.000Z" })), "scheduled");
+  assert.equal(await reason(discountRecord({ code: "OVER", endsAt: DISCOUNT_NOW_ISO })), "expired");
+  assert.equal(await reason(discountRecord({ code: "FULL", usageLimit: 5, used: 5 })), "used-up");
+  assert.equal(await reason(discountRecord({ code: "FULL", usageLimit: 5, used: 4 })), "applied");
+  assert.equal(await reason(discountRecord({ code: "OTHER", type: "amount-off-products", appliesTo: productsList("pZ") })), "items");
+  assert.equal(await reason(discountRecord({ code: "VIP", eligibility: { kind: "segments", tags: ["VIP"] } })), "email-needed");
+  const many = ["a1x", "A1X", " a1x ", "B2X", "C3X", "D4X", "E5X", "F6X"];
+  const price = await priceWith([], lines, many);
+  assert.deepEqual(price.codes.map(item => [item.code, item.status]), [["A1X", "unknown"], ["B2X", "unknown"], ["C3X", "unknown"], ["D4X", "unknown"], ["E5X", "unknown"], ["F6X", "too-many"]], "a code sent twice counts once, and a sixth is refused");
+  const words = code => codeReasonText(code, usd => `£${usd.toFixed(2)}`, () => "Dec 12");
+  assert.deepEqual([
+    words({ status: "unknown" }), words({ status: "scheduled", startsAt: "2026-12-12T00:00:00.000Z" }), words({ status: "expired" }), words({ status: "used-up" }),
+    words({ status: "items" }), words(quoteInUsd({ ...price, codes: [{ code: "X", status: "minimum", missingCents: 53086 }] }).codes[0]), words({ status: "minimum", missingPieces: 1 }),
+    words({ status: "email-needed" }), words({ status: "customer" }), words({ status: "used-by-customer" }), words({ status: "combination", against: "Ring and hoops" }),
+    words({ status: "no-effect" }), words({ status: "too-many" }), words({ status: "applied" }),
+  ], [
+    "Enter a valid discount code.", "This code starts on Dec 12.", "This code has expired.", "This code has reached its usage limit.",
+    "This code isn't valid for the pieces in your bag.", "Add £530.86 more to use this code.", "Add 1 more piece to use this code.",
+    "We'll check this code against your email at checkout.", "This code isn't available for this email address.", "You've already used this code.", "Can't be combined with Ring and hoops, which saves you more.",
+    "Another discount already gives more on these pieces.", "You can use up to 5 codes in one order.", "",
+  ]);
+});
+
+test("a code for some customers is checked against the email, segments are tags, and one use per customer counts old orders too", async () => {
+  const { ordersUsing } = await loadDiscounts();
+  const lines = bagLines(["pA", 200000]);
+  const vip = discountRecord({ code: "VIP", eligibility: { kind: "segments", tags: ["vip"] } });
+  const status = async (discount, customer, uses = 0) => codeStatus(await priceWith([discount], lines, [discount.code], { customer, customerUses: () => uses }), discount.code);
+  assert.equal(await status(vip, { email: "maya@example.com", id: "c1", tags: ["VIP"] }), "applied", "a tag is read without regard to case");
+  assert.equal(await status(vip, { email: "maya@example.com", id: "c1", tags: ["Repeat"] }), "customer");
+  assert.equal(await status(vip, { email: "new@example.com", tags: [] }), "customer", "an email with no customer record gets the same answer");
+  const chosen = discountRecord({ code: "CHOSEN", eligibility: { kind: "customers", customerIds: ["c1"] } });
+  assert.equal(await status(chosen, { email: "maya@example.com", id: "c1", tags: [] }), "applied");
+  assert.equal(await status(chosen, { email: "zoe@example.com", id: "c2", tags: [] }), "customer");
+  const once = discountRecord({ code: "ONCE", oncePerCustomer: true });
+  assert.equal(await status(once, null, 1), "applied", "without an email it is checked at checkout");
+  assert.equal(await status(once, { email: "maya@example.com", id: "c1", tags: [] }, 1), "used-by-customer");
+  const automatic = discountRecord({ method: "automatic", code: "", title: "VIP evening", eligibility: { kind: "segments", tags: ["VIP"] } });
+  assert.deepEqual(appliedIds(await priceWith([automatic], lines)), [], "an automatic discount for some customers waits for the email");
+  assert.deepEqual(appliedIds(await priceWith([automatic], lines, [], { customer: { email: "maya@example.com", id: "c1", tags: ["VIP"] } })), ["d1"]);
+  const orders = [{ discounts: [{ id: "d1" }] }, { discountCode: "save10" }, { discounts: [] }, { discountCode: "OTHER" }];
+  assert.equal(ordersUsing(discountRecord(), orders), 2, "its id on a new order, or its code on an order from before");
+});
+
+test("the summary column, the list line and the combinations card describe each discount in words", async () => {
+  const d = await loadDiscounts();
+  const formatDate = iso => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  const twoCollections = { kind: "collections", collections: [{ id: "aaria" }, { builtIn: "engagement" }] };
+  assert.deepEqual(d.discountDetails(discountRecord({ type: "amount-off-products", appliesTo: twoCollections, startsAt: DISCOUNT_NOW_ISO }), DISCOUNT_NOW_ISO, formatDate),
+    ["10% off 2 collections", "All customers", "No minimum purchase requirement", "No usage limits", "Can't combine with other discounts", "Active from today"]);
+  assert.deepEqual(d.discountValueLines(discountRecord({ type: "amount-off-products", value: { kind: "fixed", amount: 25, oncePerOrder: false }, appliesTo: productsList("pA", "pB", "pC") })), ["$25.00 off each item in 3 products"]);
+  assert.deepEqual(d.discountValueLines(discountRecord({ type: "amount-off-products", value: { kind: "fixed", amount: 25, oncePerOrder: true }, appliesTo: aaria })), ["$25.00 off once per order on 1 collection"]);
+  assert.deepEqual(d.discountDetails(discountRecord({ minimum: { kind: "amount", amount: 500 }, usageLimit: 100, oncePerCustomer: true, combinesWith: { product: true, order: false, shipping: true }, startsAt: "2026-12-08T10:00:00.000Z", endsAt: "2026-12-31T10:00:00.000Z" }), DISCOUNT_NOW_ISO, formatDate),
+    ["10% off entire order", "All customers", "Minimum purchase of $500.00", "Limit of 100 uses, one per customer", "Combines with product and shipping discounts", "Active from Dec 8 until Dec 31"]);
+  const bxgy = discountRecord({ type: "buy-x-get-y", method: "automatic", code: "", title: "Pair", value: undefined, eligibility: { kind: "segments", tags: ["VIP", "Repeat"] }, buys: { requirement: "quantity", quantity: 2, items: aaria }, gets: { quantity: 1, items: productsList("pH", "pB"), maxUsesPerOrder: 1, value: { kind: "free" } } });
+  assert.deepEqual(d.discountDetails(bxgy, DISCOUNT_NOW_ISO, formatDate), ["Buy 2 items from 1 collection", "Get 1 item free from 2 products", "Up to 1 use per order", "For 2 customer segments", "Can't combine with other discounts", "Active from Dec 1"], "no minimum and no uses on an automatic buy X get Y");
+  assert.deepEqual(d.discountValueLines(discountRecord({ type: "free-shipping", value: undefined })), ["Free shipping"]);
+  assert.equal(d.eligibilityText({ kind: "customers", customerIds: ["c1", "c2", "c3"] }), "For 3 customers");
+  assert.equal(d.usesText({ usageLimit: null, oncePerCustomer: true }), "One use per customer");
+  assert.equal(d.combinationsSentence({ product: false, order: false, shipping: false }), "This discount won't combine with other product, order, or shipping discounts in the customer's cart.");
+  assert.equal(d.combinationsSentence({ product: false, order: true, shipping: true }), "This discount can be combined with order discounts and shipping discounts.");
+  assert.deepEqual([d.combinationsColumn({ product: true, order: false, shipping: true }), d.combinationsColumn({ product: false, order: false, shipping: false })], ["Product, shipping", "Doesn't combine"]);
+  const others = [discountRecord({ id: "x", combinesWith: { product: true, order: false, shipping: false } }), discountRecord({ id: "y", combinesWith: { product: false, order: false, shipping: false } }), discountRecord({ id: "self", combinesWith: { product: true, order: false, shipping: false } })];
+  assert.equal(d.combiningCountText("product", "order", others, "self"), "1 order discount combines with product discounts.", "it counts other order discounts that tick product");
+  assert.equal(d.combiningCountText("product", "shipping", others, "self"), "No shipping discounts combine with product discounts.");
+  assert.equal(d.discountListSummary(discountRecord({ minimum: { kind: "amount", amount: 500 } })), "10% off entire order · Minimum purchase of $500.00");
+  const code = d.randomDiscountCode(Uint8Array.from({ length: 12 }, (_, index) => index + 32));
+  assert.equal(code, "ABCDEFGHJKLM", "12 characters, a byte read modulo 32");
+  assert.match(d.randomDiscountCode(crypto.getRandomValues(new Uint8Array(12))), /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{12}$/);
+});
+
 test("welcome offer settings are cleaned before they are saved, and a database from before the feature reads as the defaults", async () => {
   const { WELCOME_OFFER_DEFAULTS, normalizeWelcomeOffer } = await import("../src/lib/welcome-offer.ts");
   assert.deepEqual(WELCOME_OFFER_DEFAULTS, { enabled: false, discountId: "", heading: "A little something for your first piece", text: "Scratch the card to reveal your welcome offer.", delaySeconds: 40, exitIntent: true, askPhone: true, showAgainDays: 5 }, "it starts switched off, with no code chosen");
