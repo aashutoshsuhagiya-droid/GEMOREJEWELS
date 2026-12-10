@@ -366,6 +366,11 @@ function mediaDatabase(): Sqlite {
   const db = database();
   if (global.__gemoireMediaDb !== db) {
     db.exec("CREATE TABLE IF NOT EXISTS media_store (id TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL, size INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, created_at TEXT NOT NULL);");
+    // Admin → Files (src/lib/file-store.ts): a file's name, alt text and folder, and kept = 1 for a file uploaded
+    // there, which the clean-up of unused uploads leaves alone. Added to a table made before Files existed.
+    const columns = new Set((db.prepare("PRAGMA table_info(media_store)").all() as Array<{ name: string }>).map(column => column.name));
+    for (const [name, type] of [["name", "TEXT"], ["alt", "TEXT"], ["folder_id", "TEXT"], ["kept", "INTEGER NOT NULL DEFAULT 0"]] as const) if (!columns.has(name)) db.exec(`ALTER TABLE media_store ADD COLUMN ${name} ${type}`);
+    db.exec("CREATE TABLE IF NOT EXISTS media_folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL);");
     global.__gemoireMediaDb = db;
   }
   return db;
@@ -374,7 +379,8 @@ function mediaDatabase(): Sqlite {
 // (a product, a blog post) that has not been saved yet.
 function pruneUnusedMedia(db: Sqlite) {
   const cutoff = new Date(Date.now() - MEDIA_GRACE_MS).toISOString();
-  const old = db.prepare("SELECT id FROM media_store WHERE created_at < ?").all(cutoff) as { id: string }[];
+  // A file uploaded through Admin → Files is the admin's to delete, used or not.
+  const old = db.prepare("SELECT id FROM media_store WHERE created_at < ? AND kept = 0").all(cutoff) as { id: string }[];
   if (!old.length) return;
   const used = db.prepare("SELECT 1 FROM entity_store WHERE instr(json, @needle) UNION ALL SELECT 1 FROM meta_store WHERE instr(json, @needle) LIMIT 1");
   const remove = db.prepare("DELETE FROM media_store WHERE id=?");
@@ -952,17 +958,21 @@ export const adminRepository = {
     setMeta("site-images", next);
     return next;
   },
-  saveMedia(media: { id: string; mime: string; bytes: Uint8Array; width: number; height: number }) {
+  // name: the file's name as it came from the computer (Admin → Files shows it), kept for a file that already has one.
+  saveMedia(media: { id: string; mime: string; bytes: Uint8Array; width: number; height: number; name?: string }) {
     const db = mediaDatabase();
     db.transaction(() => {
       pruneUnusedMedia(db);
-      db.prepare("INSERT OR IGNORE INTO media_store (id,mime,bytes,size,width,height,created_at) VALUES (?,?,?,?,?,?,?)").run(media.id, media.mime, Buffer.from(media.bytes), media.bytes.byteLength, media.width, media.height, new Date().toISOString());
+      db.prepare("INSERT OR IGNORE INTO media_store (id,mime,bytes,size,width,height,created_at,name) VALUES (?,?,?,?,?,?,?,?)").run(media.id, media.mime, Buffer.from(media.bytes), media.bytes.byteLength, media.width, media.height, new Date().toISOString(), media.name || null);
+      if (media.name) db.prepare("UPDATE media_store SET name=? WHERE id=? AND (name IS NULL OR name='')").run(media.name, media.id);
     })();
   },
+  // Admin → Files (src/lib/file-store.ts), on the database with the media table and its columns made.
+  files<T>(work: (db: Sqlite) => T): T { return work(mediaDatabase()); },
   getMedia(id: string) { return mediaDatabase().prepare("SELECT id,mime,bytes,size,width,height FROM media_store WHERE id=?").get(id) as StoredMedia | undefined; },
   getMediaInfo(id: string) { return mediaDatabase().prepare("SELECT id,mime,size,width,height FROM media_store WHERE id=?").get(id) as Omit<StoredMedia, "bytes"> | undefined; },
   // The history is emptied with the records, and the starting balances are written again from the fresh seed.
-  resetDemoData() { const db = mediaDatabase(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store;"); clearInventoryLog(db); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); startInventoryTracking(db); ensureMenus(db); synchronizeAllProductReviewSummaries(); }
+  resetDemoData() { const db = mediaDatabase(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store; DELETE FROM media_folders;"); clearInventoryLog(db); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); startInventoryTracking(db); ensureMenus(db); synchronizeAllProductReviewSummaries(); }
 };
 
 export type StorefrontProduct = {

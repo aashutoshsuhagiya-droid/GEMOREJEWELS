@@ -13,6 +13,7 @@ import { collectionSubcategories } from "../src/data/collection-subcategories.ts
 import { MENU_LIMITS, appendItem, checkMenu, countItems, defaultMenus, describeLink, findItem, handleFromName, indentItem, itemHeight, itemMoves, megaColumns, menuPlaces, menuSummary, moveItem, moveItemTo, outdentItem, placeMenu, removeItem, resolveMenuItems, tidyLink, updateItem, walkItems } from "../src/lib/menus.ts";
 import { BLOG_COLORS, blogHtmlToEditorHtml, blogHtmlToText, legacyBodyToHtml, parseVideoUrl, renderBlogHtml, sanitizeBlogHtml, storedBodyToHtml, textExcerpt } from "../src/lib/blog-content.ts";
 import { BLOG_LIMITS, DEFAULT_BLOG, blogNames, blogVisibility, checkBlogPost, isPostLive, postListingDescription, postListingTitle } from "../src/lib/blog-posts.ts";
+import { FILES_PER_PAGE, FILE_LIMITS, checkFileChange, cleanFileName, displayFileName, extensionFor, filterFiles, folderNameError, formatFileSize, pageOfFiles, referenceSummary, sortFiles } from "../src/lib/files.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
 import { builtInCollections, builtInSlugs, isBuiltInSlug, selectBuiltInProducts } from "../src/data/built-in-collections.ts";
 import { COLLECTION_LIMITS, applyManualMembers, collectionHandleError, collectionKind, handPickedIds, handleFromTitle, hasHandPicked, matchesRule, readCollectionInput, readSeoInput, reconcileMembership, ruleError, ruleFields } from "../src/lib/collection-rules.ts";
@@ -3347,4 +3348,89 @@ test("blog posts: the journal shows live posts through the sanitizer, and posts 
   assert.match(editor, /const html = sanitizeBlogHtml\(element\.innerHTML\);/, "what the browser writes is read back through the sanitizer");
   assert.match(editor, /const \[initialMarkup\] = useState\(\(\) => \(\{ __html: blogHtmlToEditorHtml\(value\) \}\)\);/, "the editor's markup object is made once");
   assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Blog posts", href: "\/admin\/blog", icon: "pen" \}/);
+});
+
+// ── Admin → Files (src/lib/files.ts) ──
+
+const mediaFile = (id, extra = {}) => ({ id, src: `/media/${id}`, name: "", ext: "webp", mime: "image/webp", size: 1000, width: 10, height: 10, alt: "", folderId: null, createdAt: "2026-12-01T00:00:00.000Z", kept: false, references: [], ...extra });
+
+test("files: names, sizes and where a file is used read as in Shopify's list", () => {
+  assert.equal(cleanFileName("C:\\Users\\me\\Pictures\\Oval Ring  (final).JPG"), "Oval Ring (final)", "no folder path, no extension, one space");
+  assert.equal(cleanFileName("ring<script>.webp"), "ringscript");
+  assert.equal(cleanFileName("a\u0007b:c?.png"), "abc");
+  assert.equal(cleanFileName(`${"x".repeat(130)}.png`).length, FILE_LIMITS.name);
+  assert.equal(cleanFileName(42), "");
+  assert.equal(displayFileName({ name: "", id: "0123456789abcdef01234567.webp" }), "image-01234567", "an upload saved before files had names");
+  assert.equal(displayFileName({ name: "Oval", id: "x" }), "Oval");
+  assert.equal(extensionFor("image/jpeg"), "jpg");
+  assert.equal(extensionFor("image/png"), "png");
+  assert.equal(extensionFor("image/webp"), "webp");
+  assert.equal(formatFileSize(999), "999 B");
+  assert.equal(formatFileSize(849_580), "849.58 KB");
+  assert.equal(formatFileSize(1_620_000), "1.62 MB");
+  assert.equal(formatFileSize(1_000_000), "1 MB");
+  assert.equal(referenceSummary([]), "");
+  assert.equal(referenceSummary([{ kind: "product", label: "A" }]), "1 product");
+  assert.equal(referenceSummary([{ kind: "product", label: "A" }, { kind: "product", label: "B" }, { kind: "blog", label: "C" }]), "2 products, 1 blog post");
+  assert.equal(referenceSummary([{ kind: "site-image", label: "Hero" }]), "1 site image");
+});
+
+test("files: a change and a folder are checked, and the list filters, sorts and pages like Shopify's", () => {
+  const folders = [{ id: "f1", name: "Lookbook", createdAt: "" }];
+  assert.deepEqual(checkFileChange({ name: " Oval ring.jpg ", alt: "  An  oval  ring ", folderId: "f1" }, folders).value, { name: "Oval ring", alt: "An oval ring", folderId: "f1" });
+  assert.equal(checkFileChange({ name: "  ", alt: "" }, folders).errors.name, "Enter a file name.");
+  assert.match(checkFileChange({ name: "a", alt: "x".repeat(FILE_LIMITS.alt + 1) }, folders).errors.alt, /up to 512/);
+  assert.equal(checkFileChange({ name: "a", alt: "x".repeat(FILE_LIMITS.alt) }, folders).errors, undefined);
+  assert.match(checkFileChange({ name: "a", folderId: "gone" }, folders).errors.folderId, /no longer exists/);
+  assert.equal(checkFileChange({ name: "a", folderId: "" }, folders).value.folderId, null, "no folder is Files itself");
+  assert.equal(folderNameError("  ", folders), "Enter a folder name.");
+  assert.match(folderNameError("lookbook", folders), /already a folder named/, "folder names are unique whatever their case");
+  assert.equal(folderNameError("Lookbook", folders, "f1"), null, "a folder keeps its own name");
+  assert.match(folderNameError("a/b", folders), /can't contain/);
+  assert.match(folderNameError("x".repeat(FILE_LIMITS.folder + 1), folders), /up to 60/);
+  assert.match(folderNameError("new", Array.from({ length: FILE_LIMITS.folders }, (_, index) => ({ id: `f${index}`, name: `F${index}`, createdAt: "" }))), /up to 100 folders/);
+
+  const files = [
+    mediaFile("a", { name: "Zebra", size: 300, createdAt: "2026-12-03T00:00:00.000Z", references: [{ kind: "product", label: "Ring" }] }),
+    mediaFile("b", { name: "apple", size: 100, createdAt: "2026-12-01T00:00:00.000Z", folderId: "f1", alt: "Oval diamond" }),
+    mediaFile("c", { name: "Mango", size: 200, createdAt: "2026-12-02T00:00:00.000Z" }),
+  ];
+  assert.deepEqual(filterFiles(files, { view: "all", query: "" }).map(file => file.id), ["a", "b", "c"]);
+  assert.deepEqual(filterFiles(files, { view: "used", query: "" }).map(file => file.id), ["a"]);
+  assert.deepEqual(filterFiles(files, { view: "unused", query: "" }).map(file => file.id), ["b", "c"]);
+  assert.deepEqual(filterFiles(files, { view: "all", query: "", folderId: null }).map(file => file.id), ["a", "c"], "Files lists the files outside any folder");
+  assert.deepEqual(filterFiles(files, { view: "all", query: "", folderId: "f1" }).map(file => file.id), ["b"]);
+  assert.deepEqual(filterFiles(files, { view: "all", query: "OVAL" }).map(file => file.id), ["b"], "search reads names and alt text, whatever the case");
+  assert.deepEqual(filterFiles(files, { view: "all", query: "mango.webp" }).map(file => file.id), ["c"], "and the extension");
+  assert.deepEqual(sortFiles(files, "date-desc").map(file => file.id), ["a", "c", "b"]);
+  assert.deepEqual(sortFiles(files, "date-asc").map(file => file.id), ["b", "c", "a"]);
+  assert.deepEqual(sortFiles(files, "name").map(file => file.id), ["b", "c", "a"], "names sort whatever their case");
+  assert.deepEqual(sortFiles(files, "size-desc").map(file => file.id), ["a", "c", "b"]);
+  assert.deepEqual(sortFiles(files, "size-asc").map(file => file.id), ["b", "c", "a"]);
+  const many = Array.from({ length: 120 }, (_, index) => index);
+  assert.deepEqual(pageOfFiles(many, 1), { items: many.slice(0, 50), page: 1, pages: 3, label: "1-50" });
+  assert.equal(pageOfFiles(many, 3).label, "101-120");
+  assert.equal(pageOfFiles(many, 9).page, 3, "a page past the end is the last page");
+  assert.equal(pageOfFiles([], 1).label, "0");
+  assert.equal(FILES_PER_PAGE, 50);
+});
+
+test("files: uploads are checked like the media route's, kept files are never cleaned up, and a used file is not deleted", () => {
+  const upload = read("src/app/api/admin/files/route.ts");
+  assert.ok(upload.indexOf("getAdminSession()", upload.indexOf("export async function POST")) < upload.indexOf("request.arrayBuffer()"), "the session is checked before the body is read");
+  assert.match(upload, /const info = imageInfo\(bytes\);\s*if \(!info\) return NextResponse\.json\(\{ error: "Upload a JPG, PNG or WebP image\." \}, \{ status: 400 \}\);/, "the file type comes from the bytes");
+  assert.doesNotMatch(upload, /headers\.get\("content-type"\)/i);
+  assert.match(upload, /createHash\("sha256"\)\.update\(bytes\)/);
+  for (const route of ["src/app/api/admin/files/route.ts", "src/app/api/admin/files/[id]/route.ts", "src/app/api/admin/files/bulk/route.ts", "src/app/api/admin/files/folders/route.ts"]) {
+    for (const handler of read(route).split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: 401 first`);
+  }
+  assert.match(repository, /SELECT id FROM media_store WHERE created_at < \? AND kept = 0/, "the clean-up of unused uploads leaves files uploaded through Files");
+  assert.match(repository, /CREATE TABLE IF NOT EXISTS media_folders/);
+  assert.match(repository, /DELETE FROM media_store; DELETE FROM media_folders;/, "Reset clears folders with the files");
+  const store = read("src/lib/file-store.ts");
+  assert.match(store, /if \(file\.references\.length\) \{\s*refused\.push/, "a file the site uses is not deleted");
+  assert.match(store, /INSERT OR IGNORE INTO media_store \(id,mime,bytes,size,width,height,created_at,name,alt,folder_id,kept\) VALUES \(\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,1\)/, "a file uploaded here is kept");
+  assert.match(store, /UPDATE media_store SET folder_id=NULL WHERE folder_id=\?/, "deleting a folder keeps its files");
+  assert.match(read("src/components/admin/image-upload.ts"), /"X-File-Name": encodeURIComponent\(file\.name\.slice\(0, 200\)\)/, "an upload carries its file's name");
+  assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Files", href: "\/admin\/files", icon: "files" \}/);
 });
