@@ -2117,6 +2117,173 @@ test("the admin inventory screens: a typed CSV cell cannot run as a formula, and
   assert.match(read("src/app/admin/page.tsx"), /count: resources\?\.inventory\.filter\(row => row\.status === "Low"\)\.length \?\? 0, href: "\/admin\/inventory\?status=low" \},\s*\{ label: "Out-of-stock items", count: resources\?\.inventory\.filter\(row => row\.status === "Out of stock"\)\.length \?\? 0, href: "\/admin\/inventory\?status=out" \}/, "the dashboard counts rows by the same status rule as the tabs");
 });
 
+// ---- Admin → Products and Admin → Collections, the two Shopify-style lists (src/lib/catalog-index.ts) ----
+const listRow = (id, overrides = {}) => ({ id, slug: id, name: id, sku: `SKU-${id}`, status: "active", image: "", jewelryType: "ring", priceUsd: 1000, collectionIds: [], collections: [], available: 5, metals: 2, continueSelling: false, rating: 0, reviewCount: 0, createdAt: "2026-10-01T00:00:00.000Z", order: 0, ...overrides });
+const listRows = [
+  listRow("aaria-oval", { name: "Aaria East-West Oval", sku: "GM-AAR-002", collectionIds: ["aaria"], collections: ["Aaria"], priceUsd: 4180, available: 12, metals: 4, createdAt: "2026-09-02T00:00:00.000Z", order: 0 }),
+  listRow("mira-hoops", { name: "Mira Diamond Hoops", jewelryType: "earring", sku: "GM-MIR-010", collectionIds: ["mira"], collections: ["Mira"], priceUsd: 1980, available: 0, metals: 1, createdAt: "2026-10-20T00:00:00.000Z", order: 1 }),
+  listRow("kavya-draft", { name: "Kavya Cushion Glow", status: "draft", sku: "GM-KAV-001", priceUsd: 4550, available: 3, metals: 2, createdAt: "2026-08-21T00:00:00.000Z", order: 2 }),
+  listRow("old-pendant", { name: "aria pendant", status: "archived", jewelryType: "necklace", sku: "GM-OLD-001", priceUsd: 850, available: 0, metals: 0, createdAt: "2026-07-01T00:00:00.000Z", order: 3 }),
+];
+
+test("the Products list reads its views, search, filters, sort and page from the address, and its Inventory cell counts the offered metals", async () => {
+  const index = await import("../src/lib/catalog-index.ts");
+  const ids = (query) => index.filterProducts(listRows, { ...index.DEFAULT_PRODUCT_QUERY, ...query }).map(row => row.id);
+
+  assert.deepEqual(index.readProductQuery({}), index.DEFAULT_PRODUCT_QUERY);
+  const full = index.readProductQuery({ view: "draft", q: "oval", category: "ring,bogus,earring,ring", collection: "aaria", stock: "out", sort: "title-desc", page: "3" });
+  assert.deepEqual(full, { view: "draft", q: "oval", categories: ["ring", "earring"], collection: "aaria", stock: "out", sort: "title-desc", page: 3 });
+  assert.deepEqual(index.readProductQuery({ view: "deleted", sort: "vendor", stock: "low", page: "-2" }), index.DEFAULT_PRODUCT_QUERY, "an unknown value falls back to its default");
+  assert.equal(index.readProductQuery({ page: "2.5" }).page, 1);
+  assert.equal(index.readProductQuery({ page: ["2", "3"] }).page, 2);
+  assert.equal(index.productQueryString(index.DEFAULT_PRODUCT_QUERY), "", "the plain list is /admin/products");
+  const text = index.productQueryString(full);
+  assert.deepEqual(index.readProductQuery(Object.fromEntries(new URLSearchParams(text.slice(1)))), full, "the address gives back the same list");
+
+  assert.deepEqual(ids({}), ["aaria-oval", "mira-hoops", "kavya-draft", "old-pendant"], "first sort: the server's order, last edited first");
+  assert.deepEqual(ids({ view: "active" }), ["aaria-oval", "mira-hoops"]);
+  assert.deepEqual(ids({ view: "draft" }), ["kavya-draft"]);
+  assert.deepEqual(ids({ view: "archived" }), ["old-pendant"]);
+  assert.deepEqual(index.productViewCounts(listRows, index.DEFAULT_PRODUCT_QUERY), { all: 4, active: 2, draft: 1, archived: 1 });
+  assert.deepEqual(index.productViewCounts(listRows, { ...index.DEFAULT_PRODUCT_QUERY, q: "aria", view: "draft" }), { all: 2, active: 1, draft: 0, archived: 1 }, "the counts follow the search, whatever the view");
+
+  assert.deepEqual(ids({ q: "gm-mir" }), ["mira-hoops"], "SKU");
+  assert.deepEqual(ids({ q: "earrings" }), ["mira-hoops"], "category");
+  assert.deepEqual(ids({ q: "  AARIA   oval " }), ["aaria-oval"], "every word, in any case");
+  assert.deepEqual(ids({ q: "mira" }), ["mira-hoops"], "name and collection");
+  assert.deepEqual(ids({ categories: ["earring", "necklace"] }), ["mira-hoops", "old-pendant"]);
+  assert.deepEqual(ids({ collection: "aaria" }), ["aaria-oval"]);
+  assert.deepEqual(ids({ stock: "out" }), ["mira-hoops", "old-pendant"]);
+  assert.deepEqual(ids({ stock: "in" }), ["aaria-oval", "kavya-draft"]);
+  assert.deepEqual(ids({ view: "active", stock: "out", categories: ["earring"] }), ["mira-hoops"]);
+
+  assert.deepEqual(ids({ sort: "title-asc" }), ["aaria-oval", "old-pendant", "kavya-draft", "mira-hoops"], "titles in any case");
+  assert.deepEqual(ids({ sort: "title-desc" }), ["mira-hoops", "kavya-draft", "old-pendant", "aaria-oval"]);
+  assert.deepEqual(ids({ sort: "newest" }), ["mira-hoops", "aaria-oval", "kavya-draft", "old-pendant"]);
+  assert.deepEqual(ids({ sort: "oldest" }), ["old-pendant", "kavya-draft", "aaria-oval", "mira-hoops"]);
+  assert.deepEqual(ids({ sort: "inventory-asc" }), ["mira-hoops", "old-pendant", "kavya-draft", "aaria-oval"], "a tie keeps the server's order");
+  assert.deepEqual(ids({ sort: "inventory-desc" }), ["aaria-oval", "kavya-draft", "mira-hoops", "old-pendant"]);
+  assert.deepEqual(ids({ sort: "price-asc" }), ["old-pendant", "mira-hoops", "aaria-oval", "kavya-draft"]);
+  assert.deepEqual(ids({ sort: "price-desc" }), ["kavya-draft", "aaria-oval", "mira-hoops", "old-pendant"]);
+
+  const numbers = Array.from({ length: 120 }, (_, n) => n + 1);
+  assert.equal(index.PER_PAGE, 50);
+  assert.deepEqual({ ...index.pageOf(numbers, 3), rows: index.pageOf(numbers, 3).rows.length }, { rows: 20, page: 3, pages: 3, from: 101, to: 120, total: 120 });
+  assert.equal(index.pageOf(numbers, 9).page, 3, "a page past the end shows the last one");
+  assert.equal(index.pageOf(numbers, 0).from, 1);
+  assert.deepEqual(index.pageOf([], 4), { rows: [], page: 1, pages: 1, from: 0, to: 0, total: 0 });
+
+  assert.deepEqual(index.inventoryText({ available: 0, metals: 1 }), { count: "0 in stock", rest: "", out: true });
+  assert.deepEqual(index.inventoryText({ available: 140, metals: 28 }), { count: "140 in stock", rest: " for 28 metals", out: false });
+  assert.deepEqual(index.inventoryText({ available: -3, metals: 2 }), { count: "0 in stock", rest: " for 2 metals", out: true }, "a made-to-order shortfall reads as nothing in stock");
+  assert.equal(index.inventoryText({ available: 1234, metals: 4 }).count, "1,234 in stock");
+
+  const defaults = ["status", "inventory", "category", "price", "collections"];
+  assert.deepEqual(index.readColumns(null, index.PRODUCT_COLUMNS), defaults);
+  assert.deepEqual(index.readColumns('["sku","status","bogus"]', index.PRODUCT_COLUMNS), ["status", "sku"], "the table's own order, unknown columns dropped");
+  assert.deepEqual(index.readColumns("not json", index.PRODUCT_COLUMNS), defaults);
+  assert.deepEqual(index.readColumns('{"status":true}', index.PRODUCT_COLUMNS), defaults);
+  assert.deepEqual(index.readColumns("[]", index.PRODUCT_COLUMNS), [], "every optional column can be hidden");
+});
+
+test("the Products stats strip works out sell-through, days of inventory and ABC grades from the period's order lines", async () => {
+  const { productStats, percentText, readStatsPeriod, usdFromCents } = await import("../src/lib/catalog-index.ts");
+  const now = Date.parse("2026-12-10T12:00:00.000Z");
+  const at = (daysAgo) => new Date(now - daysAgo * 86_400_000).toISOString();
+  const products = [
+    { id: "p1", name: "Alpha", status: "active", available: 3 },
+    { id: "p2", name: "Beta", status: "active", available: 20 },
+    { id: "p3", name: "Gamma", status: "active", available: 0 },
+    { id: "p4", name: "Delta", status: "active", available: 10 },
+    { id: "p5", name: "Epsilon", status: "draft", available: 4 },
+    { id: "p6", name: "Zeta", status: "archived", available: 9 },
+    { id: "p7", name: "Eta", status: "active", available: 1 },
+  ];
+  const sales = [
+    { productId: "p1", at: at(2), quantity: 2, revenue: 4000 },
+    { productId: "p1", at: at(40), quantity: 5, revenue: 10000 },
+    { productId: "p2", at: at(10), quantity: 1, revenue: 500.5 },
+    { productId: "p2", at: at(30), quantity: 7, revenue: 7000 },
+    { productId: "p2", at: new Date(now + 1000).toISOString(), quantity: 1, revenue: 1 },
+    { productId: "p3", at: at(29.9), quantity: 3, revenue: 3000 },
+    { productId: "p5", at: at(1), quantity: 1, revenue: 499.5 },
+    { productId: "p7", at: at(5), quantity: 2, revenue: 1000 },
+    { productId: "deleted", at: at(3), quantity: 4, revenue: 9999 },
+  ];
+
+  const month = productStats(products, sales, now, 30);
+  assert.equal(month.counted, 6, "the active products, and a draft that sold; not an archived product without sales");
+  assert.equal(month.byProduct.p6, undefined);
+  assert.equal(month.byProduct.p2.sold, 1, "a sale exactly 30 days ago and one in the future are outside the period");
+  assert.deepEqual([month.byProduct.p1.sellThrough, month.byProduct.p3.sellThrough, month.byProduct.p4.sellThrough], [0.4, 1, 0]);
+  assert.ok(Math.abs(month.sellThrough - 27 / 70) < 1e-12, `average of 0.4, 1/21, 1, 0, 0.2 and 2/3, got ${month.sellThrough}`);
+  assert.equal(month.byProduct.p1.daysLeft, 45);
+  assert.equal(month.byProduct.p7.daysLeft, 15);
+  assert.deepEqual(month.buckets, { out: 1, "under-30": 1, "30-90": 1, "over-90": 2, "no-sales": 1 });
+  assert.equal(month.revenueCents, 900000, "$9,000.00: half-dollar line totals add up to the cent, and a deleted product's sale is left out");
+  assert.equal(month.sold, 9);
+  assert.deepEqual(Object.fromEntries(Object.entries(month.byProduct).map(([id, stat]) => [id, stat.grade])), { p1: "A", p2: "B", p3: "A", p4: "C", p5: "B", p7: "A" });
+  assert.deepEqual(month.grades, { A: 3, B: 2, C: 1 });
+  assert.equal(percentText(month.sellThrough), "39%");
+  assert.equal(usdFromCents(month.revenueCents), "$9,000.00");
+
+  const quarter = productStats(products, sales, now, 90);
+  assert.deepEqual([quarter.byProduct.p1.sold, quarter.byProduct.p2.sold, quarter.revenueCents], [7, 8, 2600000]);
+  assert.deepEqual(quarter.buckets, { out: 1, "under-30": 0, "30-90": 2, "over-90": 2, "no-sales": 1 });
+  assert.deepEqual(quarter.grades, { A: 2, B: 2, C: 2 }, "A until the products before reach 80% of the sales, B until 95%");
+  assert.equal(quarter.byProduct.p3.grade, "B");
+  assert.equal(quarter.byProduct.p5.grade, "C");
+
+  const week = productStats(products, sales, now, 7);
+  assert.equal(week.byProduct.p3.sellThrough, null, "no stock and no sales: nothing to average");
+  assert.ok(Math.abs(week.sellThrough - 19 / 75) < 1e-12, `average of 0.4, 0, 0, 0.2 and 2/3, got ${week.sellThrough}`);
+  assert.deepEqual(week.buckets, { out: 1, "under-30": 3, "30-90": 0, "over-90": 0, "no-sales": 2 });
+
+  const none = productStats([], sales, now, 30);
+  assert.deepEqual([none.counted, none.sellThrough, none.revenueCents, none.grades.A], [0, null, 0, 0]);
+  assert.equal(productStats(products, [], now, 30).grades.C, 5, "without sales every counted product is C");
+
+  assert.deepEqual([percentText(null), percentText(0), percentText(0.0049), percentText(0.027), percentText(0.05), percentText(0.0999), percentText(0.385), percentText(1)], ["—", "0%", "0.5%", "2.7%", "5%", "10%", "39%", "100%"]);
+  assert.deepEqual([readStatsPeriod("7"), readStatsPeriod(["90"]), readStatsPeriod("14"), readStatsPeriod(undefined)], [7, 90, 30, 30]);
+});
+
+test("the Collections list: views, search, sort, the Conditions sentence, and built-in pages that cannot be chosen for Delete", async () => {
+  const index = await import("../src/lib/catalog-index.ts");
+  assert.equal(index.conditionsText({ match: "all", conditions: [{ field: "jewelryType", relation: "is", value: "ring" }, { field: "priceUsd", relation: "greater-than", value: "1000" }] }), "Product type is Ring and Price (USD) is greater than 1,000");
+  assert.equal(index.conditionsText({ match: "any", conditions: [{ field: "title", relation: "contains", value: "Halo" }, { field: "badge", relation: "does-not-include", value: "Sale" }, { field: "readyToShip", relation: "is", value: "yes" }] }), 'Title contains "Halo" or Badge does not include Sale or Ready to ship is Yes');
+  assert.equal(index.conditionsText({ match: "all", conditions: [{ field: "vendor", relation: "is", value: "X" }] }), "vendor is X", "a condition the rules no longer know is written as stored");
+  assert.equal(index.conditionsText(undefined), "");
+
+  const row = (title, kind, count, extra = {}) => ({ key: title.toLowerCase().replaceAll(" ", "-"), slug: title.toLowerCase().replaceAll(" ", "-"), title, kind, count, hidden: false, conditions: "", ...extra });
+  const rows = [
+    row("Mira", "manual", 14),
+    row("Engagement Rings", "built-in", 26, { conditions: "Active products that are not loose stones." }),
+    row("Halo Rings", "automatic", 3, { conditions: 'Title contains "Halo"' }),
+    row("Aaria", "manual", 13, { hidden: true }),
+    row("Earrings", "built-in", 3),
+  ];
+  const titles = (query) => index.filterCollections(rows, { ...index.DEFAULT_COLLECTION_QUERY, ...query }).map(item => item.title);
+  assert.deepEqual(titles({}), ["Aaria", "Earrings", "Engagement Rings", "Halo Rings", "Mira"]);
+  assert.deepEqual(titles({ sort: "title-desc" }), ["Mira", "Halo Rings", "Engagement Rings", "Earrings", "Aaria"]);
+  assert.deepEqual(titles({ sort: "products-desc" }), ["Engagement Rings", "Mira", "Aaria", "Earrings", "Halo Rings"], "a tie goes by title");
+  assert.deepEqual(titles({ sort: "products-asc" }), ["Earrings", "Halo Rings", "Aaria", "Mira", "Engagement Rings"]);
+  assert.deepEqual(titles({ view: "manual" }), ["Aaria", "Mira"]);
+  assert.deepEqual(titles({ view: "automatic" }), ["Halo Rings"]);
+  assert.deepEqual(titles({ view: "built-in" }), ["Earrings", "Engagement Rings"]);
+  assert.deepEqual(titles({ view: "hidden" }), ["Aaria"]);
+  assert.deepEqual(titles({ q: "loose" }), ["Engagement Rings"], "the search reads the conditions too");
+  assert.deepEqual(index.collectionViewCounts(rows, ""), { all: 5, manual: 2, automatic: 1, "built-in": 2, hidden: 1 });
+  assert.deepEqual(index.collectionViewCounts(rows, "HALO"), { all: 1, manual: 0, automatic: 1, "built-in": 0, hidden: 0 });
+
+  const query = index.readCollectionQuery({ view: "built-in", sort: "products-desc", q: "ring", page: "2" });
+  assert.deepEqual(query, { view: "built-in", q: "ring", sort: "products-desc", page: 2 });
+  assert.deepEqual(index.readCollectionQuery({ view: "smart", sort: "newest" }), index.DEFAULT_COLLECTION_QUERY);
+  assert.equal(index.collectionQueryString(index.DEFAULT_COLLECTION_QUERY), "");
+  assert.deepEqual(index.readCollectionQuery(Object.fromEntries(new URLSearchParams(index.collectionQueryString(query).slice(1)))), query);
+  assert.deepEqual(rows.map(index.canSelectCollection), [true, false, true, true, false]);
+  assert.deepEqual(index.readColumns(null, index.COLLECTION_COLUMNS), ["products", "conditions", "type"]);
+});
+
 // ---- Purchase orders (src/lib/purchase-orders.ts and src/lib/purchase-order-store.ts) ----
 const PO_CURRENCIES = purchasing.purchaseCurrencies(currencyOptions.map(option => option.code));
 const poLine = (overrides = {}) => ({ id: "l1", productId: "prod-002", metal: "18K Rose Gold", productName: "Aaria East-West Oval", sku: "GM-AAR-002", quantity: 4, cost: 120050, taxRate: 300, accepted: 0, rejected: 0, ...overrides });
