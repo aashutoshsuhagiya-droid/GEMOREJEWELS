@@ -17,6 +17,9 @@ import { downloadAdminCsv } from "./data-table";
 import { useAdminToast } from "./toast";
 import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
 import { BLOG_COVER_SIZE, sizeLabel } from "@/lib/site-images";
+import { ALT_LIMIT, DESCRIPTION_LIMIT, TITLE_LIMIT } from "@/lib/seo-rules";
+import { siteUrl } from "@/shared/site-config";
+import { CharactersUsed } from "./product-editor-ui";
 
 type ResourceName = "subscribers" | "instagram" | "products" | "blog" | "storefront-config";
 type StorefrontConfig = { quizPublished: boolean; instagramHandle: string };
@@ -414,7 +417,7 @@ function BlogEditor({ post, isNew, saving, onSave, onDelete }: { post: BlogPost;
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!valid) return;
-    await onSave({ ...draft, title: draft.title.trim(), slug: slugify(draft.slug), category: draft.category.trim(), excerpt: draft.excerpt.trim() });
+    await onSave({ ...draft, title: draft.title.trim(), slug: slugify(draft.slug), category: draft.category.trim(), excerpt: draft.excerpt.trim(), seoTitle: (draft.seoTitle ?? "").trim(), seoDescription: (draft.seoDescription ?? "").trim(), coverAlt: (draft.coverAlt ?? "").trim() });
   }
 
   const field = "mt-1 w-full rounded-md border border-[#d4d0cc] bg-white px-3 py-2 text-sm outline-none focus:border-[#236339] focus:ring-2 focus:ring-[#236339]/15";
@@ -432,6 +435,7 @@ function BlogEditor({ post, isNew, saving, onSave, onDelete }: { post: BlogPost;
           <p className="text-[11px] leading-5 text-[#737373]"><strong className="font-semibold text-[#253e2b]">Cover size: {sizeLabel(BLOG_COVER_SIZE.width, BLOG_COVER_SIZE.height)}</strong>, JPG, PNG or WebP. A larger photo is resized and compressed for you.</p>
         </div>
       </div>
+      <label className="text-xs font-medium text-[#253e2b] sm:col-span-2">Cover alt text<input value={draft.coverAlt ?? ""} maxLength={ALT_LIMIT} onChange={(event) => update("coverAlt", event.target.value)} placeholder="What the cover photo shows, for example: Oval lab diamond ring on a linen cloth" className={field} /><span className="mt-1 block text-[11px] font-normal leading-5 text-[#737373]">Read out by screen readers and used by Google Images.</span></label>
       <label className="text-xs font-medium text-[#253e2b] sm:col-span-2">Excerpt<textarea required value={draft.excerpt} onChange={(event) => update("excerpt", event.target.value)} className={`${field} min-h-24 resize-y`} /></label>
       <div className="sm:col-span-2">
         <label htmlFor={bodyId} className="text-xs font-medium text-[#253e2b]">Article body</label>
@@ -444,6 +448,18 @@ function BlogEditor({ post, isNew, saving, onSave, onDelete }: { post: BlogPost;
         <textarea id={bodyId} required value={draft.body} onChange={(event) => update("body", event.target.value)} className={`${field} mt-0 min-h-56 rounded-t-none resize-y leading-6`} />
       </div>
     </div>
+    <fieldset className="rounded-md border border-[#e3e0dc] p-4" data-blog-seo>
+      <legend className="px-1 text-xs font-semibold text-[#253e2b]">Search engine listing</legend>
+      <div className="rounded-md bg-[#fbfaf8] p-3" data-seo-preview>
+        <p className="m-0 break-all text-xs text-[#4a4a4a]">{siteUrl(`/blog/${draft.slug || "…"}`)}</p>
+        <p className="m-0 mt-0.5 text-base text-[#1a0dab]">{(draft.seoTitle ?? "").trim() || draft.title || "Story title"}</p>
+        <p className="m-0 mt-0.5 line-clamp-2 text-[13px] text-[#4d5156]">{(draft.seoDescription ?? "").trim() || draft.excerpt || "The excerpt is shown here until you write a meta description."}</p>
+      </div>
+      <div className="mt-4 grid gap-4">
+        <label className="text-xs font-medium text-[#253e2b]">Page title<input value={draft.seoTitle ?? ""} onChange={(event) => update("seoTitle", event.target.value)} placeholder={draft.title || "Uses the story's title when left empty"} className={field} /><CharactersUsed value={draft.seoTitle ?? ""} limit={TITLE_LIMIT} /></label>
+        <label className="text-xs font-medium text-[#253e2b]">Meta description<textarea value={draft.seoDescription ?? ""} onChange={(event) => update("seoDescription", event.target.value)} rows={3} placeholder={draft.excerpt || "Uses the excerpt when left empty"} className={`${field} resize-y`} /><CharactersUsed value={draft.seoDescription ?? ""} limit={DESCRIPTION_LIMIT} /></label>
+      </div>
+    </fieldset>
     {draft.cover ? <div className="overflow-hidden rounded-md border border-[#e3e0dc]"><img src={draft.cover} alt="Blog cover preview" className="aspect-video w-full object-cover" /></div> : null}
     <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-[#e3e0dc] bg-white py-3"><div>{!isNew ? <button type="button" disabled={saving} onClick={() => void onDelete()} className="text-xs font-medium text-red-700 underline disabled:opacity-35">Delete story</button> : null}</div><div className="flex gap-2">{isNew ? <span className="inline-flex min-h-10 items-center rounded-full border border-[#d4d0cc] px-4 text-xs text-[#737373]" title="Save this story before previewing it">Save to preview</span> : <Link href={`/blog/${draft.slug}?preview=1`} target="_blank" className="inline-flex min-h-10 items-center rounded-full border border-[#d4d0cc] px-4 text-xs text-[#236339]">Preview ↗</Link>}<PrimaryButton type="submit" disabled={!valid || saving}>{saving ? "Saving…" : draft.status === "published" ? "Publish story" : "Save draft"}</PrimaryButton></div></div>
   </form>;
@@ -471,6 +487,16 @@ export function RepositoryBlogScreen() {
   }, [notify]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // Admin → SEO → Checklist links here with ?edit=<story id>: that story's editor opens once the list has loaded.
+  useEffect(() => {
+    if (loading) return;
+    const id = new URLSearchParams(window.location.search).get("edit");
+    if (!id) return;
+    window.history.replaceState(window.history.state, "", window.location.pathname);
+    const post = posts.find((item) => item.id === id);
+    if (post) setEditing({ post, isNew: false });
+  }, [loading, posts]);
 
   const closeEditor = useCallback(() => { if (!saving) setEditing(null); }, [saving]);
   const visible = useMemo(() => {

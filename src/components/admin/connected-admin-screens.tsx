@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { AdminProduct, BlogPost, CraftStage, Faq, Order, RedirectRule, SeoAnalytics, SeoPage, SeoSite, StoreSettings } from "@/shared/admin-types";
 import { siteUrl } from "@/shared/site-config";
+import { AltTextPanel, GooglePanel, RedirectImport, RobotsEditor, SeoChecklistPanel } from "./seo/seo-tools";
 
 function useResource<T>(resource: string) { const [data, setData] = useState<T[]>([]); const [loading, setLoading] = useState(true); const reload = useCallback(async () => { setLoading(true); const response = await fetch(`/api/admin/${resource}`); if (response.ok) setData(await response.json() as T[]); setLoading(false); }, [resource]); useEffect(() => { void reload(); }, [reload]); return { data, setData, loading, reload }; }
 function useSingleResource<T>(resource: string) { const [data, setData] = useState<T | null>(null); const reload = useCallback(async () => { const response = await fetch(`/api/admin/${resource}`); if (response.ok) setData(await response.json() as T); }, [resource]); useEffect(() => { void reload(); }, [reload]); return { data, setData, reload }; }
@@ -20,7 +21,9 @@ export function ConnectedCraftScreen() { const { data: orders, setData: setOrder
 
 export function ConnectedFaqScreen() { const { data, setData } = useResource<Faq>("faqs"); const [newQuestion, setNewQuestion] = useState(""); const [notice, setNotice] = useState(""); async function persist(item: Faq) { await save("faqs", item); setData(current => current.some(value => value.id === item.id) ? current.map(value => value.id === item.id ? item : value) : [...current, item]); setNotice("FAQ saved to storefront"); } return <main className="mx-auto max-w-[1000px] p-5 md:p-7"><p className="text-[10px] font-semibold uppercase tracking-[.18em] text-[#737373]">Content</p><h1 className="mt-1 font-serif text-3xl text-[#253e2b]">FAQs</h1><div className="mt-6 space-y-3">{data.sort((a, b) => a.position - b.position).map(item => <section className="rounded-md border border-[#e3e0dc] bg-white p-4" key={item.id}><input value={item.question} onChange={event => setData(current => current.map(value => value.id === item.id ? { ...value, question: event.target.value } : value))} className="w-full border-0 text-lg font-medium outline-none"/><textarea value={item.answer} onChange={event => setData(current => current.map(value => value.id === item.id ? { ...value, answer: event.target.value } : value))} className="mt-3 min-h-20 w-full rounded border p-2 text-sm"/><div className="mt-3 flex gap-2"><label className="text-xs"><input type="checkbox" checked={item.published} onChange={event => setData(current => current.map(value => value.id === item.id ? { ...value, published: event.target.checked } : value))}/> Published</label><button onClick={() => persist(item)} className="text-xs text-[#236339] underline">Save</button><button onClick={async () => { await fetch("/api/admin/faqs", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id }) }); setData(current => current.filter(value => value.id !== item.id)); }} className="text-xs text-red-700 underline">Delete</button></div></section>)}</div><div className="mt-5 flex gap-2"><input value={newQuestion} onChange={event => setNewQuestion(event.target.value)} placeholder="New question" className="min-w-0 flex-1 rounded border p-2"/><button onClick={() => { if (!newQuestion.trim()) return; void persist({ id: `faq-${Date.now()}`, question: newQuestion, answer: "Add a clear answer for your clients.", position: data.length, published: true }); setNewQuestion(""); }} className="rounded-full bg-[#236339] px-4 text-xs text-white">Add FAQ</button></div><Notice value={notice}/></main>; }
 
-type SeoTab = "Pages" | "Site-wide" | "Sitemap & Robots" | "Redirects" | "Analytics";
+// Checklist, Alt text, the robots.txt editor, Google and Import CSV are in ./seo/seo-tools.tsx.
+const SEO_TABS = ["Checklist", "Pages", "Alt text", "Site-wide", "Sitemap & Robots", "Redirects", "Google", "Analytics"] as const;
+type SeoTab = typeof SEO_TABS[number];
 
 export function ConnectedSeoScreen() {
   const { data: pages, setData: setPages } = useResource<SeoPage>("seoPages");
@@ -29,7 +32,7 @@ export function ConnectedSeoScreen() {
   const { data: blogPosts } = useResource<BlogPost>("blog");
   const { data: products } = useResource<AdminProduct>("products");
   const [selected, setSelected] = useState("");
-  const [tab, setTab] = useState<SeoTab>("Pages");
+  const [tab, setTab] = useState<SeoTab>("Checklist");
   const [notice, setNotice] = useState("");
   const [sourceOpen, setSourceOpen] = useState(false);
   const [renderedSource, setRenderedSource] = useState("");
@@ -42,7 +45,6 @@ export function ConnectedSeoScreen() {
   const sitemapPaths = [...new Set([...published.map(page => page.slug), ...(publishedPosts.length ? ["/blog"] : []), ...publishedPosts.map(post => `/blog/${post.slug}`)])];
   const invalidSitemapPaths = sitemapPaths.filter(path => !path.startsWith("/"));
   const sitemapXml = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">", ...sitemapPaths.map(path => "  <url><loc>" + siteUrl(path) + "</loc></url>"), "</urlset>"].join("\n");
-  const robotsPreview = ["User-agent: *", "Allow: /", "Disallow: /admin", "Disallow: /api", "Sitemap: " + siteUrl("/sitemap.xml")].join("\n");
 
   function patchCurrent(patch: Partial<SeoPage>) {
     if (!current) return;
@@ -151,12 +153,15 @@ export function ConnectedSeoScreen() {
     <p className="text-[10px] font-semibold uppercase tracking-[.18em] text-[#737373]">Marketing</p>
     <div className="flex flex-wrap items-end justify-between gap-3">
       <div><h1 className="mt-1 font-serif text-3xl text-[#253e2b]">SEO & Analytics</h1><p className="mt-1 text-sm text-[#737373]">Metadata, discovery routes and search health backed by the shared repository.</p></div>
-      <div className="min-w-48"><div className="h-2 overflow-hidden rounded bg-[#e3e0dc]"><span className={(health >= 90 ? "bg-[#236339]" : health >= 60 ? "bg-[#c9a962]" : "bg-red-500") + " block h-full"} style={{ width: String(health) + "%" }}/></div><p className="mt-1 text-right text-xs text-[#737373]">SEO health {health}%</p></div>
     </div>
 
     <div className="mt-5 flex flex-wrap gap-2" role="group" aria-label="SEO console sections">
-      {(["Pages", "Site-wide", "Sitemap & Robots", "Redirects", "Analytics"] as const).map(item => <button type="button" aria-pressed={tab === item} key={item} onClick={() => setTab(item)} className={"rounded-full px-3 py-2 text-xs " + (tab === item ? "bg-[#236339] text-white" : "border border-[#d4d0cc] bg-white")}>{item}</button>)}
+      {SEO_TABS.map(item => <button type="button" aria-pressed={tab === item} key={item} onClick={() => setTab(item)} className={"rounded-full px-3 py-2 text-xs " + (tab === item ? "bg-[#236339] text-white" : "border border-[#d4d0cc] bg-white")}>{item}</button>)}
     </div>
+
+    {tab === "Checklist" ? <SeoChecklistPanel/> : null}
+    {tab === "Alt text" ? <AltTextPanel/> : null}
+    {tab === "Google" ? <GooglePanel site={site} onSaved={setSite}/> : null}
 
     {tab === "Pages" && current ? <section className="mt-5 grid gap-5 lg:grid-cols-[280px_1fr]">
       <aside className="max-h-[720px] overflow-y-auto rounded-md border bg-white p-3" aria-label="SEO pages">
@@ -202,11 +207,11 @@ export function ConnectedSeoScreen() {
     {tab === "Sitemap & Robots" ? <section className="mt-5 rounded-md border bg-white p-5">
       <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="font-serif text-2xl text-[#253e2b]">Live discovery routes</h2><p className="mt-1 text-xs text-[#737373]">Last generated {site?.lastGenerated ? new Date(site.lastGenerated).toLocaleString("en-AU") : "not yet"}</p></div><button type="button" onClick={() => void regenerate()} className="rounded-full border border-[#d4d0cc] px-4 py-2 text-xs text-[#236339]">Regenerate</button></div>
       {invalidSitemapPaths.length ? <p className="mt-4 rounded-md bg-red-50 p-3 text-xs text-red-700">{invalidSitemapPaths.length} published route(s) have invalid paths and need correction.</p> : <p className="mt-4 rounded-md bg-[#eef5ef] p-3 text-xs text-[#236339]">All {sitemapPaths.length} published routes have valid sitemap paths.</p>}
-      <div className="mt-4 grid gap-4 lg:grid-cols-2"><div><h3 className="text-xs font-semibold uppercase tracking-[.12em] text-[#737373]">/sitemap.xml</h3><pre className="mt-2 max-h-96 overflow-auto rounded bg-[#253e2b] p-4 text-[11px] text-white">{sitemapXml}</pre></div><div><h3 className="text-xs font-semibold uppercase tracking-[.12em] text-[#737373]">/robots.txt</h3><pre className="mt-2 overflow-auto rounded bg-[#253e2b] p-4 text-[11px] text-white">{robotsPreview}</pre></div></div>
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2"><div className="min-w-0"><h3 className="text-xs font-semibold uppercase tracking-[.12em] text-[#737373]">/sitemap.xml</h3><pre className="mt-2 max-h-96 overflow-auto rounded bg-[#253e2b] p-4 text-[11px] text-white">{sitemapXml}</pre></div><RobotsEditor site={site} onSaved={setSite}/></div>
     </section> : null}
 
     {tab === "Redirects" ? <section className="mt-5 grid gap-5 lg:grid-cols-[.8fr_1.2fr]">
-      <form onSubmit={addRedirect} className="rounded-md border bg-white p-5"><h2 className="font-serif text-2xl text-[#253e2b]">New redirect</h2><label className="mt-4 block text-xs">Source<input name="from" placeholder="/old-url" required className="mt-1 w-full rounded border border-[#d4d0cc] p-2"/></label><label className="mt-3 block text-xs">Destination<input name="to" placeholder="/new-url" required className="mt-1 w-full rounded border border-[#d4d0cc] p-2"/></label><select name="type" className="mt-3 rounded border border-[#d4d0cc] bg-white p-2 text-xs"><option value="301">301 permanent</option><option value="302">302 temporary</option></select><button type="submit" className="ml-2 rounded-full bg-[#236339] px-4 py-2 text-xs text-white">Add redirect</button></form>
+      <div className="grid content-start gap-5"><form onSubmit={addRedirect} className="rounded-md border bg-white p-5"><h2 className="font-serif text-2xl text-[#253e2b]">New redirect</h2><label className="mt-4 block text-xs">Source<input name="from" placeholder="/old-url" required className="mt-1 w-full rounded border border-[#d4d0cc] p-2"/></label><label className="mt-3 block text-xs">Destination<input name="to" placeholder="/new-url" required className="mt-1 w-full rounded border border-[#d4d0cc] p-2"/></label><select name="type" className="mt-3 rounded border border-[#d4d0cc] bg-white p-2 text-xs"><option value="301">301 permanent</option><option value="302">302 temporary</option></select><button type="submit" className="ml-2 rounded-full bg-[#236339] px-4 py-2 text-xs text-white">Add redirect</button></form><RedirectImport onImported={setRedirects}/></div>
       <div className="overflow-hidden rounded-md border bg-white">{redirects.length ? redirects.map(rule => <div key={rule.id} className="flex flex-wrap items-center justify-between gap-3 border-b p-4 text-sm"><div><span className="block font-mono text-xs">{rule.from} → {rule.to}</span><span className="mt-1 block text-[11px] text-[#737373]">{rule.type} · {rule.hits} hits · {rule.active ? "active" : "paused"}</span></div><div className="flex items-center gap-2"><label className="text-[11px] text-[#737373]"><input type="checkbox" checked={rule.active} onChange={event => void updateRedirect(rule, { active: event.target.checked })}/> Active</label><a href={"/api/test-redirect?from=" + encodeURIComponent(rule.from)} target="_blank" rel="noreferrer" className="text-xs text-[#236339] underline">Test</a><button type="button" onClick={() => void removeRedirect(rule)} className="text-xs text-red-700 underline">Delete</button></div></div>) : <p className="p-8 text-center text-sm text-[#737373]">No redirects yet.</p>}</div>
     </section> : null}
 
@@ -234,6 +239,7 @@ function SeoAnalyticsPanel({ health, structuredCoverage, redirects }: { health: 
   if (!analytics) return <section className="mt-5 grid gap-4 lg:grid-cols-2">{Array.from({ length: 4 }, (_, index) => <div key={index} className="h-40 animate-pulse rounded-md bg-[#f4efe9]"/>)}</section>;
 
   return <section className="mt-5 grid gap-5 lg:grid-cols-2">
+    <p className="rounded-md bg-[#fff6dc] p-3 text-xs leading-5 text-[#6b4e00] lg:col-span-2" data-sample-notice>These are sample numbers, not this store&apos;s. Real clicks, keywords and page speed are read in Google Search Console and Google Analytics once the codes on the Google tab are saved.</p>
     <div className="rounded-md border bg-white p-5"><div className="flex items-center justify-between"><h2 className="font-serif text-2xl text-[#253e2b]">Top search terms</h2><button type="button" onClick={exportCsv} className="text-xs text-[#236339] underline">Export CSV</button></div><div className="mt-4 overflow-x-auto"><table className="w-full text-left text-xs"><thead className="text-[10px] uppercase tracking-[.1em] text-[#737373]"><tr><th className="py-2">Term</th><th>Clicks</th><th>CTR</th><th>Position</th><th>Trend</th></tr></thead><tbody>{analytics.topTerms.map(term => <tr className="border-t" key={term.term}><td className="py-3">{term.term}</td><td>{term.clicks}</td><td>{term.ctr}%</td><td>{term.position}</td><td className={term.trend === "up" ? "text-[#236339]" : "text-red-700"}>{term.trend === "up" ? "↑" : "↓"}</td></tr>)}</tbody></table></div></div>
     <div className="rounded-md border bg-white p-5"><h2 className="font-serif text-2xl text-[#253e2b]">SEO score</h2><div className="mt-4 flex items-center gap-6"><div className="grid h-32 w-32 shrink-0 place-items-center rounded-full" style={{ background: "conic-gradient(#236339 " + score + "%, #e3e0dc 0)" }}><div className="grid h-24 w-24 place-items-center rounded-full bg-white text-center"><strong className="text-3xl text-[#253e2b]">{score}</strong><small className="block text-[#737373]">of 100</small></div></div><div className="text-xs leading-6 text-[#5f5a55]"><p>Metadata health: {health}%</p><p>Schema coverage: {Math.round(structuredCoverage * 100)}%</p><p>Active redirects: {redirects.filter(rule => rule.active).length}</p></div></div></div>
     <div className="rounded-md border bg-white p-5"><h2 className="font-serif text-2xl text-[#253e2b]">Top landing pages</h2>{analytics.landingPages.map(page => <div className="mt-3 flex items-center justify-between border-b pb-3 text-xs" key={page.page}><span className="font-mono">{page.page}</span><span className="text-[#737373]">{page.clicks} clicks · {page.impressions} impressions</span></div>)}</div>

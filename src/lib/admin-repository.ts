@@ -25,6 +25,7 @@ import { productDeleteProblem } from "@/lib/purchase-order-store";
 import { isBuiltInSlug, selectBuiltInProducts } from "@/data/built-in-collections";
 import { applyManualMembers, handPickedIds, hasHandPicked, readCollectionInput, reconcileMembership } from "@/lib/collection-rules";
 import { normalizeRedirect } from "@/lib/redirect-rules";
+import { claimPathWrites, movedPathWrites } from "@/lib/seo-rules";
 import { migrateLegacyDiscount, quoteInUsd, toCents, fromCents, type DiscountQuote, type LegacyDiscount, type PricingLine } from "@/lib/discounts";
 import { DiscountsChangedError, collectionDiscountProblem, moveLegacyDiscounts, orderDiscounts, priceBagFor, productDiscountProblem, recordDiscountUse, type Membership as DiscountMembership } from "@/lib/discount-store";
 
@@ -544,6 +545,22 @@ function synchronizeCollectionRedirects(db: Sqlite, collection: Collection, prev
   put(db, "redirects", normalizeRedirect({ id: existing?.id ?? `redirect-${crypto.randomUUID()}`, from: oldPath, to: path, type: 301, hits: existing?.hits ?? 0, active: true }, rules));
 }
 
+// The redirects a product or a blog story writes by itself (src/lib/seo-rules.ts). `previous` is where the page was
+// before this save and whether visitors could have seen it there; absent for a new page.
+//   - A page that was live and whose address changed: the old address answers with a 301 to the new one.
+//   - A new page, or a draft whose address changed: a saved redirect away from its address is switched off.
+function synchronizePathRedirects(db: Sqlite, path: string, previous?: { path: string; wasLive: boolean }) {
+  if (previous?.path === path) return;
+  const rules = entityList("redirects");
+  const writes = previous?.wasLive ? movedPathWrites(rules, previous.path, path, `redirect-${crypto.randomUUID()}`) : claimPathWrites(rules, path);
+  for (const rule of writes) put(db, "redirects", rule);
+}
+
+// A deleted page's address answers with a 301 to `target`, a page that is still there.
+function leaveDeletedRedirect(db: Sqlite, path: string, target: string) {
+  for (const rule of movedPathWrites(entityList("redirects"), path, target, `redirect-${crypto.randomUUID()}`, false)) put(db, "redirects", rule);
+}
+
 function saveCollection(db: Sqlite, value: Collection, options: CollectionSaveOptions = {}): Collection {
   const read = readCollectionInput(value);
   if (read.error !== undefined) throw new Error(read.error);
@@ -688,11 +705,17 @@ export const adminRepository = {
     if (kind === "discounts") throw new Error(DISCOUNTS_ELSEWHERE);
     const db = database();
     const previousReview = kind === "reviews" ? entityGet("reviews", value.id) : undefined;
+    // Where the page was before this save, for the redirect a changed URL handle leaves behind.
+    const previousProduct = kind === "products" ? entityGet("products", value.id) : undefined;
+    const previousPost = kind === "blog" ? entityGet("blog", value.id) : undefined;
     if (kind === "products") {
       const product = value as AdminProduct;
       value = { ...product, jewelryType: product.jewelryType ?? entityGet("products", product.id)?.jewelryType ?? "ring" } as EntityMap[K];
     }
     db.transaction(() => {
+      // A product whose URL handle changed leaves a redirect at its old address. Written first, inside this
+      // transaction: a save that is refused below takes the redirect back with it.
+      if (kind === "products") synchronizePathRedirects(db, `/products/${(value as AdminProduct).slug}`, previousProduct ? { path: `/products/${previousProduct.slug}`, wasLive: previousProduct.status !== "draft" } : undefined);
       // Collections and products are checked and written by the collection rules above, with their membership.
       if (kind === "collections") { value = saveCollection(db, value as Collection, options) as EntityMap[K]; return; }
       // A product write never changes the quantities of a saved product: saveProduct (src/lib/inventory-store.ts) keeps the
@@ -705,6 +728,7 @@ export const adminRepository = {
         return;
       }
       put(db, kind, value);
+      if (kind === "blog") synchronizePathRedirects(db, `/blog/${(value as BlogPost).slug}`, previousPost ? { path: `/blog/${previousPost.slug}`, wasLive: previousPost.status === "published" } : undefined);
       if (kind === "seoPages") synchronizeProductFieldsFromSeo(value as SeoPage);
       if (kind === "reviews") {
         const review = value as Review;
@@ -718,6 +742,8 @@ export const adminRepository = {
     if (kind === "discounts") throw new Error(DISCOUNTS_ELSEWHERE);
     const db = database();
     const removedReview = kind === "reviews" ? entityGet("reviews", id) : undefined;
+    const removedProduct = kind === "products" ? entityGet("products", id) : undefined;
+    const removedPost = kind === "blog" ? entityGet("blog", id) : undefined;
     db.transaction(() => {
       // Refused for a built-in page's record and while a discount names the collection.
       if (kind === "collections") { removeCollection(db, id); return; }
@@ -730,6 +756,14 @@ export const adminRepository = {
       if (kind === "products") recordProductDeleted(db, id, actor);
       db.prepare("DELETE FROM entity_store WHERE kind=? AND id=?").run(kind, id);
       if (removedReview) synchronizeProductReviewSummary(removedReview.productId);
+      // A page visitors could have seen leaves a redirect: a product to the first of its collections that is not
+      // hidden (the home page when it has none), a blog story to the journal.
+      if (removedProduct && removedProduct.status !== "draft") {
+        const collections = entityList("collections");
+        const home = removedProduct.collectionIds.map(collectionId => collections.find(collection => collection.id === collectionId)).find(collection => collection && !collection.hidden);
+        leaveDeletedRedirect(db, `/products/${removedProduct.slug}`, home ? `/collections/${home.slug}` : "/");
+      }
+      if (removedPost?.status === "published") leaveDeletedRedirect(db, `/blog/${removedPost.slug}`, "/blog");
       if (kind === "products") {
         db.prepare("DELETE FROM entity_store WHERE kind='seoPages' AND id=?").run(`seo-${id}`);
         db.prepare("DELETE FROM entity_store WHERE kind='reviews' AND json_extract(json, '$.productId')=?").run(id);
@@ -753,6 +787,21 @@ export const adminRepository = {
   // The ids of the products a built-in collection page shows now (src/data/built-in-collections.ts).
   builtInProductIds(slug: string) { return builtInProductIds(slug); },
   listProducts() { return entityList("products"); },
+  // Changes a stored product's status or its photos (their alt text) and nothing else: Set as draft and Archive on
+  // Admin → Products, and the Alt text tab of Admin → SEO. No collection rule reads either field, so the product's
+  // collections are not checked again here. A full save would refuse a product that is in no hand-picked collection
+  // (the sample loose stones and signet rings), and such a product must still be archivable. Its stock stays as
+  // stored (saveProduct), and its search listing follows its status.
+  updateProductFields(id: string, patch: Partial<Pick<AdminProduct, "status" | "images">>, actor = "Admin") {
+    const db = database();
+    db.transaction(() => {
+      const stored = entityGet("products", id);
+      if (!stored) throw new Error("That product no longer exists.");
+      saveProduct(db, { ...stored, ...patch }, actor, product => { put(db, "products", product); });
+      synchronizeProductSeo(entityGet("products", id) as AdminProduct);
+    })();
+    return entityGet("products", id) as AdminProduct;
+  },
   getProduct(slug: string) { return entityList("products").find(product => product.slug === slug); },
   listOrders() { return entityList("orders").sort((a, b) => b.createdAt.localeCompare(a.createdAt)); },
   listCustomers() { return entityList("customers").sort((a, b) => b.totalSpent - a.totalSpent); },

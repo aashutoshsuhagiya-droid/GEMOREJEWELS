@@ -66,12 +66,16 @@ export type Collection = {
 export type Subscriber = { id: string; email: string; addedAt: string; source: string; unsubscribed: boolean; phone?: string };
 export type InstagramItem = { id: string; src: string; productId?: string; position: number; underReview: boolean };
 export type SeoPage = { id: string; pageType: "home" | "collection" | "product" | "faq" | "showroom" | "404" | "cart" | "checkout"; slug: string; title: string; description: string; canonical: string; ogImage: string; jsonLdType: "WebSite" | "Product" | "FAQPage" | "Event" | "Article"; status: "published" | "draft" };
-export type SeoSite = { id: "site"; titleTemplate: string; defaultOg: { image: string; siteName: string; description: string }; structuredData: { product: boolean; faq: boolean; breadcrumbs: boolean }; lastGenerated: string };
+export type SeoSite = { id: "site"; titleTemplate: string; defaultOg: { image: string; siteName: string; description: string }; structuredData: { product: boolean; faq: boolean; breadcrumbs: boolean }; lastGenerated: string;
+  // Admin → SEO → Sitemap & Robots and Google (src/lib/seo-rules.ts). Absent or "": the site's own robots.txt, no Google code.
+  robotsTxt?: string; googleVerification?: string; gaMeasurementId?: string };
 export type RedirectRule = { id: string; from: string; to: string; type: 301 | 302; hits: number; active: boolean };
 export type SeoAnalytics = { id: "analytics"; topTerms: Array<{ term: string; clicks: number; ctr: number; position: number; trend: "up" | "down" }>; landingPages: Array<{ page: string; clicks: number; impressions: number }>; vitals: { LCP: number; CLS: number; INP: number }; orphanedPages: number; notFoundClicks: number };
 export type Faq = { id: string; question: string; answer: string; position: number; published: boolean };
 export type Review = { id: string; productId: string; customerName: string; city: string; rating: number; quote: string; status: "published" | "hidden"; reply?: string; createdAt: string; platform?: "Google" | "Trustpilot" | "Jagga" | "Facebook"; externalUrl?: string; productImage?: string };
-export type BlogPost = { id: string; title: string; slug: string; cover: string; body: string; category: string; publishDate: string; excerpt: string; status: "draft" | "published" };
+export type BlogPost = { id: string; title: string; slug: string; cover: string; body: string; category: string; publishDate: string; excerpt: string; status: "draft" | "published";
+  // The story's search listing and the alt text of its cover. Absent or "": the title, the excerpt, no alt text.
+  seoTitle?: string; seoDescription?: string; coverAlt?: string };
 export type Booking = { id: string; name: string; email: string; city: string; date: string; preferredTime: string; status: "New" | "Confirmed" | "No-show" };
 export type CraftStage = { id: string; orderId: string; stage: 0 | 1 | 2 | 3; dates: string[]; expectedDates: string[]; blocked?: boolean; note?: string };
 export type QuizQuestion = { id: string; question: string; answers: string[]; position: number };

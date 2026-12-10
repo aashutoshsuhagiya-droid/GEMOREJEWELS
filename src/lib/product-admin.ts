@@ -79,7 +79,9 @@ export function setProductsStatus(ids: unknown, status: unknown, actor: string):
   for (const id of [...new Set(ids as string[])]) {
     const stored = adminRepository.get("products", id) as AdminProduct | undefined;
     if (!stored) { missing.push(id); continue; }
-    if (stored.status !== status) adminRepository.upsert("products", { ...stored, status: status as RecordStatus }, { actor });
+    // Only the status is written (updateProductFields): the product's collections are not checked again, so a
+    // product that is in none can still be set as draft or archived.
+    if (stored.status !== status) adminRepository.updateProductFields(id, { status: status as RecordStatus }, actor);
     changed.push({ id, status: status as RecordStatus });
   }
   return { status: 200, changed, missing };

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect, redirect } from "next/navigation";
 import { getAdminSession } from "@/lib/admin-auth";
 import { adminRepository } from "@/lib/admin-repository";
 import { metadataForPath } from "@/lib/seo";
@@ -53,8 +53,10 @@ export async function generateMetadata({ params, searchParams }: BlogRouteProps)
   const visible = await getVisiblePost(slug, query.preview === "1");
   const metadata = metadataForPath(
     `/blog/${slug}`,
-    visible?.post.title ?? "The GEMOIRE journal",
-    visible?.post.excerpt ?? "Notes from the GEMOIREJEWELSLLP atelier.",
+    // The story's own search listing (Admin → Blog), then its title and excerpt. A shared link shows its cover.
+    visible?.post.seoTitle?.trim() || visible?.post.title || "The GEMOIRE journal",
+    visible?.post.seoDescription?.trim() || visible?.post.excerpt || "Notes from the GEMOIREJEWELSLLP atelier.",
+    visible?.post.cover || undefined,
   );
   return visible?.isPreview ? { ...metadata, robots: { index: false, follow: false } } : metadata;
 }
@@ -62,7 +64,14 @@ export async function generateMetadata({ params, searchParams }: BlogRouteProps)
 export default async function BlogPostPage({ params, searchParams }: BlogRouteProps) {
   const [{ slug }, query] = await Promise.all([params, searchParams]);
   const visible = await getVisiblePost(slug, query.preview === "1");
-  if (!visible) notFound();
+  if (!visible) {
+    // No story here. Before answering 404, follow a saved redirect: the one a story left behind when its slug
+    // changed or it was deleted, or one from Admin → SEO → Redirects. The catch-all route never sees /blog/….
+    const rule = adminRepository.resolveRedirect(`/blog/${slug}`);
+    if (rule?.type === 301) permanentRedirect(rule.to);
+    if (rule?.type === 302) redirect(rule.to);
+    notFound();
+  }
 
   const { post, isPreview } = visible;
   const date = new Intl.DateTimeFormat("en-AU", {
@@ -85,7 +94,7 @@ export default async function BlogPostPage({ params, searchParams }: BlogRoutePr
         </section>
         <section className="section pt-0">
           <div className="shell max-w-4xl">
-            <img src={post.cover} alt="" className="aspect-video w-full rounded-md object-cover" />
+            <img src={post.cover} alt={post.coverAlt?.trim() ?? ""} className="aspect-video w-full rounded-md object-cover" />
             <div className="mx-auto mt-10 max-w-3xl space-y-5 text-[17px] leading-8 text-cullen-muted">
               {post.body.split(/\n{2,}/).filter(Boolean).map((block, index) => (
                 <div key={index} dangerouslySetInnerHTML={{ __html: sanitizeLimitedMarkup(block) }} />

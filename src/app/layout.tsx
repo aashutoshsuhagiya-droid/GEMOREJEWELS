@@ -14,6 +14,7 @@ import { welcomeOfferConfig } from "@/lib/welcome-offer";
 import { headers } from "next/headers";
 import { hasPrivateStorefrontAccess } from "@/lib/private-storefront-access";
 import { PrivateStorefrontGate } from "@/components/marketing/private-storefront-gate";
+import { GoogleAnalytics } from "@/components/seo/google-analytics";
 
 const editorial = localFont({
   src: "./fonts/cormorant-garamond-latin-variable.woff2",
@@ -56,5 +57,5 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const welcomeOffer = welcome.live && welcome.discount ? welcomeOfferConfig(welcome.settings, welcome.discount) : null;
   const welcomePicture = siteImage("welcome.picture").src;
   const privateStore = Boolean(requestPath && !requestPath.startsWith("/admin") && !requestPath.startsWith("/login") && settings.preferences.privateMode && settings.storefrontPassword && !(await hasPrivateStorefrontAccess(settings.storefrontPassword)));
-  return <html lang="en" className={`${editorial.variable} ${ui.variable}`}><body>{privateStore ? <PrivateStorefrontGate storeName={settings.storeName}/> : <><a href="#top" className="skip-link">Skip to main content</a><CurrencyProvider><CartProvider><Header collections={collections} featured={featured}/>{children}<Footer /><WelcomeOffer config={welcomeOffer} picture={welcomePicture}/></CartProvider></CurrencyProvider></>}</body></html>;
+  return <html lang="en" className={`${editorial.variable} ${ui.variable}`}><body>{privateStore ? <PrivateStorefrontGate storeName={settings.storeName}/> : <><a href="#top" className="skip-link">Skip to main content</a><CurrencyProvider><CartProvider><Header collections={collections} featured={featured}/>{children}<Footer /><WelcomeOffer config={welcomeOffer} picture={welcomePicture}/></CartProvider></CurrencyProvider><GoogleAnalytics id={adminRepository.getSeoSite().gaMeasurementId ?? ""}/></>}</body></html>;
 }

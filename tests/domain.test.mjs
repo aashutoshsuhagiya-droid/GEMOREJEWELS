@@ -802,7 +802,7 @@ test("storefront integration routes cover checkout, navigation, settings and con
     "api/storefront/welcome-offer/route.ts",
     "api/test-redirect/route.ts",
     "sitemap.ts",
-    "robots.ts",
+    "robots.txt/route.ts",
   ];
 
   for (const route of routes) {
@@ -2646,7 +2646,9 @@ test("the two lists get their rows from the server, and a bulk status change onl
   const server = read("src/lib/product-admin.ts");
   assert.match(server, /^import "server-only";/);
   assert.match(server, /const stored = adminRepository\.get\("products", id\) as AdminProduct \| undefined;/, "the stored record, never one sent by the browser");
-  assert.match(server, /if \(stored\.status !== status\) adminRepository\.upsert\("products", \{ \.\.\.stored, status: status as RecordStatus \}, \{ actor \}\);/);
+  // Only the status is written: a full save would refuse a product that is in no hand-picked collection.
+  assert.match(server, /if \(stored\.status !== status\) adminRepository\.updateProductFields\(id, \{ status: status as RecordStatus \}, actor\);/);
+  assert.match(read("src/lib/admin-repository.ts"), /updateProductFields\(id: string, patch: Partial<Pick<AdminProduct, "status" \| "images">>, actor = "Admin"\) \{[\s\S]{0,400}saveProduct\(db, \{ \.\.\.stored, \.\.\.patch \}, actor, product => \{ put\(db, "products", product\); \}\);\s*synchronizeProductSeo\(/);
   assert.match(server, /if \(!PRODUCT_STATUSES\.includes\(status as RecordStatus\)\) return \{ status: 400/);
   assert.match(server, /order\.status !== "Cancelled"/, "cancelled orders are not sales");
   assert.match(server, /if \(!row\.offered\) continue;/, "Inventory counts the metals the product offers");

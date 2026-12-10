@@ -8,6 +8,7 @@ import { orderWriteError } from "@/lib/inventory";
 import { discountIsUsable, normalizeWelcomeOffer, welcomePrize } from "@/lib/welcome-offer";
 import { readSeoInput } from "@/lib/collection-rules";
 import { normalizeRedirect } from "@/lib/redirect-rules";
+import { DESCRIPTION_MAX, TITLE_MAX, readAlt, readListingText, readSeoSiteExtras } from "@/lib/seo-rules";
 import type { EntityName } from "@/shared/admin-types";
 
 const entities = new Set<EntityName>([
@@ -69,6 +70,15 @@ function mutationError(resource: EntityName, value: Record<string, unknown>) {
     if (metalsError) return metalsError;
   }
   if (resource === "seoPages" && !String(value.slug).startsWith("/")) return "SEO page slugs must start with /.";
+  // A story's search listing and the alt text of its cover (src/lib/seo-rules.ts).
+  if (resource === "blog") {
+    const title = readListingText(value.seoTitle, "Page title", TITLE_MAX);
+    if ("error" in title) return title.error;
+    const description = readListingText(value.seoDescription, "Meta description", DESCRIPTION_MAX);
+    if ("error" in description) return description.error;
+    const alt = readAlt(value.coverAlt ?? "");
+    if ("error" in alt) return alt.error;
+  }
   return null;
 }
 
@@ -138,7 +148,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
       return NextResponse.json({ ok: true });
     }
     if (resource === "settings" && isRecord(body.value)) return NextResponse.json(adminRepository.updateSettings(body.value));
-    if (resource === "seo-site" && isRecord(body.value)) return NextResponse.json(adminRepository.updateSeoSite(body.value));
+    if (resource === "seo-site" && isRecord(body.value)) {
+      // robots.txt and the Google codes are checked, and stored in the form the storefront writes them out in.
+      const extras = readSeoSiteExtras(body.value);
+      if ("error" in extras) return NextResponse.json({ error: extras.error }, { status: 400 });
+      return NextResponse.json(adminRepository.updateSeoSite({ ...body.value, ...extras.values }));
+    }
     if (entities.has(resource as EntityName) && isRecord(body.value)) {
       const entity = resource as EntityName;
       const error = mutationError(entity, body.value);

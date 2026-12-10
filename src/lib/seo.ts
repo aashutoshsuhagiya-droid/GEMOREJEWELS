@@ -6,7 +6,8 @@ import { normalizeSiteCanonical, siteUrl } from "@/shared/site-config";
 import type { ProductAvailability } from "@/lib/inventory";
 type JsonLdNode = Record<string, unknown>;
 
-export function metadataForPath(pathname: string, fallbackTitle: string, fallbackDescription: string): Metadata {
+// fallbackImage: the picture a shared link shows when the page has no social image of its own (a blog story's cover).
+export function metadataForPath(pathname: string, fallbackTitle: string, fallbackDescription: string, fallbackImage?: string): Metadata {
   const page = adminRepository.findSeoPage(pathname);
   const site = adminRepository.getSeoSite();
   const preferences = adminRepository.getSettings().preferences;
@@ -14,7 +15,7 @@ export function metadataForPath(pathname: string, fallbackTitle: string, fallbac
   const title = site.titleTemplate.includes("{page}") ? site.titleTemplate.replaceAll("{page}", pageTitle) : site.titleTemplate || pageTitle;
   const description = pathname === "/" && preferences.metaDescription ? preferences.metaDescription : page?.description || fallbackDescription || site.defaultOg.description;
   const socialDescription = description || site.defaultOg.description;
-  const image = pathname === "/" && preferences.socialSharingImage ? preferences.socialSharingImage : page?.ogImage || site.defaultOg.image;
+  const image = pathname === "/" && preferences.socialSharingImage ? preferences.socialSharingImage : page?.ogImage || fallbackImage || site.defaultOg.image;
   const canonical = normalizeSiteCanonical(page?.canonical, pathname);
 
   return {
@@ -26,7 +27,13 @@ export function metadataForPath(pathname: string, fallbackTitle: string, fallbac
       description: socialDescription,
       images: [{ url: image }],
       siteName: site.defaultOg.siteName,
+      url: canonical,
+      type: "website",
     },
+    // The large picture card X (Twitter) shows for a shared link. WhatsApp and Facebook read the Open Graph tags above.
+    twitter: { card: "summary_large_image", title: String(title), description: socialDescription, images: [image] },
+    // Google Search Console's ownership check (Admin → SEO → Google). Checked again here: it is written into the page.
+    verification: site.googleVerification && /^[A-Za-z0-9_-]{20,100}$/.test(site.googleVerification) ? { google: site.googleVerification } : undefined,
     robots: page?.status === "draft" ? { index: false, follow: false } : undefined,
   };
 }
@@ -67,6 +74,12 @@ export function jsonLdForPath(
 
   if (!product && page?.jsonLdType === "WebSite" && pathname === "/") {
     nodes.push({ "@type": "WebSite", name: site.defaultOg.siteName, url: siteUrl("/"), description: preferences.metaDescription || page.description || site.defaultOg.description });
+  }
+
+  // Who runs the site, for Google's knowledge panel: the name, the address of the site and its Instagram profile.
+  if (!product && pathname === "/") {
+    const handle = adminRepository.getSettings().instagramHandle.trim().replace(/^@/, "");
+    nodes.push({ "@type": "Organization", name: site.defaultOg.siteName, url: siteUrl("/"), ...(/^[A-Za-z0-9._]{1,30}$/.test(handle) ? { sameAs: [`https://www.instagram.com/${handle}`] } : {}) });
   }
 
   if (!product && page?.jsonLdType === "Event") {
