@@ -1,3 +1,5 @@
+// NEXT_PUBLIC_SITE_URL is filled in by next.config.ts: the value set for the project, or on Vercel the project's
+// production domain. The placeholder below is only ever used by a build on a developer's computer.
 const configuredOrigin = process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://gemoirejewels.example";
 
 export const SITE_ORIGIN = configuredOrigin.replace(/\/+$/, "");
