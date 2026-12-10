@@ -1,6 +1,10 @@
 import type { DiamondSizePrices } from "@/lib/diamond-sizes";
 import type { MetalPrices } from "@/lib/product-options";
 import type { Metal } from "@/data/products";
+import type { Discount as DiscountRecord, OrderDiscount } from "@/lib/discounts";
+
+// A discount is the record of src/lib/discounts.ts, where all of its rules are.
+export type Discount = DiscountRecord;
 
 export type RecordStatus = "active" | "draft" | "archived";
 export type OrderStatus = "Pending" | "Processing" | "Crafting" | "Shipped" | "Delivered" | "Cancelled";
@@ -35,6 +39,9 @@ export type Order = {
   shipping: number; totalAud: number; totalUsd: number; status: OrderStatus; paymentStatus: PaymentStatus; paymentMethod: string;
   createdAt: string; timeline: OrderTimelineEntry[]; craftStage: 0 | 1 | 2 | 3; trackingCode?: string; notes?: string;
   discountCode?: string; discountAmount?: number; baseCurrency?: "USD";
+  // Each discount the order used (src/lib/discounts.ts), with what it took off. discountAmount is their total and
+  // discountCode their labels joined with ", ", which is what the invoice prints. Orders from before have neither list.
+  discounts?: OrderDiscount[];
 };
 export type Customer = { id: string; name: string; email: string; tags: string[]; totalSpent: number; orderCount: number; notes: string; address: string; createdAt: string; vasStatus: "Active" | "None"; baseCurrency?: "USD" };
 export type InvoiceLine = { desc: string; hsn: string; qty: number; rate: number; amount: number };
@@ -55,7 +62,6 @@ export type Collection = {
   hidden?: boolean;       // absent or false: visible
   rule?: CollectionRule;  // present: automatic. Absent: products are chosen by hand
 };
-export type Discount = { id: string; code: string; type: "percentage" | "fixed" | "shipping"; value: number; scope: "sitewide" | "category" | "product"; scopeId?: string; expiresAt: string; usageCount: number; usageCap: number; status: "active" | "scheduled" | "expired"; baseCurrency?: "USD" };
 // phone is set by the welcome offer popup (src/lib/welcome-offer.ts): "+" and 8 to 15 digits. Absent on every other record.
 export type Subscriber = { id: string; email: string; addedAt: string; source: string; unsubscribed: boolean; phone?: string };
 export type InstagramItem = { id: string; src: string; productId?: string; position: number; underReview: boolean };

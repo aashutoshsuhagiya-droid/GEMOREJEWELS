@@ -418,9 +418,9 @@ function EmailStep({ preview, onClaimed }: { preview: boolean; onClaimed: (claim
     setBusy(true);
     try {
       const response = await fetch("/api/storefront/welcome-offer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: value }) });
-      const result = await response.json().catch(() => ({})) as { error?: string; code?: string; subscriberId?: string; type?: WelcomeOfferPrize["type"]; value?: number };
+      const result = await response.json().catch(() => ({})) as { error?: string; code?: string; subscriberId?: string; type?: WelcomeOfferPrize["type"]; value?: number; selected?: boolean };
       if (!response.ok || typeof result.code !== "string" || !result.code) { setError(result.error || "We could not show your code. Please try again."); return; }
-      onClaimed({ code: result.code, subscriberId: result.subscriberId, offer: result.type && typeof result.value === "number" ? { type: result.type, value: result.value } : undefined });
+      onClaimed({ code: result.code, subscriberId: result.subscriberId, offer: result.type && typeof result.value === "number" ? { type: result.type, value: result.value, ...(result.selected === true ? { selected: true } : {}) } : undefined });
     } catch {
       setError("We could not reach the shop. Check your connection and try again.");
     } finally {

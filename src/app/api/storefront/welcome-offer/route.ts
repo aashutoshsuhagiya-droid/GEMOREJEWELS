@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminRepository } from "@/lib/admin-repository";
-import { WELCOME_SOURCE, isValidEmail, isValidPhone } from "@/lib/welcome-offer";
+import { WELCOME_SOURCE, isValidEmail, isValidPhone, welcomePrize } from "@/lib/welcome-offer";
 import type { Subscriber } from "@/shared/admin-types";
 
 export const dynamic = "force-dynamic";
@@ -30,5 +30,5 @@ export async function POST(request: Request) {
     ? { ...existing, unsubscribed: false }
     : { id: `sub-${crypto.randomUUID()}`, email, addedAt: new Date().toISOString(), source: WELCOME_SOURCE, unsubscribed: false };
   adminRepository.upsert("subscribers", subscriber);
-  return NextResponse.json({ subscriberId: subscriber.id, code: discount.code, type: discount.type, value: discount.value }, { status: existing ? 200 : 201 });
+  return NextResponse.json({ subscriberId: subscriber.id, code: discount.code, ...welcomePrize(discount) }, { status: existing ? 200 : 201 });
 }

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { adminRepository } from "@/lib/admin-repository";
 import type { Discount } from "@/shared/admin-types";
+import { discountEndDay, discountStatus } from "@/lib/discounts";
 
 type OfferIcon = "percent" | "delivery" | "warranty";
 
@@ -32,11 +33,16 @@ function OfferIcon({ type }: { type: OfferIcon }) {
 }
 
 export function GemoireSpecials() {
-  const activeDiscounts = adminRepository.list("discounts").filter(discount => discount.status === "active");
+  // Codes checkout takes now (src/lib/discounts.ts).
+  const activeDiscounts = adminRepository.list("discounts").filter(discount => discount.method === "code" && discountStatus(discount, Date.now()) === "active");
   const firstOrder = activeDiscounts.find(discount => discount.code.toUpperCase() === "GEMOIRE-10");
   const shipping = activeDiscounts.find(discount => discount.code.toUpperCase() === "SHIPWITHCARE");
-  const validUntil = (discount?: Discount) =>
-    discount ? new Date(`${discount.expiresAt}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : undefined;
+  // The last day the code works, as a UTC date: a code moved from before discounts could combine prints the date it
+  // always showed. A code with no end date shows none.
+  const validUntil = (discount?: Discount) => {
+    const day = discount ? discountEndDay(discount.endsAt) : null;
+    return day ? new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : undefined;
+  };
 
   const offers: Array<{
     icon: OfferIcon;

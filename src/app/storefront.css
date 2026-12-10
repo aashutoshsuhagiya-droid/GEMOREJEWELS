@@ -5281,6 +5281,167 @@ button.video-play-badge:hover {
   padding: 0 12px;
 }
 
+/* ===== DISCOUNTS IN THE BAG =====
+   src/components/commerce/bag-discounts.tsx: the rows under a piece, the summary, the code chips, and the
+   discounts on checkout's last step. The figures are the server's (src/lib/discounts.ts). */
+.bag-discount-icon {
+  display: inline-block;
+  flex: none;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+
+.bag-line-discounts {
+  color: var(--cullen-forest);
+  font-size: 11px;
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.bag-line-discounts li {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+
+.bag-line-discounts li span {
+  overflow-wrap: anywhere;
+}
+
+.bag-line-discounts li .bag-discount-icon {
+  margin-right: 0;
+}
+
+.bag-discount-summary[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.bag-discount-row {
+  color: var(--cullen-forest);
+  gap: 12px;
+}
+
+.bag-discount-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bag-discount-row > span:first-child {
+  align-items: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+}
+
+.bag-discount-kind {
+  color: var(--cullen-muted);
+  font-size: 12px;
+  margin-left: 4px;
+}
+
+.bag-discount-total {
+  border-top: 1px solid var(--cullen-border);
+  padding-top: 12px;
+}
+
+.bag-codes .promo {
+  margin-bottom: 10px;
+}
+
+.bag-code-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+}
+
+.bag-code-chip {
+  align-items: center;
+  background: white;
+  border: 1px solid var(--cullen-border);
+  border-radius: 999px;
+  color: var(--cullen-forest);
+  display: inline-flex;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  max-width: 100%;
+  padding: 0 0 0 10px;
+}
+
+.bag-code-chip span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bag-code-chip.is-off {
+  background: transparent;
+  border-style: dashed;
+  color: var(--cullen-muted);
+}
+
+.bag-code-chip button {
+  align-items: center;
+  background: none;
+  border: 0;
+  border-radius: 50%;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font-size: 16px;
+  height: 32px;
+  justify-content: center;
+  line-height: 1;
+  min-height: 32px;
+  padding: 0;
+  width: 32px;
+}
+
+.bag-code-chip button:focus-visible {
+  outline: 2px solid var(--cullen-forest);
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  .bag-code-chip button {
+    height: 44px;
+    min-height: 44px;
+    width: 44px;
+  }
+}
+
+.bag-code-reason strong {
+  letter-spacing: 0.04em;
+  margin-right: 4px;
+}
+
+.checkout-discounts {
+  font-size: 13px;
+  grid-column: 1 / -1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.checkout-discounts li {
+  align-items: center;
+  color: var(--cullen-forest);
+  display: flex;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.checkout-discounts li span:last-child {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.checkout-discount-notice {
+  margin-bottom: 10px;
+}
+
 .trust-row {
   display: flex;
   flex-wrap: wrap;
