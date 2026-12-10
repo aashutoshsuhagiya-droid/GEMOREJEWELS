@@ -3,7 +3,7 @@ import "server-only";
 import { adminRepository } from "@/lib/admin-repository";
 import { builtInCollection, builtInCollections, builtInSlugs, isBuiltInSlug } from "@/data/built-in-collections";
 import { collectionContent } from "@/data/collection-content";
-import { collectionKind, type CollectionKind } from "@/lib/collection-rules";
+import { COLLECTION_LIMITS, collectionKind, handleFromTitle, type CollectionKind } from "@/lib/collection-rules";
 import type { AdminProduct, Collection } from "@/shared/admin-types";
 
 // What the two Admin → Collections screens are given by their server pages. Built-in rules need the storefront's
@@ -25,8 +25,13 @@ export type CollectionListRow = {
   menuOrder: number;
 };
 
-// A product as the editor needs it: what its row shows, and the fields a condition can read.
-export type EditorProduct = Pick<AdminProduct, "id" | "name" | "sku" | "status" | "jewelryType" | "shape" | "setting" | "metal" | "metalPrices" | "priceUsd" | "readyToShip" | "badges"> & { image: string };
+// A product as the editor needs it: what its card shows, the fields a condition can read, its slug for the link to
+// the product editor, and siteOrder, its place in the order the site lists products (newest saved first), which is
+// the order a collection page shows its products in before a shopper picks a sort.
+export type EditorProduct = Pick<AdminProduct, "id" | "slug" | "name" | "sku" | "status" | "jewelryType" | "shape" | "setting" | "metal" | "metalPrices" | "priceUsd" | "readyToShip" | "badges"> & { image: string; siteOrder: number };
+
+// The collections before and after one in the list's order, for the editor's previous and next arrows.
+export type CollectionNeighbour = { key: string; title: string };
 
 export type CollectionEditorData = {
   // False for a new collection and for a built-in page that has not been saved yet.
@@ -47,6 +52,12 @@ export type CollectionEditorData = {
   settings: string[];
   // Ids that exist already, so a new collection is given one of its own.
   takenIds: string[];
+  // The neighbours in the list, for a saved collection or a built-in page. A new collection has none.
+  previous?: CollectionNeighbour;
+  next?: CollectionNeighbour;
+  // Set when the editor opens a new collection filled from another one (Duplicate). `collection` then holds the
+  // copied fields, and the editor counts them all as unsaved changes.
+  duplicateOf?: CollectionNeighbour;
 };
 
 const listingPath = (slug: string) => `/collections/${slug}`;
@@ -78,8 +89,16 @@ export function collectionListRows(): CollectionListRow[] {
 
 function editorProducts(): EditorProduct[] {
   return adminRepository.listProducts()
-    .map(({ id, name, sku, status, jewelryType, shape, setting, metal, metalPrices, priceUsd, readyToShip, badges, images }) => ({ id, name, sku, status, jewelryType, shape, setting, metal, metalPrices, priceUsd, readyToShip, badges, image: images.find(image => image.isPrimary)?.src ?? images[0]?.src ?? "" }))
+    .map(({ id, slug, name, sku, status, jewelryType, shape, setting, metal, metalPrices, priceUsd, readyToShip, badges, images }, siteOrder) => ({ id, slug, name, sku, status, jewelryType, shape, setting, metal, metalPrices, priceUsd, readyToShip, badges, image: images.find(image => image.isPrimary)?.src ?? images[0]?.src ?? "", siteOrder }))
     .sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+}
+
+function neighbours(key: string): Pick<CollectionEditorData, "previous" | "next"> {
+  const rows = collectionListRows();
+  const at = rows.findIndex(row => row.key === key);
+  if (at < 0) return {};
+  const pick = (row: CollectionListRow | undefined) => row ? { key: row.key, title: row.title } : undefined;
+  return { previous: pick(rows[at - 1]), next: pick(rows[at + 1]) };
 }
 
 function editorData(collection: Collection, saved: boolean): CollectionEditorData {
@@ -101,6 +120,8 @@ function editorData(collection: Collection, saved: boolean): CollectionEditorDat
     products,
     settings: [...new Set(products.map(product => product.setting.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
     takenIds: adminRepository.list("collections").map(item => item.id),
+    // A saved record is listed by its id; a built-in page that has no record yet by its slug.
+    ...(saved ? neighbours(collection.id) : builtIn && collection.id === collection.slug ? neighbours(collection.slug) : {}),
   };
 }
 
@@ -133,4 +154,33 @@ export function collectionEditorData(key: string): { data: CollectionEditorData;
 
 export function newCollectionEditorData(): CollectionEditorData {
   return editorData({ id: "", name: "", slug: "", description: "", coverImage: "", productIds: [], homepage: false, homepageOrder: 0, revenue30d: 0 }, false);
+}
+
+// Duplicate: a new, unsaved collection filled from the collection `<key>` (a record's id, or a built-in page's slug).
+// It copies the texts, the image, the way products are chosen and the visibility. It starts out of the header menu,
+// with an empty search listing. A built-in page becomes a manual collection holding the products its rule selects
+// now. An unknown key gives an empty new collection. Nothing is saved until the admin saves.
+export function duplicateCollectionEditorData(key: string): CollectionEditorData {
+  const source = collectionEditorData(key);
+  const found = source?.data ?? (source?.redirectTo !== undefined ? collectionEditorData(source.redirectTo)?.data : undefined);
+  if (!found) return newCollectionEditorData();
+  const from = found.collection;
+  const name = `Copy of ${from.name}`.slice(0, COLLECTION_LIMITS.title).trim();
+  const data = newCollectionEditorData();
+  return {
+    ...data,
+    collection: {
+      ...data.collection,
+      name,
+      slug: handleFromTitle(name),
+      eyebrow: from.eyebrow ?? "",
+      description: from.description,
+      coverImage: from.coverImage,
+      productIds: found.builtIn ? found.builtIn.productIds : from.rule ? [] : [...from.productIds],
+      ...(found.builtIn || !from.rule ? {} : { rule: { match: from.rule.match, conditions: from.rule.conditions.map(condition => ({ ...condition })) } }),
+      hidden: found.builtIn ? false : from.hidden === true,
+    },
+    about: found.about,
+    duplicateOf: { key: found.saved ? from.id : from.slug, title: from.name },
+  };
 }

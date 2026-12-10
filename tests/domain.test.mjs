@@ -1594,6 +1594,145 @@ test("collection saves, the header menu and old collection addresses go through 
   assert.equal(COLLECTION_IMAGE_SIZE.width + "x" + COLLECTION_IMAGE_SIZE.height, "1200x630", "the collection image has the shape of a share preview");
 });
 
+// A node tree as the browser hands it to the Description editor's conversion: el(tag, attributes?, ...children).
+const textNode = text => ({ nodeType: 3, nodeName: "#text", textContent: text });
+const el = (tag, ...rest) => {
+  const attributes = rest.length && rest[0] && typeof rest[0] === "object" && !("nodeType" in rest[0]) ? rest.shift() : {};
+  return { nodeType: 1, nodeName: tag.toUpperCase(), childNodes: rest.map(child => typeof child === "string" ? textNode(child) : child), getAttribute: name => attributes[name] ?? null, style: attributes.style ?? {} };
+};
+
+test("the visual Description editor shows the stored text formatted and stores only the four tags the page can show", async () => {
+  const { editorToStored, isAllowedLinkAddress, linkAddressError, sameStoredText, storedToEditorHtml, storedToPastedHtml } = await import("../src/lib/rich-text-editor.ts");
+  const { richTextBlocks } = await import("../src/lib/safe-rich-text.ts");
+
+  // Stored text to the editor's HTML: every block through the same sanitiser as the storefront.
+  assert.equal(storedToEditorHtml("First <strong>bold</strong> line\nsecond line\n\n<h3>Made to last</h3>\nA <a href=\"/ring-sizing\">guide</a> and <em>more</em>."),
+    "<p>First <strong>bold</strong> line<br>second line</p><h3>Made to last</h3><p>A <a href=\"/ring-sizing\" rel=\"noreferrer\">guide</a> and <em>more</em>.</p>");
+  assert.equal(storedToEditorHtml("a & b < c \"q\""), "<p>a &amp; b &lt; c &quot;q&quot;</p>", "typed characters are shown as text");
+  assert.equal(storedToEditorHtml("<a href=\"javascript:alert(1)\">x</a> <script>alert(1)</script>"), "<p><a href=\"#\" rel=\"noreferrer\">x</a> &lt;script&gt;alert(1)&lt;/script&gt;</p>");
+  assert.equal(storedToEditorHtml("  \n\n "), "", "an empty Description is an empty editor, which shows its placeholder");
+  assert.equal(storedToPastedHtml("one <em>line</em>"), "one <em>line</em>", "a pasted sentence joins the paragraph it is pasted into");
+  assert.equal(storedToPastedHtml("one\n\ntwo"), "<p>one</p><p>two</p>");
+
+  // What browsers write back, as the four tags.
+  const stored = (...children) => editorToStored(el("div", ...children));
+  assert.equal(stored(el("div", "abc ", el("b", "bold"), " ", el("i", "it")), el("div", el("br")), el("div", "next", el("br"), "line")), "abc <strong>bold </strong><em>it</em>\n\nnext\nline", "Chrome's <div>, <b>, <i> and <br>");
+  assert.equal(stored(el("p", "Read the ", el("a", { href: "/ring-sizing" }, "guide", el("br")), "Second line.")), "Read the <a href=\"/ring-sizing\">guide</a>\nSecond line.", "Chrome's Shift+Enter after a link puts the <br> inside it; the link still ends before the break");
+  assert.equal(stored(el("p", el("strong", "one", el("br"), "two"))), "<strong>one</strong>\n<strong>two</strong>", "bold carries on over a line break");
+  assert.equal(stored(el("p", el("span", { style: { fontWeight: "bold" } }, "B"), " and ", el("span", { style: { fontStyle: "italic" } }, "I"), " and ", el("span", { style: { fontWeight: "700" } }, "7"))), "<strong>B</strong> and <em>I</em> and <strong>7</strong>", "Safari's styled spans");
+  assert.equal(stored(el("b", { style: { fontWeight: "normal" } }, el("p", el("span", { style: { fontWeight: "400" } }, "Plain "), el("span", { style: { fontWeight: "700" } }, "Bold")), el("h2", "Head"))), "Plain <strong>Bold</strong>\n\n<h3>Head</h3>", "Google Docs wraps everything in a <b> that is not bold");
+  for (const tag of ["h1", "h2", "h3", "h4", "h5", "h6"]) assert.equal(stored(el(tag, "Title")), "<h3>Title</h3>", `${tag} becomes the one heading the page has`);
+  assert.equal(stored(el("h1", "Head", el("br"), "line")), "<h3>Head line</h3>", "a heading stays one line");
+  assert.equal(stored(el("p", el("a", { href: "https://example.com/a?b=1&c=\"2\"" }, el("b", "bold link"), " rest"))), "<a href=\"https://example.com/a?b=1&c=%222%22\"><strong>bold link</strong> rest</a>", "a link keeps its address, and a quote cannot end the tag");
+  assert.equal(stored(el("p", el("a", { href: "/ring-sizing" }, "guide"), " ", el("a", { href: "mailto:hi@example.com" }, "mail"), " ", el("a", { href: "#faq" }, "faq"))), "<a href=\"/ring-sizing\">guide</a> <a href=\"mailto:hi@example.com\">mail</a> <a href=\"#faq\">faq</a>");
+  for (const href of ["javascript:alert(1)", "//evil.example", "data:text/html,x", "vbscript:x", ""]) assert.equal(stored(el("p", el("a", { href }, "text"))), "text", `a link to ${JSON.stringify(href)} keeps only its text`);
+  assert.equal(stored(el("p", "x", el("img", { src: "x", onerror: "window.flag=1" }), el("script", "alert(1)"), el("style", "p{}"), el("u", "u"), el("span", { style: { color: "red" } }, "red"), el("font", "f"))), "xuredf", "images, scripts and styles are dropped; underline, colour and fonts keep only their text");
+  assert.equal(stored(el("table", el("tr", el("td", "c1"), el("td", "c2"))), el("ul", el("li", "one"), el("li", "two"))), "c1\n\nc2\n\none\n\ntwo", "table cells and list items become paragraphs");
+  assert.equal(stored(el("p", el("br")), el("p", "   "), el("h3", el("br")), el("div")), "", "empty paragraphs and headings are not stored");
+  assert.equal(stored(el("p", "two\u00a0\u00a0spaces\u00a0")), "two spaces", "the non-breaking spaces a browser writes for typed spaces are plain spaces");
+  assert.equal(stored(el("strong", "a ", el("strong", "b"), " ", el("em", "c"))), "<strong>a b <em>c</em></strong>", "formatting is not nested twice, nor split around a space");
+  assert.equal(stored("bare text ", el("strong", "b"), el("p", "para"), "tail"), "bare text <strong>b</strong>\n\npara\n\ntail", "text typed straight into an empty editor is a paragraph");
+  assert.equal(stored(el("p", el("strong", " "), "x")), "x", "whitespace alone is never bold");
+
+  // Stored text survives the editor unchanged: what the storefront shows is the same after stored → editor → stored.
+  const browserTree = html => {
+    // Enough of an HTML reader for the editor's own output.
+    const root = el("div"); const stack = [root];
+    for (const [, close, open, attrs, text] of html.matchAll(/<\/([a-z0-9]+)>|<([a-z0-9]+)((?:\s+[a-z-]+="[^"]*")*)\s*\/?>|([^<]+)/g)) {
+      const top = stack[stack.length - 1];
+      if (close) { stack.pop(); continue; }
+      if (open) { const found = Object.fromEntries([...(attrs ?? "").matchAll(/([a-z-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value.replace(/&quot;/g, "\"").replace(/&amp;/g, "&")])); const node = el(open, found); top.childNodes.push(node); if (open !== "br") stack.push(node); continue; }
+      top.childNodes.push(textNode(text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")));
+    }
+    return root;
+  };
+  const samples = [
+    "First <strong>bold</strong> line\nsecond line\r\n\r\n<h3>Made to last</h3>\nA <a href=\"/ring-sizing\">guide</a> and <em>more</em>.\n\n\n\nLast.",
+    "a & b < c > d \"q\" 'r' <b>not a tag here</b>",
+    "<a href=\"/a?b=1&c=2\">x</a> and <a href=\"javascript:alert(1)\">y</a>",
+    ...Object.values(collectionContent).flatMap(content => content.description ? [content.description.join("\n\n")] : []),
+  ];
+  assert.ok(samples.length >= 4, "the collection pages' own descriptions are among the samples");
+  for (const sample of samples) {
+    const back = editorToStored(browserTree(storedToEditorHtml(sample)));
+    assert.deepEqual(richTextBlocks(back), richTextBlocks(sample), `the editor changes nothing the page shows: ${sample.slice(0, 40)}`);
+    assert.equal(sameStoredText(back, sample), true);
+  }
+  assert.equal(sameStoredText("a\r\n\r\nb", "a\n\nb"), true, "another spelling of the same text is not a change");
+  assert.equal(sameStoredText("a", "b"), false);
+
+  // The link dialog takes the addresses the storefront keeps, and refuses the rest in words.
+  for (const href of ["https://example.com", "http://example.com/x", "mailto:hi@example.com", "#faq", "/collections/engagement"]) assert.equal(linkAddressError(href), null, href);
+  for (const href of ["", "javascript:alert(1)", "//evil.example", "example.com", "https://", "data:text/html,x"]) assert.match(linkAddressError(href) ?? "", /\w/, `${JSON.stringify(href)} is refused`);
+  assert.equal(isAllowedLinkAddress("/a"), true);
+  assert.equal(isAllowedLinkAddress("//a"), false);
+
+  // The screen uses the conversion for every read and every paste, and never inserts pasted HTML as it came.
+  const editor = read("src/components/admin/collections/description-editor.tsx");
+  assert.match(editor, /onChange\(editorToStored\(element\)\)/, "every change is read back as stored text");
+  assert.match(editor, /const \[initialMarkup\] = useState\(\(\) => \(\{ __html: storedToEditorHtml\(value\) \}\)\);/, "the content is rendered from one object for the editor's whole life");
+  assert.match(editor, /dangerouslySetInnerHTML=\{initialMarkup\}/, "a new object on each render makes the React bundled with Next write innerHTML again, wiping what was typed");
+  assert.doesNotMatch(editor, /<form\b/, "the editor sits inside the collection's form: a form of its own would save the collection when it is submitted");
+  assert.match(editor, /if \(key === "k"\) \{ event\.preventDefault\(\); event\.stopPropagation\(\); openLink\(\); \}/, "Ctrl+K in the text adds a link instead of opening the admin search");
+  assert.match(editor, /editorToStored\(new DOMParser\(\)\.parseFromString\(html, "text\/html"\)\.body\)/, "pasted HTML is read in an inert document");
+  const inserts = [...editor.matchAll(/execCommand\("insertHTML", false, ([^;]+)\);/g)].map(match => match[1]);
+  assert.ok(inserts.length >= 2);
+  for (const argument of inserts) assert.match(argument, /^(?:storedToPastedHtml\(stored\)|`<a href="\$\{escapeAttribute\(href\)\}">\$\{escapeAttribute\(href\)\}<\/a>`)\)?$/, `insertHTML only inserts converted text: ${argument}`);
+  assert.doesNotMatch(read("src/components/admin/collections/collection-editor.tsx"), /RichTextField/, "the collection editor uses the visual editor");
+  assert.match(read("src/components/admin/connected-product-editor.tsx"), /export function RichTextField/, "the product editor keeps its own field");
+});
+
+test("the collection editor's item grid filters by status, sorts and pages, and the editor counts only real changes", async () => {
+  const { COLUMNS, DEFAULT_ITEM_STATUSES, clampColumns, itemsView, perPageChoice, statusFilterLabel } = await import("../src/lib/collection-items-view.ts");
+  const items = Array.from({ length: 45 }, (_, index) => ({ id: `p${index}`, name: `Ring ${String.fromCharCode(65 + (index * 7) % 26)}${index}`, priceUsd: 1000 + (index * 37) % 500, status: index % 15 === 0 ? "archived" : index % 4 === 0 ? "draft" : "active", siteOrder: (index * 11) % 45 }));
+  const view = options => itemsView(items, { statuses: DEFAULT_ITEM_STATUSES, sort: "featured", perPage: 60, page: 1, featured: "site-order", ...options });
+
+  assert.deepEqual([...DEFAULT_ITEM_STATUSES], ["active", "draft"], "archived products are left out until the filter is cleared");
+  const shown = view({});
+  assert.equal(shown.total, 45);
+  assert.equal(shown.matching, items.filter(item => item.status !== "archived").length);
+  assert.ok(shown.items.every(item => item.status !== "archived"));
+  assert.equal(view({ statuses: [] }).matching, 45, "no status chosen shows every status");
+  assert.equal(view({ statuses: ["archived"] }).items.every(item => item.status === "archived"), true);
+
+  const ids = list => list.items.map(item => item.id);
+  assert.deepEqual(ids(view({ statuses: [] })), [...items].sort((a, b) => a.siteOrder - b.siteOrder).map(item => item.id), "Featured is the order the site lists products in");
+  assert.deepEqual(ids(view({ statuses: [], featured: "given" })), items.map(item => item.id), "Featured on a built-in page is the order its rule gives");
+  const names = list => list.items.map(item => item.name);
+  assert.deepEqual(names(view({ statuses: [], sort: "title-asc" })), [...items].map(item => item.name).sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true })));
+  assert.deepEqual(names(view({ statuses: [], sort: "title-desc" })), names(view({ statuses: [], sort: "title-asc" })).reverse());
+  const prices = list => list.items.map(item => item.priceUsd);
+  assert.deepEqual(prices(view({ statuses: [], sort: "price-asc" })), [...prices(view({ statuses: [] }))].sort((a, b) => a - b));
+  assert.deepEqual(prices(view({ statuses: [], sort: "price-desc" })), [...prices(view({ statuses: [] }))].sort((a, b) => b - a));
+
+  const paged = view({ statuses: [], perPage: 20, page: 2 });
+  assert.equal(paged.pageCount, 3);
+  assert.equal(paged.items.length, 20);
+  assert.equal(view({ statuses: [], perPage: 20, page: 3 }).items.length, 5);
+  assert.equal(view({ statuses: [], perPage: 20, page: 9 }).page, 3, "a page past the end is the last page");
+  assert.equal(view({ statuses: [], perPage: 20, page: 0 }).page, 1);
+  assert.equal(view({ statuses: [], perPage: 100 }).pageCount, 1);
+  assert.equal(view({ statuses: [], perPage: 7 }).perPage, 60, "a page size that is not offered is the default, 60");
+  assert.deepEqual([20, 60, 100, 5, "x"].map(perPageChoice), [20, 60, 100, 60, 60]);
+  assert.equal(itemsView([], { statuses: [], sort: "featured", perPage: 60, page: 4, featured: "given" }).page, 1, "an empty collection has one empty page");
+
+  assert.deepEqual([1, 2, 4, 6, 9, "x", 3.6].map(clampColumns), [COLUMNS.min, 2, 4, 6, COLUMNS.max, COLUMNS.initial, 4]);
+  assert.equal(statusFilterLabel(["active", "draft"]), "Status: Active and Draft");
+  assert.equal(statusFilterLabel(["archived"]), "Status: Archived");
+  assert.equal(statusFilterLabel(["active", "draft", "archived"]), "", "every status is no filter");
+  assert.equal(statusFilterLabel([]), "");
+
+  // The editor: a collection opened and left alone is not unsaved, and a link in the description is not a way out.
+  const screen = read("src/components/admin/collections/collection-editor.tsx");
+  assert.match(screen, /JSON\.stringify\(restA\) === JSON\.stringify\(restB\) && sameStoredText\(aboutA, aboutB\)/, "the Description counts as changed only when the page would show it differently");
+  assert.match(screen, /aboutSaved \|\| !sameStoredText\(form\.about, baseline\.about\)/, "a built-in page's paragraphs from code are saved only once edited");
+  assert.match(screen, /anchor\.closest\("\[data-description-editor\]"\)/, "a link inside the description does not ask about leaving");
+  assert.match(screen, /event\.key\.toLowerCase\(\) === "s"/, "Ctrl+S saves");
+  const admin = read("src/lib/collection-admin.ts");
+  assert.match(admin, /export function duplicateCollectionEditorData\(key: string\)/);
+  assert.match(admin, /siteOrder \}\)\)/, "each product carries its place in the site's order");
+});
+
 // ── end of the collection tests ──
 
 test("collection URLs carry the filters, the shape and the sort, and read old quiz links", () => {
