@@ -5,8 +5,9 @@ import { useCallback, useEffect, useId, useMemo, useState, type FormEvent, type 
 import type { Discount, Subscriber, WelcomeOfferSettings } from "@/shared/admin-types";
 import {
   WELCOME_DELAY_RANGE, WELCOME_HEADING_MAX, WELCOME_OFFER_DEFAULTS, WELCOME_SHOW_AGAIN_RANGE, WELCOME_SOURCE, WELCOME_TEXT_MAX,
-  discountIsUsable, offerText, type WelcomeOfferPrize,
+  canBeWelcomeOffer, discountIsUsable, offerText, welcomePrize, type WelcomeOfferPrize,
 } from "@/lib/welcome-offer";
+import { discountEndDay, discountValueLines } from "@/lib/discounts";
 import { useAdminToast } from "./toast";
 
 // Admin → Welcome offer: the scratch card popup on the storefront (src/components/marketing/welcome-offer.tsx).
@@ -21,8 +22,11 @@ const primaryButton = "inline-flex items-center justify-center rounded-full bg-[
 const secondaryButton = "inline-flex items-center justify-center rounded-full border border-[#d4d0cc] bg-white px-5 text-xs font-medium text-[#253e2b] transition hover:bg-[#faf6ef] disabled:cursor-not-allowed disabled:opacity-45";
 
 const usd = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
-const discountValue = (discount: Discount) => discount.type === "percentage" ? `${discount.value}%` : discount.type === "fixed" ? `USD ${discount.value}` : "Free shipping";
-const discountLabel = (discount: Discount) => `${discount.code} · ${discountValue(discount)} · expires ${discount.expiresAt} · ${discount.usageCount} of ${discount.usageCap} used`;
+// "WELCOME10 · 10% off entire order · ends 2027-12-31 · 3 of 100 used"
+const discountLabel = (discount: Discount) => {
+  const end = discountEndDay(discount.endsAt);
+  return [discount.code, discountValueLines(discount)[0], end ? `ends ${end}` : "no end date", discount.usageLimit === null ? `${discount.used} used` : `${discount.used} of ${discount.usageLimit} used`].filter(Boolean).join(" · ");
+};
 
 async function readJson<T>(path: string, fallback: string): Promise<T> {
   const response = await fetch(path, { credentials: "same-origin" });
@@ -87,7 +91,8 @@ export function WelcomeOfferScreen() {
   const dirty = Boolean(saved) && JSON.stringify(saved) !== JSON.stringify(draft);
 
   // The codes checkout would accept today, plus the saved one if it has stopped working, so the list shows what is saved.
-  const choices = useMemo(() => discounts.filter(discount => discountIsUsable(discount) || discount.id === draft.discountId), [discounts, draft.discountId]);
+  // Only a code for everyone, off the order, off products or free shipping can be the welcome offer.
+  const choices = useMemo(() => discounts.filter(discount => (canBeWelcomeOffer(discount) && discountIsUsable(discount)) || discount.id === draft.discountId), [discounts, draft.discountId]);
   const chosen = discounts.find(discount => discount.id === draft.discountId);
   const chosenUsable = chosen ? discountIsUsable(chosen) : false;
   const numbersValid = Number.isFinite(draft.delaySeconds) && Number.isFinite(draft.showAgainDays);
@@ -146,7 +151,7 @@ export function WelcomeOfferScreen() {
             {draft.discountId && !chosen ? <option value={draft.discountId}>A code that no longer exists</option> : null}
             {choices.map(discount => <option value={discount.id} key={discount.id}>{discountLabel(discount)}{discountIsUsable(discount) ? "" : " · cannot be used now"}</option>)}
           </select>
-          {chosen ? <p className="mt-2 text-sm text-[#253e2b]">Shoppers will see: <strong className="font-medium">{offerText(chosen, usd)}</strong>{chosen.type === "fixed" ? <span className="text-[#737373]"> (shown in the shopper&apos;s currency)</span> : null}</p> : null}
+          {chosen ? <p className="mt-2 text-sm text-[#253e2b]">Shoppers will see: <strong className="font-medium">{offerText(welcomePrize(chosen), usd)}</strong>{welcomePrize(chosen).type === "fixed" ? <span className="text-[#737373]"> (shown in the shopper&apos;s currency)</span> : null}</p> : null}
           {!choices.length ? <p className="mt-2 text-sm text-[#737373]">There is no active code yet.</p> : null}
           <p className="mt-2 text-sm"><Link href="/admin/discounts" className="text-[#236339] underline">Create a code in Discounts</Link></p>
           <p className="mt-3 rounded-md bg-[#faf6ef] p-3 text-xs leading-5 text-[#5f5a55]">Everyone who signs up gets this code. Give it a usage cap high enough for the whole campaign: when the cap is reached the popup stops showing.</p>
@@ -195,7 +200,7 @@ export function WelcomeOfferScreen() {
         <section className={card} aria-labelledby="welcome-numbers">
           <h2 id="welcome-numbers" className="font-serif text-2xl text-[#253e2b]">Numbers</h2>
           <p className="mt-2 text-sm text-[#253e2b]">Sign-ups from this popup: <strong className="font-medium">{signUps.length}</strong> ({withPhone} with a phone number)</p>
-          {chosen ? <p className="mt-1 text-sm text-[#253e2b]">Orders that used {chosen.code}: <strong className="font-medium">{chosen.usageCount} of {chosen.usageCap}</strong></p> : null}
+          {chosen ? <p className="mt-1 text-sm text-[#253e2b]">Orders that used {chosen.code}: <strong className="font-medium">{chosen.usageLimit === null ? chosen.used : `${chosen.used} of ${chosen.usageLimit}`}</strong></p> : null}
           <p className="mt-2 text-sm"><Link href="/admin/newsletter" className="text-[#236339] underline">See the sign-ups in Newsletter</Link></p>
         </section>
       </aside>

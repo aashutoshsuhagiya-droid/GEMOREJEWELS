@@ -5,12 +5,13 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useDialogFocus } from "@/components/admin/use-dialog-focus";
 import { useCart } from "./cart-store";
+import { DiscountSummary, LineDiscounts } from "./bag-discounts";
 import { useCurrency } from "./currency-store";
 import { engravingText } from "@/lib/engraving";
 import { ringSizeText } from "@/lib/ring-sizes";
 
 export function CartDrawer() {
-  const { items, isOpen, setOpen, updateQuantity, removeItem, subtotal, promotion } = useCart();
+  const { items, isOpen, setOpen, updateQuantity, removeItem, subtotal } = useCart();
   const { formatMoney } = useCurrency();
   const [freeShippingThreshold, setFreeShippingThreshold] = useState(40);
   const drawerRef = useRef<HTMLElement>(null);
@@ -56,6 +57,7 @@ export function CartDrawer() {
               <h3>{item.name}</h3>
               <p>{item.carat} · {item.metal}{item.ringSize ? ` · ${ringSizeText(item.ringSize)}` : null}{item.engraving ? <span className="cart-engraving">{engravingText(item.engraving)}</span> : null}</p>
               <strong>{formatMoney(item.usdPrice)}</strong>
+              <LineDiscounts itemKey={item.key} />
               <div className="qty-row">
                 <button onClick={() => updateQuantity(item.key, item.quantity - 1)} aria-label="Decrease quantity">&minus;</button>
                 <span>{item.quantity}</span>
@@ -67,17 +69,7 @@ export function CartDrawer() {
         ))}
       </div>
       <div className="drawer-bottom">
-        <div className="subtotal">
-          <span>Subtotal</span>
-          <strong>{formatMoney(subtotal)}</strong>
-        </div>
-        {promotion ? (
-          <div className="subtotal">
-            {promotion.type === "shipping"
-              ? <span>{promotion.code} · free shipping</span>
-              : <><span>Discount · {promotion.code}</span><strong>&minus;{formatMoney(Math.min(subtotal, Math.max(0, promotion.amount)))}</strong></>}
-          </div>
-        ) : null}
+        <DiscountSummary />
         <div className="shipping-progress">
           {remaining > 0
             ? `You're ${formatMoney(remaining)} from free express delivery`

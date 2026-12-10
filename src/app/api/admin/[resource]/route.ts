@@ -5,7 +5,7 @@ import { isJewelryType } from "@/lib/jewelry-type";
 import { diamondSizeError } from "@/lib/diamond-sizes";
 import { metalError } from "@/lib/product-options";
 import { orderWriteError } from "@/lib/inventory";
-import { discountIsUsable, normalizeWelcomeOffer } from "@/lib/welcome-offer";
+import { discountIsUsable, normalizeWelcomeOffer, welcomePrize } from "@/lib/welcome-offer";
 import { readSeoInput } from "@/lib/collection-rules";
 import { normalizeRedirect } from "@/lib/redirect-rules";
 import type { EntityName } from "@/shared/admin-types";
@@ -19,6 +19,7 @@ const entities = new Set<EntityName>([
 // builtIn, seo and redirect belong to a collection save, ids to the header menu order (see the collection rules in
 // src/lib/admin-repository.ts), and restock to cancelling an order.
 type AdminBody = { action?: string; id?: string; value?: Record<string, unknown>; restock?: unknown; builtIn?: unknown; create?: unknown; seo?: unknown; redirect?: unknown; ids?: unknown };
+const DISCOUNTS_ELSEWHERE = "Discounts are saved through Admin → Discounts.";
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 // What Admin → Welcome offer and the storefront preview read. Only a signed-in admin gets here, and the answer still
@@ -27,7 +28,7 @@ function welcomeOfferAnswer() {
   const { settings, discount, live, problem } = adminRepository.getWelcomeOffer();
   return {
     settings, live, problem,
-    offer: discount ? { type: discount.type, value: discount.value } : null,
+    offer: discount ? welcomePrize(discount) : null,
     // True where sqliteDatabasePath() falls back to the temp folder, so sign-ups can be lost on a restart.
     storageIsTemporary: process.env.VERCEL === "1" && !process.env.GEMOIRE_DATA_DIR?.trim(),
   };
@@ -42,7 +43,6 @@ function mutationError(resource: EntityName, value: Record<string, unknown>) {
     customers: ["name", "email"],
     invoices: ["number", "orderId", "customerId", "status"],
     collections: ["name", "slug"],
-    discounts: ["code", "type", "scope", "expiresAt", "status"],
     subscribers: ["email", "addedAt"],
     seoPages: ["slug", "title", "canonical", "jsonLdType", "status"],
     redirects: ["from", "to"],
@@ -68,7 +68,6 @@ function mutationError(resource: EntityName, value: Record<string, unknown>) {
     const metalsError = metalError(value);
     if (metalsError) return metalsError;
   }
-  if (resource === "discounts" && (typeof value.usageCap !== "number" || value.usageCap < 1)) return "Discount usage cap must be at least 1.";
   if (resource === "seoPages" && !String(value.slug).startsWith("/")) return "SEO page slugs must start with /.";
   return null;
 }
@@ -96,6 +95,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
   const session = await getAdminSession();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const { resource } = await params;
+  // Discounts have their own routes (src/app/api/admin/discounts), which check every rule.
+  if (resource === "discounts") return NextResponse.json({ error: DISCOUNTS_ELSEWHERE }, { status: 400 });
   const body = await request.json().catch(() => ({})) as AdminBody;
 
   try {
@@ -169,9 +170,10 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ r
   const { resource } = await params;
   const { id } = await request.json().catch(() => ({})) as { id?: string };
   if (resource === "orders") return NextResponse.json({ error: "Orders cannot be deleted" }, { status: 405 });
+  if (resource === "discounts") return NextResponse.json({ error: DISCOUNTS_ELSEWHERE }, { status: 400 });
   if (!id || !entities.has(resource as EntityName)) return NextResponse.json({ error: "Invalid delete" }, { status: 400 });
-  // A refused delete answers with its reason: a collection that is a built-in page's record or has a discount code
-  // tied to it, or a product with pieces still to come on a purchase order.
+  // A refused delete answers with its reason: a collection that is a built-in page's record or that a discount names,
+  // or a product with pieces still to come on a purchase order or that a discount names.
   try {
     adminRepository.remove(resource as EntityName, id, session.email);
   } catch (error) {

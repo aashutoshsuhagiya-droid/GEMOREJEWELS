@@ -212,7 +212,8 @@ test("admin pricing, reporting, settings, and stored records are USD based", () 
     "src/components/admin/connected-admin-screens.tsx",
     "src/components/admin/live-settings-screen.tsx",
     "src/components/admin/repository-catalog-extras.tsx",
-    "src/components/admin/repository-discounts-screen.tsx",
+    "src/components/admin/discounts/discounts-list.tsx",
+    "src/components/admin/discounts/discount-editor.tsx",
   ];
   for (const filename of usdAdminFiles) {
     const source = read(filename);
@@ -728,7 +729,9 @@ test("shared types define the single admin and storefront model", () => {
 
 test("checkout is server-quoted and atomically creates its dependent records", () => {
   assert.match(repository, /createStorefrontOrder\(input[^\n]*\{\r?\n[^\n]*\r?\n\s*const db = database\(\);\r?\n\s*return db\.transaction\(\(\) => \{/, "checkout must use a SQLite transaction");
-  assert.match(repository, /discountForSelections/, "checkout must validate discounts in the repository");
+  assert.match(repository, /const priced = priceBagFor\(db, discountMembership, \{ lines: pricingLines\(input\.items, products\), codes: input\.codes, email: input\.customer\.email \}\);/, "checkout must price the discounts again in the repository, with the checkout email");
+  assert.match(repository, /recordDiscountUse\(db, priced\.applied\);/, "each discount on the order is used once more, in the same transaction");
+  assert.match(repository, /priced\.discountTotal < toCents\(input\.expectedDiscount\)\) throw new DiscountsChangedError/, "no order when the bag would now get less than the shopper saw");
   assert.match(repository, /createStorefrontOrder/, "storefront order creation is missing");
   assert.match(repository, /put\(db, "orders", order\)/, "order persistence is missing");
   assert.match(repository, /put\(db, "invoices", invoice\)/, "invoice persistence is missing");
@@ -789,7 +792,7 @@ test("storefront integration routes cover checkout, navigation, settings and con
     "api/catalog/route.ts",
     "api/currency/rates/route.ts",
     "api/checkout/route.ts",
-    "api/discounts/validate/route.ts",
+    "api/discounts/quote/route.ts",
     "api/storefront/bookings/route.ts",
     "api/storefront/latest-invoice/route.ts",
     "api/storefront/navigation/route.ts",
@@ -1245,6 +1248,32 @@ test("the summary column, the list line and the combinations card describe each 
   assert.match(d.randomDiscountCode(crypto.getRandomValues(new Uint8Array(12))), /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{12}$/);
 });
 
+test("discounts change only through their own routes, the old records are moved on every open, and the bag is never told another code", () => {
+  const store = read("src/lib/discount-store.ts");
+  const adminRoute = read("src/app/api/admin/[resource]/route.ts");
+  // The generic admin route and the repository's generic writes refuse discounts: only the discount store writes them.
+  assert.equal(adminRoute.match(/if \(resource === "discounts"\) return NextResponse\.json\(\{ error: DISCOUNTS_ELSEWHERE \}, \{ status: 400 \}\);/g)?.length, 2, "POST and DELETE");
+  assert.equal(repository.match(/if \(kind === "discounts"\) throw new Error\(DISCOUNTS_ELSEWHERE\);/g)?.length, 2, "upsert and remove");
+  for (const file of ["src/app/api/admin/discounts/route.ts", "src/app/api/admin/discounts/[id]/route.ts"]) {
+    const route = read(file);
+    for (const method of ["GET", "POST"]) {
+      const handler = route.slice(route.indexOf(`export async function ${method}(`));
+      assert.ok(handler.indexOf("getAdminSession()") > 0 && (handler.indexOf("request.json()") < 0 || handler.indexOf("getAdminSession()") < handler.indexOf("request.json()")), `${file} ${method} answers 401 before it reads a body`);
+    }
+  }
+  // A save from a stale page changes nothing, and `used` is only ever counted up by checkout.
+  assert.match(store, /if \(seenEditedAt !== stored\.editedAt\) return \{ status: 409, error: STALE_DISCOUNT, discount: stored \};\s+const \{ status: _status, \.\.\.record \} = stored;\s+const check = checkDiscount/);
+  assert.equal(store.match(/used: stored\.used \+ 1/g)?.length, 1, "recordDiscountUse is the one place `used` changes");
+  // Records from before this change are moved when the database opens, and on every later call of a running server.
+  assert.match(repository, /ensureInventory\(global\.__gemoireDb\);\s+ensureDiscounts\(global\.__gemoireDb\);/);
+  assert.match(repository, /ensureInventory\(db\);\s+ensureDiscounts\(db\);/);
+  // The quote is a POST that answers for the codes it was sent: there is no list of codes for a shopper to read.
+  const quote = read("src/app/api/discounts/quote/route.ts");
+  assert.doesNotMatch(quote, /export (?:async )?function (?:GET|PUT|PATCH|DELETE)\b/);
+  assert.match(read("src/lib/discounts.ts"), /const discount = input\.discounts\.find\(item => item\.method === "code" && item\.code\.toUpperCase\(\) === code\);/, "a code is only looked up by what the shopper typed");
+  assert.ok(!existsSync(resolve(root, "src/app/api/discounts/validate/route.ts")), "the one-code route is gone");
+});
+
 test("welcome offer settings are cleaned before they are saved, and a database from before the feature reads as the defaults", async () => {
   const { WELCOME_OFFER_DEFAULTS, normalizeWelcomeOffer } = await import("../src/lib/welcome-offer.ts");
   assert.deepEqual(WELCOME_OFFER_DEFAULTS, { enabled: false, discountId: "", heading: "A little something for your first piece", text: "Scratch the card to reveal your welcome offer.", delaySeconds: 40, exitIntent: true, askPhone: true, showAgainDays: 5 }, "it starts switched off, with no code chosen");
@@ -1271,36 +1300,40 @@ test("welcome offer settings are cleaned before they are saved, and a database f
 });
 
 test("the welcome offer is live only with a code that checkout would accept, and says why when it is not", async () => {
-  const { WELCOME_OFFER_DEFAULTS, discountIsUsable, discountProblem, offerText, welcomeOfferConfig, welcomeOfferState } = await import("../src/lib/welcome-offer.ts");
+  const { WELCOME_OFFER_DEFAULTS, canBeWelcomeOffer, discountIsUsable, discountProblem, offerText, welcomeOfferConfig, welcomeOfferState, welcomePrize } = await import("../src/lib/welcome-offer.ts");
   const now = Date.parse("2026-12-04T10:00:00Z");
-  const code = { id: "discount-1", code: "WELCOME10", type: "percentage", value: 10, scope: "sitewide", expiresAt: "2027-12-31", usageCount: 3, usageCap: 100, status: "active" };
+  const code = { id: "discount-1", type: "amount-off-order", method: "code", code: "WELCOME10", title: "", value: { kind: "percentage", percent: 10 }, eligibility: { kind: "all" }, minimum: { kind: "none" }, usageLimit: 100, oncePerCustomer: false, combinesWith: { product: false, order: false, shipping: false }, startsAt: "2026-12-01T00:00:00.000Z", endsAt: "2028-01-01T00:00:00.000Z", tags: [], used: 3, createdAt: "2026-12-01T00:00:00.000Z", editedAt: "2026-12-01T00:00:00.000Z", baseCurrency: "USD" };
   assert.equal(discountIsUsable(code, now), true, "active and in date");
-  assert.equal(discountProblem({ ...code, status: "scheduled" }, now), "inactive");
-  assert.equal(discountProblem({ ...code, status: "expired" }, now), "inactive");
-  assert.equal(discountProblem({ ...code, expiresAt: "2026-12-03" }, now), "expired", "an expiry of yesterday");
-  assert.equal(discountProblem({ ...code, usageCount: 100 }, now), "used-up", "usageCount === usageCap");
-  // An expiry date ends when that day begins in UTC, because that is how checkout reads it.
-  assert.equal(discountIsUsable({ ...code, expiresAt: "2026-12-04" }, now), false);
-  assert.equal(discountIsUsable({ ...code, expiresAt: "2026-12-05" }, now), true);
-  // The same three checks, written the same way, as the engine that prices a code.
-  assert.match(repository, /item\.status === "active" && item\.code\.toUpperCase\(\) === normalized/);
-  assert.match(repository, /new Date\(discount\.expiresAt\)\.getTime\(\) < Date\.now\(\)/);
-  assert.match(repository, /discount\.usageCount >= discount\.usageCap/);
+  assert.equal(discountProblem({ ...code, startsAt: "2026-12-05T00:00:00.000Z" }, now), "scheduled");
+  assert.equal(discountProblem({ ...code, endsAt: "2026-12-04T00:00:00.000Z" }, now), "expired", "it ended at midnight");
+  assert.equal(discountProblem({ ...code, used: 100 }, now), "used-up", "used === usageLimit");
+  assert.equal(discountProblem({ ...code, usageLimit: null, used: 5000 }, now), null, "no usage limit");
+  // The end is the moment checkout stops taking the code: both read the dates with discountStatus.
+  assert.equal(discountIsUsable({ ...code, endsAt: "2026-12-04T10:00:00.000Z" }, now), false);
+  assert.equal(discountIsUsable({ ...code, endsAt: "2026-12-04T10:00:00.001Z" }, now), true);
+  assert.match(read("src/lib/welcome-offer.ts"), /import \{ discountStatus \} from "\.\/discounts\.ts";/, "the welcome offer reads the dates with checkout's own rule");
+  // Only a code for everyone, off the order, off products or free shipping can be the offer.
+  for (const [change, ok] of [[{}, true], [{ type: "amount-off-products" }, true], [{ type: "free-shipping", value: undefined }, true], [{ type: "buy-x-get-y" }, false], [{ method: "automatic", code: "", title: "Auto" }, false], [{ eligibility: { kind: "segments", tags: ["VIP"] } }, false]]) {
+    assert.equal(canBeWelcomeOffer({ ...code, ...change }), ok, JSON.stringify(change));
+  }
 
   const on = { ...WELCOME_OFFER_DEFAULTS, enabled: true, discountId: "discount-1" };
   assert.deepEqual(welcomeOfferState(on, [code], now), { discount: code, live: true, problem: null });
   assert.deepEqual(welcomeOfferState({ ...on, enabled: false }, [code], now), { discount: code, live: false, problem: null }, "switched off is not a problem");
   assert.equal(welcomeOfferState({ ...on, discountId: "" }, [code], now).problem, "No discount code is chosen.");
   assert.equal(welcomeOfferState({ ...on, discountId: "gone" }, [code], now).problem, "The chosen discount code no longer exists.");
-  assert.equal(welcomeOfferState(on, [{ ...code, status: "scheduled" }], now).problem, "WELCOME10 is not active.");
-  assert.equal(welcomeOfferState(on, [{ ...code, expiresAt: "2026-12-03" }], now).problem, "WELCOME10 expired on 2026-12-03.");
-  assert.equal(welcomeOfferState(on, [{ ...code, usageCount: 100 }], now).problem, "WELCOME10 has reached its usage limit (100 of 100).");
-  for (const broken of [{ ...code, status: "scheduled" }, { ...code, expiresAt: "2026-12-03" }, { ...code, usageCount: 100 }]) assert.equal(welcomeOfferState(on, [broken], now).live, false);
+  const broken = [[{ startsAt: "2026-12-05T00:00:00.000Z" }, "WELCOME10 has not started yet."], [{ endsAt: "2026-12-03T00:00:00.000Z" }, "WELCOME10 has expired."], [{ used: 100 }, "WELCOME10 has reached its usage limit (100 of 100)."], [{ type: "buy-x-get-y" }, "WELCOME10 can no longer be the welcome offer. Choose another code."]];
+  for (const [change, problem] of broken) {
+    const state = welcomeOfferState(on, [{ ...code, ...change }], now);
+    assert.deepEqual([state.live, state.problem], [false, problem]);
+  }
 
   const money = usd => "$" + usd.toFixed(2);
   assert.equal(offerText({ type: "percentage", value: 10 }, money), "10% off");
   assert.equal(offerText({ type: "fixed", value: 50 }, money), "$50.00 off");
   assert.equal(offerText({ type: "shipping", value: 0 }, money), "Free shipping");
+  assert.equal(offerText(welcomePrize({ ...code, type: "amount-off-products", value: { kind: "fixed", amount: 50, oncePerOrder: false } }), money), "$50.00 off selected pieces", "an amount off some pieces says so");
+  assert.equal(offerText(welcomePrize({ ...code, type: "free-shipping", value: undefined }), money), "Free shipping");
 
   // What the page is given: the words, the timing and the size of the offer. Never the code or the discount's id.
   const config = welcomeOfferConfig(on, code);
@@ -1420,15 +1453,17 @@ test("the welcome offer code reaches a visitor only in answer to an email, and t
   assert.match(storage, /window\.dispatchEvent\(new Event\(WELCOME_EVENT\)\)/, "the bag hears a claim made on the same page");
   assert.doesNotMatch(storage, /email|phone/i, "no email and no phone number is kept in the browser");
 
-  // The bag applies the claimed code through the same route as a typed code, once per bag, and stops when it is over.
-  assert.match(cartStore, /const code = claimedWelcomeCode\(\);/);
-  assert.match(cartStore, /fetch\("\/api\/discounts\/validate"/);
-  assert.match(cartStore, /if \(lastAttempt\.current === attempt\) return;/);
-  assert.match(cartStore, /if \(!items\.length \|\| promotion\) return;/, "a code that is applied stays");
-  assert.match(cartStore, /response\.status === 404 \|\| response\.status === 410 \|\| response\.status === 409\) \{ markWelcomeCodeUsed\(\); return; \}/);
-  assert.match(cartStore, /bagRef\.current !== bag \|\| promotionRef\.current\) return;/, "a late answer is ignored");
-  assert.match(cartDrawer, /Discount · \{promotion\.code\}/);
-  assert.match(checkout, /markWelcomeCodeUsedIfItIs\(promotion\?\.code\);\s+clear\(\);/, "an order placed with the code spends it");
+  // The bag adds the claimed code once, as if it were typed, and the server prices it with every other discount. It
+  // stops when the server says the code is over, and stays out once the shopper removed it.
+  assert.match(cartStore, /const claimed = claimedWelcomeCode\(\);\s+const code = claimed \? normalizeCode\(claimed\) : "";\s+if \(!code \|\| welcomeAdded\.current === code\) return;/, "added once");
+  assert.match(cartStore, /if \(!hasItems \|\| welcomeRemoved\.current\) return;/, "removed by the shopper, it stays out");
+  assert.match(cartStore, /fetch\("\/api\/discounts\/quote"/);
+  assert.match(cartStore, /const CODE_OVER = new Set\(\["unknown", "expired", "used-up"\]\);/);
+  assert.match(cartStore, /if \(!result \|\| !CODE_OVER\.has\(result\.status\)\) return;\s+markWelcomeCodeUsed\(\);/, "the server says it is over: stop applying it");
+  assert.match(cartStore, /if \(asked !== question\.current\) return;/, "a late answer is ignored");
+  assert.doesNotMatch(cartStore, /promotion/i, "a change to the bag no longer drops the codes");
+  assert.match(cartDrawer, /<DiscountSummary \/>/);
+  assert.match(checkout, /for \(const discount of result\.order\.discounts \?\? \[\]\) if \(discount\.method === "code"\) markWelcomeCodeUsedIfItIs\(discount\.label\);\s+clear\(\);/, "an order placed with the code spends it");
 
   // The styles are literal-pixel media queries, above the bag drawer, with nothing moving under reduced motion.
   const css = storefrontCss.slice(storefrontCss.indexOf("/* ===== WELCOME OFFER ====="), storefrontCss.indexOf(".delivery-estimator {"));
@@ -1875,7 +1910,7 @@ test("collection saves, the header menu and old collection addresses go through 
   assert.match(editor, /const manualCollections = collections\.filter\(\(collection\) => collectionKind\(collection\) === "manual"\);/);
   assert.match(editor, /\{manualCollections\.map\(\(collection\) => <label key=\{collection\.id\}/, "tick boxes for collections that are filled by hand only");
   assert.match(editor, /primaryImage\?\.src\.trim\(\) && handPickedCount && metal\.length\)/, "at least one collection means one chosen by hand");
-  assert.match(read("src/components/admin/repository-discounts-screen.tsx"), /collections\.filter\(item => !isBuiltInSlug\(item\.slug\)\)\.map/, "a discount cannot be tied to a built-in page's record");
+  assert.match(read("src/lib/discount-store.ts"), /const records = new Set\(readAll<Collection>\(db, "collections"\)\.filter\(collection => !isBuiltInSlug\(collection\.slug\)\)/, "a discount names a built-in page by its slug, never by its record");
 
   // Every write of a collection or a product passes the rules, inside the repository's one transaction.
   assert.match(repository, /if \(kind === "collections"\) \{ value = saveCollection\(db, value as Collection, options\) as EntityMap\[K\]; return; \}/);
@@ -1903,7 +1938,7 @@ test("collection saves, the header menu and old collection addresses go through 
   assert.match(listing, /status: collection\.hidden \? "draft" : "published"/, "a hidden collection is noindex and out of the sitemap");
   const removal = repository.slice(repository.indexOf("function removeCollection("), repository.indexOf("type StorefrontLineInput ="));
   assert.match(removal, /if \(isBuiltInSlug\(collection\.slug\)\) throw new Error\(/);
-  assert.match(removal, /filter\(discount => discount\.scope === "category" && discount\.scopeId === id\)\.map\(discount => discount\.code\);\s+if \(codes\.length\) throw new Error\(/, "a collection a discount code is tied to is not deleted");
+  assert.match(removal, /const discountProblem = collectionDiscountProblem\(db, id\);\s+if \(discountProblem\) throw new Error\(discountProblem\);/, "a collection a discount names is not deleted");
 
   // The route hands a collection save its options, and still answers 401 before it reads a body.
   const route = read("src/app/api/admin/[resource]/route.ts");
@@ -2542,8 +2577,10 @@ test("the engraving reaches the bag, the discount quote and the order, and check
   for (const file of ["src/components/commerce/cart-drawer.tsx", "src/app/cart/page.tsx"]) {
     assert.match(read(file), /\{item\.engraving \? <span className="cart-engraving">\{engravingText\(item\.engraving\)\}<\/span> : null\}<\/p>/, `${file} must show the engraving`);
   }
-  assert.match(read("src/app/cart/page.tsx"), /ringSize: item\.ringSize, engraving: item\.engraving \}\)\)/, "the discount quote must send the engraving");
-  for (const file of ["src/app/api/checkout/route.ts", "src/app/api/discounts/validate/route.ts"]) {
+  assert.match(read("src/components/commerce/cart-store.tsx"), /export const bagLine = \(item: CartItem\) => \(\{[^\n]*ringSize: item\.ringSize, engraving: item\.engraving \}\);/, "the discount quote must send the engraving");
+  assert.match(read("src/components/commerce/cart-store.tsx"), /items: itemsRef\.current\.map\(bagLine\)/, "the bag sends every line with it");
+  assert.match(read("src/app/checkout/page.tsx"), /items: items\.map\(bagLine\),/, "and so does checkout");
+  for (const file of ["src/app/api/checkout/route.ts", "src/app/api/discounts/quote/route.ts"]) {
     assert.match(read(file), /ringSize: item\.ringSize, engraving: item\.engraving \}/, `${file} must pass the engraving on`);
   }
   assert.match(repository, /const engraving = orderedEngraving\(product, item\);/);
@@ -2670,15 +2707,15 @@ test("the ring size reaches the bag, the discount quote and the order", () => {
   for (const file of ["src/components/commerce/cart-drawer.tsx", "src/app/cart/page.tsx"]) {
     assert.match(read(file), /\{item\.carat\} · \{item\.metal\}\{item\.ringSize \? ` · \$\{ringSizeText\(item\.ringSize\)\}` : null\}/, `${file} must show the ring size`);
   }
-  assert.match(read("src/app/cart/page.tsx"), /carat: item\.carat, ringSize: item\.ringSize[,} ]/, "the discount quote must send the ring size");
-  for (const file of ["src/app/api/checkout/route.ts", "src/app/api/discounts/validate/route.ts"]) {
+  assert.match(read("src/components/commerce/cart-store.tsx"), /export const bagLine = [^\n]*carat: item\.carat, ringSize: item\.ringSize[,} ]/, "the discount quote must send the ring size");
+  for (const file of ["src/app/api/checkout/route.ts", "src/app/api/discounts/quote/route.ts"]) {
     const source = read(file);
     assert.match(source, /carat: item\.carat, ringSize: item\.ringSize[,} ]/, `${file} must pass the ring size on`);
     assert.doesNotMatch(source, /setting/, `${file} must not take a setting from the browser`);
   }
   assert.match(repository, /const ringSize = orderedRingSize\(product, item\);/);
   assert.match(repository, /const variant = \[[^;]*?(product\.metal\[0\]|metal), product\.setting, ringSize && ringSizeText\(ringSize\)[,\]]/, "the order records the metal, the product's own setting and the ring size");
-  assert.match(repository, /type StorefrontLineInput = \{ slug: string; quantity: number; usdPrice\?: number; metal\?: string; carat\?: string; ringSize\?: string; engraving\?: string \};/);
+  assert.match(repository, /type StorefrontLineInput = \{ key\?: string; slug: string; quantity: number; usdPrice\?: number; metal\?: string; carat\?: string; ringSize\?: string; engraving\?: string \};/);
   assert.doesNotMatch(repository, /item\.setting/, "checkout no longer takes a setting from the browser");
   assert.match(repository, /if \(product\.jewelryType !== "ring"\) return undefined;\s*if \(!isRingSize\(item\.ringSize\)\) throw new Error/, "checkout must refuse a ring without a valid size");
 });

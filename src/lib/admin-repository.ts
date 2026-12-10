@@ -25,11 +25,13 @@ import { productDeleteProblem } from "@/lib/purchase-order-store";
 import { isBuiltInSlug, selectBuiltInProducts } from "@/data/built-in-collections";
 import { applyManualMembers, handPickedIds, hasHandPicked, readCollectionInput, reconcileMembership } from "@/lib/collection-rules";
 import { normalizeRedirect } from "@/lib/redirect-rules";
+import { migrateLegacyDiscount, quoteInUsd, toCents, fromCents, type DiscountQuote, type LegacyDiscount, type PricingLine } from "@/lib/discounts";
+import { DiscountsChangedError, collectionDiscountProblem, moveLegacyDiscounts, orderDiscounts, priceBagFor, productDiscountProblem, recordDiscountUse, type Membership as DiscountMembership } from "@/lib/discount-store";
 
 type Sqlite = Database.Database;
 // __gemoireInventoryDbV2: the history table gained the Incoming and purchase order columns. A server that was already
 // running set the first marker before they existed, so the marker was renamed to make it add them.
-declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; var __gemoireInventoryDbV2: Sqlite | undefined; }
+declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; var __gemoireInventoryDbV2: Sqlite | undefined; var __gemoireDiscountsDb: Sqlite | undefined; }
 
 const imagePool = [
   "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85",
@@ -176,6 +178,7 @@ function database(): Sqlite {
   if (global.__gemoireDb) {
     migrateProductJewelryTypes(global.__gemoireDb);
     ensureInventory(global.__gemoireDb);
+    ensureDiscounts(global.__gemoireDb);
     return global.__gemoireDb;
   }
   const filename = sqliteDatabasePath();
@@ -188,8 +191,17 @@ function database(): Sqlite {
   migrateStoredCurrencyToUsd(db);
   migrateProductJewelryTypes(db);
   ensureInventory(db);
+  ensureDiscounts(db);
   synchronizeAllProductReviewSummaries();
   return db;
+}
+// Discounts saved before they could combine are moved to the record of src/lib/discounts.ts. Called on every
+// database() call, like ensureInventory, so a server that was already running moves them too. Records in the new
+// shape are left alone, so this does nothing once they are moved.
+function ensureDiscounts(db: Sqlite) {
+  if (global.__gemoireDiscountsDb === db) return;
+  global.__gemoireDiscountsDb = db;
+  try { moveLegacyDiscounts(db); } catch (error) { global.__gemoireDiscountsDb = undefined; throw error; }
 }
 // Stock per metal and its history (src/lib/inventory-store.ts). Called on every database() call, not only the first
 // open, so a server that was already running before this code was added still gets the table and the starting
@@ -227,7 +239,7 @@ function migrateStoredCurrencyToUsd(db: Sqlite) {
     migrateKind<Customer>("customers", customer => customer.baseCurrency === "USD" ? customer : { ...customer, totalSpent: Math.round(customer.totalSpent * .65), baseCurrency: "USD" });
     migrateKind<CreditNote>("creditNotes", credit => credit.baseCurrency === "USD" ? credit : { ...credit, amount: Math.round(credit.amount * .65), baseCurrency: "USD" });
     migrateKind<Collection>("collections", collection => collection.baseCurrency === "USD" ? collection : { ...collection, revenue30d: Math.round(collection.revenue30d * .65), baseCurrency: "USD" });
-    migrateKind<Discount>("discounts", discount => discount.baseCurrency === "USD" ? discount : { ...discount, value: discount.type === "fixed" ? Math.round(discount.value * .65) : discount.value, baseCurrency: "USD" });
+    migrateKind<LegacyDiscount>("discounts", discount => discount.baseCurrency === "USD" ? discount : { ...discount, value: discount.type === "fixed" ? Math.round(discount.value * .65) : discount.value, baseCurrency: "USD" });
     const settingsRow = db.prepare("SELECT json FROM meta_store WHERE key='settings'").get() as { json: string } | undefined;
     if (settingsRow) {
       const settings = JSON.parse(settingsRow.json) as StoreSettings;
@@ -288,7 +300,9 @@ function seed(db: Sqlite) {
       productImage: primaryImage
     };
   });
-  const discounts: Discount[] = [{ id: "disc-1", code: "GEMOIRE-10", type: "percentage", value: 10, scope: "sitewide", expiresAt: "2026-12-31", usageCount: 34, usageCap: 100, status: "active" }, { id: "disc-2", code: "SHIPWITHCARE", type: "shipping", value: 0, scope: "sitewide", expiresAt: "2027-01-31", usageCount: 18, usageCap: 50, status: "active" }];
+  // The two demo codes, written as they were before discounts could combine and moved like any stored record.
+  const legacyDiscounts: LegacyDiscount[] = [{ id: "disc-1", code: "GEMOIRE-10", type: "percentage", value: 10, scope: "sitewide", expiresAt: "2026-12-31", usageCount: 34, usageCap: 100, status: "active" }, { id: "disc-2", code: "SHIPWITHCARE", type: "shipping", value: 0, scope: "sitewide", expiresAt: "2027-01-31", usageCount: 18, usageCap: 50, status: "active" }];
+  const discounts: Discount[] = legacyDiscounts.map(old => migrateLegacyDiscount(old, { now: new Date().toISOString(), products, collections, isBuiltInSlug }));
   const subscribers: Subscriber[] = Array.from({ length: 60 }, (_, index) => ({ id: `sub-${index + 1}`, email: `considered.client${index + 1}@example.com`, addedAt: isoDaysAgo(index), source: index % 2 ? "Newsletter band" : "Checkout", unsubscribed: index % 17 === 0 }));
   const instagram: InstagramItem[] = Array.from({ length: 10 }, (_, index) => ({ id: `ig-${index + 1}`, src: imagePool[index % imagePool.length], productId: products[index].id, position: index, underReview: index % 4 === 0 }));
   const blog: BlogPost[] = ["A diamond shaped around your day", "How a ring comes to life", "A considered guide to lab-grown", "The art of the three-stone ring"].map((title, index) => ({ id: `blog-${index + 1}`, title, slug: slugify(title), cover: imagePool[index], body: "A thoughtful editorial note from the GEMOIREJEWELSLLP studio.", category: ["Guides", "Craft", "Diamond education", "Style"][index], publishDate: isoDaysAgo(index * 8), excerpt: "A short, considered introduction to the details that make a piece feel like yours.", status: index === 3 ? "draft" : "published" }));
@@ -566,8 +580,9 @@ function removeCollection(db: Sqlite, id: string) {
   const collection = stored.collections.find(item => item.id === id);
   if (!collection) return;
   if (isBuiltInSlug(collection.slug)) throw new Error(`${collection.name} is one of the site's own pages and cannot be deleted.`);
-  const codes = entityList("discounts").filter(discount => discount.scope === "category" && discount.scopeId === id).map(discount => discount.code);
-  if (codes.length) throw new Error(`The discount code ${codes.join(", ")} is tied to this collection, so the collection cannot be deleted while that code exists.`);
+  // A collection a discount names (in what it applies to, buys or gets) is kept until the discount lets go of it.
+  const discountProblem = collectionDiscountProblem(db, id);
+  if (discountProblem) throw new Error(discountProblem);
   db.prepare("DELETE FROM entity_store WHERE kind='collections' AND id=?").run(id);
   const path = `/collections/${collection.slug}`;
   for (const page of entityList("seoPages")) if (page.slug === path || page.id === `seo-collection-${id}`) db.prepare("DELETE FROM entity_store WHERE kind='seoPages' AND id=?").run(page.id);
@@ -575,7 +590,8 @@ function removeCollection(db: Sqlite, id: string) {
   writeMembership(db, stored, reconcileMembership(stored.products, stored.collections.filter(item => item.id !== id)), null);
 }
 
-type StorefrontLineInput = { slug: string; quantity: number; usdPrice?: number; metal?: string; carat?: string; ringSize?: string; engraving?: string };
+// key is the bag's own line key (cartLineKey), sent back unchanged so the bag can find each line's discount.
+type StorefrontLineInput = { key?: string; slug: string; quantity: number; usdPrice?: number; metal?: string; carat?: string; ringSize?: string; engraving?: string };
 type StorefrontSelection = { product: AdminProduct; quantity: number; price: number; variant: string; metal: Metal };
 
 function selectStorefrontProducts(items: StorefrontLineInput[]): StorefrontSelection[] {
@@ -617,19 +633,13 @@ function orderedEngraving(product: AdminProduct, item: StorefrontLineInput) {
   return normalizeEngraving(text);
 }
 
-function discountForSelections(code: string | undefined, selections: StorefrontSelection[]) {
-  if (!code?.trim()) return undefined;
-  const normalized = code.trim().toUpperCase();
-  const discount = entityList("discounts").find(item => item.status === "active" && item.code.toUpperCase() === normalized);
-  if (!discount) throw new Error("That code is not active.");
-  if (new Date(discount.expiresAt).getTime() < Date.now()) throw new Error("That code has expired.");
-  if (discount.usageCount >= discount.usageCap) throw new Error("That code has reached its usage limit.");
-  const eligible = selections.filter(({ product }) => discount.scope === "sitewide" || (discount.scope === "product" ? product.id === discount.scopeId || product.slug === discount.scopeId : product.collectionIds.includes(discount.scopeId ?? "")));
-  if (!eligible.length) throw new Error("That code is not valid for the pieces currently in your bag.");
-  const eligibleSubtotal = eligible.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const rawAmount = discount.type === "percentage" ? eligibleSubtotal * discount.value / 100 : discount.type === "fixed" ? discount.value : 0;
-  return { discount, amount: Math.min(eligibleSubtotal, Math.max(0, Math.round(rawAmount))), shippingFree: discount.type === "shipping" };
+// The bag's lines as the discount rules read them: priced here, in cents.
+function pricingLines(items: StorefrontLineInput[], selections: StorefrontSelection[]): PricingLine[] {
+  return selections.map((selection, index) => ({ key: typeof items[index]?.key === "string" ? items[index].key! : String(index), productId: selection.product.id, unitCents: toCents(selection.price), quantity: selection.quantity }));
 }
+
+// The built-in pages' products, which the discount rules need for a discount that names one.
+const discountMembership: DiscountMembership = { builtInProductIds: slug => builtInProductIds(slug) };
 
 function hsnForProduct(product: AdminProduct, settings: StoreSettings) {
   const name = product.name.toLowerCase();
@@ -638,12 +648,16 @@ function hsnForProduct(product: AdminProduct, settings: StoreSettings) {
   return settings.billing.ringHsn;
 }
 
+// Discounts change only through src/lib/discount-store.ts, which checks every rule.
+const DISCOUNTS_ELSEWHERE = "Discounts are saved through Admin → Discounts.";
+
 export const adminRepository = {
   list: entityList,
   get: entityGet,
   // options: a collection save's options, and actor, the signed-in admin's email, which the inventory history names for
   // a new product's opening stock.
   upsert<K extends EntityName>(kind: K, value: EntityMap[K], options: CollectionSaveOptions & { actor?: string } = {}) {
+    if (kind === "discounts") throw new Error(DISCOUNTS_ELSEWHERE);
     const db = database();
     const previousReview = kind === "reviews" ? entityGet("reviews", value.id) : undefined;
     if (kind === "products") {
@@ -673,11 +687,15 @@ export const adminRepository = {
     return value;
   },
   remove(kind: EntityName, id: string, actor = "Admin") {
+    if (kind === "discounts") throw new Error(DISCOUNTS_ELSEWHERE);
     const db = database();
     const removedReview = kind === "reviews" ? entityGet("reviews", id) : undefined;
     db.transaction(() => {
-      // Refused for a built-in page's record and while a discount code is tied to the collection.
+      // Refused for a built-in page's record and while a discount names the collection.
       if (kind === "collections") { removeCollection(db, id); return; }
+      // A product a discount names is kept: the discount would apply to nothing that exists.
+      const namedProblem = kind === "products" ? productDiscountProblem(db, id) : null;
+      if (namedProblem) throw new Error(namedProblem);
       // A product with pieces still to come on a purchase order is kept: they would be received into nothing.
       const incomingProblem = kind === "products" ? productDeleteProblem(db, id) : null;
       if (incomingProblem) throw new Error(incomingProblem);
@@ -719,27 +737,33 @@ export const adminRepository = {
   updateSeoSite(patch: Partial<SeoSite>) { return setMeta("seo-site", { ...getMeta<SeoSite>("seo-site"), ...patch }); },
   getSeoAnalytics() { return getMeta<SeoAnalytics>("seo-analytics"); },
   findSeoPage(slug: string) { return entityList("seoPages").find(page => page.slug === slug); },
-  quoteStorefrontDiscount(code: string, items: StorefrontLineInput[]) {
-    if (!items.length) throw new Error("Your bag is empty.");
-    const quote = discountForSelections(code, selectStorefrontProducts(items));
-    if (!quote) throw new Error("Enter a discount code.");
-    return { discount: quote.discount, amount: quote.amount, shippingFree: quote.shippingFree };
+  // The bag's discounts (/api/discounts/quote): the codes the shopper added, every automatic discount, and, once the
+  // email is known, the discounts for some customers. Priced here, from the server's own prices.
+  quoteDiscounts(input: { items: StorefrontLineInput[]; codes?: unknown; email?: unknown }): DiscountQuote {
+    if (!input.items.length) throw new Error("Your bag is empty.");
+    const db = database();
+    const selections = selectStorefrontProducts(input.items);
+    return quoteInUsd(priceBagFor(db, discountMembership, { lines: pricingLines(input.items, selections), codes: input.codes, email: input.email }));
   },
-  createStorefrontOrder(input: { customer: { name: string; email: string; address: string }; items: StorefrontLineInput[]; discountCode?: string }) {
+  // The discounts are priced again inside the order's transaction, with the checkout email. expectedDiscount is the
+  // discount total the shopper saw: when the bag would now get less, no order is placed (DiscountsChangedError).
+  createStorefrontOrder(input: { customer: { name: string; email: string; address: string }; items: StorefrontLineInput[]; codes?: unknown; expectedDiscount?: unknown }) {
     if (!input.items.length) throw new Error("Your bag is empty.");
     const db = database();
     return db.transaction(() => {
       const settings = currentSettings();
       const paymentCaptured = settings.paymentEnabled;
       const products = selectStorefrontProducts(input.items);
-      const discountQuote = discountForSelections(input.discountCode, products);
+      const priced = priceBagFor(db, discountMembership, { lines: pricingLines(input.items, products), codes: input.codes, email: input.customer.email });
+      if (typeof input.expectedDiscount === "number" && Number.isFinite(input.expectedDiscount) && priced.discountTotal < toCents(input.expectedDiscount)) throw new DiscountsChangedError(quoteInUsd(priced));
       const createdAt = new Date().toISOString();
-      const subtotal = products.reduce((sum, item) => sum + item.price * item.quantity, 0);
-      const discountAmount = discountQuote?.amount ?? 0;
-      const taxableSubtotal = Math.max(0, subtotal - discountAmount);
+      const subtotal = fromCents(priced.subtotal);
+      const discountAmount = fromCents(priced.discountTotal);
+      const taxableSubtotal = fromCents(priced.subtotal - priced.discountTotal);
       const gstAmount = Math.round(taxableSubtotal * settings.billing.gstRate / 100);
-      const shipping = discountQuote?.shippingFree || taxableSubtotal >= settings.freeShippingThreshold ? 0 : 16;
-      const totalUsd = taxableSubtotal + gstAmount + shipping;
+      const shipping = priced.freeShipping || taxableSubtotal >= settings.freeShippingThreshold ? 0 : 16;
+      const totalUsd = fromCents(priced.subtotal - priced.discountTotal + toCents(gstAmount) + toCents(shipping));
+      const appliedDiscounts = orderDiscounts(priced.applied);
       const totalAud = Math.round(totalUsd * STATIC_USD_RATES.AUD);
       const email = input.customer.email.trim().toLowerCase();
       if (!email) throw new Error("An email address is required to create your order.");
@@ -748,14 +772,14 @@ export const adminRepository = {
       const customer: Customer = existingCustomer ? { ...existingCustomer, name: customerName, address: input.customer.address.trim() || existingCustomer.address, totalSpent: existingCustomer.totalSpent + (paymentCaptured ? totalUsd : 0), orderCount: existingCustomer.orderCount + 1, baseCurrency: "USD" } : { id: `cust-${crypto.randomUUID()}`, name: customerName, email, tags: [], totalSpent: paymentCaptured ? totalUsd : 0, orderCount: 1, notes: "", address: input.customer.address.trim() || "Address supplied at checkout", createdAt, vasStatus: "None", baseCurrency: "USD" };
       const orderNumber = Math.max(0, ...entityList("orders").map(order => Number(order.code.split("-").at(-1)) || 0)) + 1;
       const invoiceNumber = Math.max(0, ...entityList("invoices").map(invoice => Number(invoice.number.split("-").at(-1)) || 0)) + 1;
-      const order: Order = { id: `order-${crypto.randomUUID()}`, code: `GM-2026-${String(orderNumber).padStart(4, "0")}`, customerId: customer.id, items: products.map(item => ({ productId: item.product.id, variant: item.variant, qty: item.quantity, lineTotal: item.price * item.quantity, hsnCode: hsnForProduct(item.product, settings), metal: item.metal })), subtotal, gstRate: settings.billing.gstRate, gstAmount, shipping, totalAud, totalUsd, status: paymentCaptured ? "Processing" : "Pending", paymentStatus: paymentCaptured ? "Paid" : "Pending", paymentMethod: paymentCaptured ? "Mock card" : "Awaiting manual payment", createdAt, timeline: paymentCaptured ? [{ stage: "Order created", at: createdAt }, { stage: "Payment received", at: createdAt }] : [{ stage: "Order created", at: createdAt }], craftStage: 0, discountCode: discountQuote?.discount.code, discountAmount: discountAmount || undefined, baseCurrency: "USD" };
+      const order: Order = { id: `order-${crypto.randomUUID()}`, code: `GM-2026-${String(orderNumber).padStart(4, "0")}`, customerId: customer.id, items: products.map(item => ({ productId: item.product.id, variant: item.variant, qty: item.quantity, lineTotal: item.price * item.quantity, hsnCode: hsnForProduct(item.product, settings), metal: item.metal })), subtotal, gstRate: settings.billing.gstRate, gstAmount, shipping, totalAud, totalUsd, status: paymentCaptured ? "Processing" : "Pending", paymentStatus: paymentCaptured ? "Paid" : "Pending", paymentMethod: paymentCaptured ? "Mock card" : "Awaiting manual payment", createdAt, timeline: paymentCaptured ? [{ stage: "Order created", at: createdAt }, { stage: "Payment received", at: createdAt }] : [{ stage: "Order created", at: createdAt }], craftStage: 0, discountCode: appliedDiscounts.map(item => item.label).join(", ") || undefined, discountAmount: discountAmount || undefined, discounts: appliedDiscounts, baseCurrency: "USD" };
       const invoice: Invoice | undefined = paymentCaptured ? { id: `invoice-${crypto.randomUUID()}`, number: `${settings.billing.prefix}2026-${String(invoiceNumber).padStart(4, "0")}`, orderId: order.id, customerId: customer.id, issuedAt: createdAt, dueAt: createdAt, lines: order.items.map((item, index) => ({ desc: `${products[index].product.name} · ${item.variant}`, hsn: item.hsnCode, qty: item.qty, rate: Math.round(item.lineTotal / item.qty), amount: item.lineTotal })), subtotal, cgst: settings.billing.splitGst ? Math.floor(gstAmount / 2) : gstAmount, sgst: settings.billing.splitGst ? gstAmount - Math.floor(gstAmount / 2) : 0, shipping, totalAud, totalUsd: order.totalUsd, status: "paid", stampDate: createdAt, method: order.paymentMethod, discountCode: order.discountCode, discountAmount: order.discountAmount, billingSnapshot: invoiceBillingSnapshot(settings), baseCurrency: "USD" } : undefined;
       put(db, "customers", customer); put(db, "orders", order); if (invoice) put(db, "invoices", invoice);
       // The pieces leave Available and become Committed. changeStock writes each product once, with every metal's
       // change in it: two lines of the same piece both carry the same starting record.
       changeStock(db, { event: "Order placed", actor: CHECKOUT_ACTOR, orderId: order.id, orderCode: order.code }, products.map(item => ({ productId: item.product.id, metal: item.metal, available: -item.quantity, committed: item.quantity })));
       put(db, "craft", { id: order.id, orderId: order.id, stage: 0, dates: [createdAt], expectedDates: [createdAt, isoDaysAgo(-14), isoDaysAgo(-28), isoDaysAgo(-42)], blocked: false });
-      if (discountQuote) put(db, "discounts", { ...discountQuote.discount, usageCount: discountQuote.discount.usageCount + 1 });
+      recordDiscountUse(db, priced.applied);
       return { order, invoice };
     })();
   },
@@ -874,6 +898,8 @@ export const adminRepository = {
   listInventoryHistory(filter: HistoryFilter, page?: { limit: number; offset: number }) { const db = database(); return { ...inventoryHistory(db, filter, page), products: inventoryHistoryProducts(db) }; },
   // Admin → Purchase orders (src/lib/purchase-order-store.ts), with the database opened the same way as the rest.
   purchasing<T>(work: (db: Sqlite) => T): T { return work(database()); },
+  // Admin → Discounts (src/lib/discount-store.ts), with what the store needs to know about the built-in pages.
+  discounts<T>(work: (db: Sqlite, membership: DiscountMembership) => T): T { return work(database(), discountMembership); },
   refundInvoice(id: string) { const invoice = entityGet("invoices", id); if (!invoice) throw new Error("Invoice not found"); if (invoice.status === "refunded") return { invoice, credit: invoice.creditNoteId ? entityGet("creditNotes", invoice.creditNoteId) : undefined, order: entityGet("orders", invoice.orderId) }; const order = entityGet("orders", invoice.orderId); if (!order) throw new Error("Order not found"); if (order.status !== "Cancelled") throw new Error("Only a cancelled order can be refunded."); const refundedAt = new Date().toISOString(); const credit: CreditNote = { id: `credit-${crypto.randomUUID()}`, number: `CN-GM-2026-${String(entityList("creditNotes").length + 1).padStart(4, "0")}`, invoiceId: invoice.id, orderId: invoice.orderId, amount: invoice.totalUsd, reason: "Refunded by demo administrator", createdAt: refundedAt, baseCurrency: "USD" }; const refunded: Invoice = { ...invoice, status: "refunded", stampDate: refundedAt, creditNoteId: credit.id }; const refundedOrder: Order = { ...order, status: "Cancelled", paymentStatus: "Refunded", timeline: [...order.timeline, { stage: "Refunded", at: refundedAt }] }; put(database(), "creditNotes", credit); put(database(), "invoices", refunded); put(database(), "orders", refundedOrder); return { invoice: refunded, credit, order: refundedOrder }; },
   resolveRedirect(source: string) { const rule = entityList("redirects").find(item => item.active && item.from === source); if (!rule) return undefined; const changed = { ...rule, hits: rule.hits + 1 }; put(database(), "redirects", changed); return changed; },
   getSiteImageOverrides: siteImageOverrides,

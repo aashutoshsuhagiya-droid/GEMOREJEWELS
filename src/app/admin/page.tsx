@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import type { Booking, Discount, Order, Review, SeoAnalytics, Subscriber } from "@/shared/admin-types";
 import type { InventoryListRow } from "@/lib/inventory";
+import { discountEndDay, discountStatus } from "@/lib/discounts";
 import { OrderDrawer, StatusBadge } from "@/components/admin/orders";
 import { formatAdminUsd, formatAdminDate, productLabel, useAdminOperations } from "@/components/admin/shell";
 import { useAdminToast } from "@/components/admin/toast";
@@ -82,8 +83,8 @@ export default function AdminDashboardPage() {
       // Counted by the same status rule as the tabs of Admin → Inventory, one row per product and metal.
       { label: "Low-stock styles", count: resources?.inventory.filter(row => row.status === "Low").length ?? 0, href: "/admin/inventory?status=low" },
       { label: "Out-of-stock items", count: resources?.inventory.filter(row => row.status === "Out of stock").length ?? 0, href: "/admin/inventory?status=out" },
-      { label: "Discount usage above 80%", count: resources?.discounts.filter(discount => discount.usageCap > 0 && discount.usageCount / discount.usageCap >= .8).length ?? 0, href: "/admin/discounts" },
-      { label: "Discounts expiring in 7 days", count: resources?.discounts.filter(discount => discount.status === "active" && discount.expiresAt >= range.end && discount.expiresAt <= expiringLimit).length ?? 0, href: "/admin/discounts" },
+      { label: "Discount usage above 80%", count: resources?.discounts.filter(discount => discount.usageLimit !== null && discount.used / discount.usageLimit >= .8).length ?? 0, href: "/admin/discounts" },
+      { label: "Discounts expiring in 7 days", count: resources?.discounts.filter(discount => { const lastDay = discountEndDay(discount.endsAt); return discountStatus(discount, Date.now()) === "active" && lastDay !== null && lastDay >= range.end && lastDay <= expiringLimit; }).length ?? 0, href: "/admin/discounts" },
       { label: "Payment-pending orders", count: view.current.orders.filter(order => order.paymentStatus === "Pending").length, href: "/admin/orders" },
       { label: "Flagged reviews", count: periodReviews.filter(review => review.status === "hidden").length, href: "/admin/reviews" },
       { label: "Unconfirmed bookings", count: newBookings.length, href: "/admin/bookings" }

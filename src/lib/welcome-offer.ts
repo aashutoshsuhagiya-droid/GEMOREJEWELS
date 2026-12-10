@@ -2,9 +2,11 @@
 // Admin → Welcome offer sets it up. The popup is src/components/marketing/welcome-offer.tsx.
 //
 // These are the rules, shared by the server, the popup, the bag and the admin screen.
-// Keep this module free of runtime imports so tests/domain.test.mjs can load it directly.
+// Keep this module free of runtime imports other than ./discounts.ts (itself free of them), so tests/domain.test.mjs
+// can load it directly.
 
 import type { Discount, WelcomeOfferSettings } from "@/shared/admin-types";
+import { discountStatus } from "./discounts.ts";
 
 // ── Settings ──
 
@@ -59,15 +61,20 @@ export function normalizeWelcomeOffer(input: unknown, current: WelcomeOfferSetti
 
 // ── Is the chosen code one that checkout would accept? ──
 
-type DiscountChecks = Pick<Discount, "status" | "expiresAt" | "usageCount" | "usageCap">;
+type DiscountChecks = Pick<Discount, "type" | "method" | "eligibility" | "startsAt" | "endsAt" | "usageLimit" | "used">;
 
-// The same three checks, in the same order, as discountForSelections in src/lib/admin-repository.ts. An expiry date
-// is read as the start of that day in UTC, exactly as checkout reads it, so the popup never offers a code that
-// checkout would refuse.
-export function discountProblem(discount: DiscountChecks, now: number = Date.now()): "inactive" | "expired" | "used-up" | null {
-  if (discount.status !== "active") return "inactive";
-  if (new Date(discount.expiresAt).getTime() < now) return "expired";
-  if (discount.usageCount >= discount.usageCap) return "used-up";
+// A welcome offer is one code for everyone, off the order, off products or free shipping. Buy X get Y needs more words
+// than a scratch card has, and a code for some customers would be refused to a new visitor.
+export const canBeWelcomeOffer = (discount: Pick<Discount, "type" | "method" | "eligibility">) =>
+  discount.method === "code" && discount.eligibility.kind === "all" && discount.type !== "buy-x-get-y";
+
+// The same checks checkout makes on a code (src/lib/discounts.ts): its dates and its usage limit. A code checkout
+// would refuse is never offered.
+export function discountProblem(discount: DiscountChecks, now: number = Date.now()): "not-offerable" | "scheduled" | "expired" | "used-up" | null {
+  if (!canBeWelcomeOffer(discount)) return "not-offerable";
+  const status = discountStatus(discount, now);
+  if (status !== "active") return status;
+  if (discount.usageLimit !== null && discount.used >= discount.usageLimit) return "used-up";
   return null;
 }
 
@@ -84,29 +91,41 @@ export function welcomeOfferState(settings: WelcomeOfferSettings, discounts: rea
   if (settings.enabled && !live) {
     if (!settings.discountId) problem = "No discount code is chosen.";
     else if (!discount) problem = "The chosen discount code no longer exists.";
-    else if (reason === "inactive") problem = `${discount.code} is not active.`;
-    else if (reason === "expired") problem = `${discount.code} expired on ${discount.expiresAt}.`;
-    else problem = `${discount.code} has reached its usage limit (${discount.usageCount} of ${discount.usageCap}).`;
+    else if (reason === "not-offerable") problem = `${discount.code || discount.title} can no longer be the welcome offer. Choose another code.`;
+    else if (reason === "scheduled") problem = `${discount.code} has not started yet.`;
+    else if (reason === "expired") problem = `${discount.code} has expired.`;
+    else problem = `${discount.code} has reached its usage limit (${discount.used} of ${discount.usageLimit}).`;
   }
   return { discount, live, problem };
 }
 
 // ── The words for the offer ──
 
-export type WelcomeOfferPrize = Pick<Discount, "type" | "value">;
+// What the card says the code gives. selected: the code takes its amount off some pieces only (Amount off products).
+export type WelcomeOfferPrize = { type: "percentage" | "fixed" | "shipping"; value: number; selected?: boolean };
 
-// "10% off", "$50.00 off" or "Free shipping". A fixed value is in USD; formatMoney turns it into the shopper's currency.
+export function welcomePrize(discount: Pick<Discount, "type" | "value">): WelcomeOfferPrize {
+  if (discount.type === "free-shipping" || !discount.value) return { type: "shipping", value: 0 };
+  const selected = discount.type === "amount-off-products" ? { selected: true } : {};
+  return discount.value.kind === "percentage" ? { type: "percentage", value: discount.value.percent, ...selected } : { type: "fixed", value: discount.value.amount, ...selected };
+}
+
+// "10% off", "$50.00 off", "10% off selected pieces" or "Free shipping". A fixed value is in USD; formatMoney turns it
+// into the shopper's currency.
 export function offerText(offer: WelcomeOfferPrize, formatMoney: (usd: number) => string) {
   if (offer.type === "shipping") return "Free shipping";
-  return offer.type === "percentage" ? `${offer.value}% off` : `${formatMoney(offer.value)} off`;
+  const amount = offer.type === "percentage" ? `${offer.value}% off` : `${formatMoney(offer.value)} off`;
+  return offer.selected ? `${amount} selected pieces` : amount;
 }
 
 // What the storefront layout hands the popup. It never holds the code or the discount's id: the props of a client
 // component are written into the page's HTML.
 export type WelcomeOfferConfig = Pick<WelcomeOfferSettings, "heading" | "text" | "delaySeconds" | "exitIntent" | "askPhone" | "showAgainDays"> & { offer: WelcomeOfferPrize };
 
-export function welcomeOfferConfig(settings: WelcomeOfferSettings, offer: WelcomeOfferPrize): WelcomeOfferConfig {
-  return { heading: settings.heading, text: settings.text, offer: { type: offer.type, value: offer.value }, delaySeconds: settings.delaySeconds, exitIntent: settings.exitIntent, askPhone: settings.askPhone, showAgainDays: settings.showAgainDays };
+// offer: the chosen discount (the storefront layout), or the prize the admin's preview was given.
+export function welcomeOfferConfig(settings: WelcomeOfferSettings, offer: WelcomeOfferPrize | Discount): WelcomeOfferConfig {
+  const prize = "method" in offer ? welcomePrize(offer) : offer;
+  return { heading: settings.heading, text: settings.text, offer: { type: prize.type, value: prize.value, ...(prize.selected ? { selected: true } : {}) }, delaySeconds: settings.delaySeconds, exitIntent: settings.exitIntent, askPhone: settings.askPhone, showAgainDays: settings.showAgainDays };
 }
 
 // ── Email and phone ──
