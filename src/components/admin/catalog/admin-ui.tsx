@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { tidyHandle, typedHandle } from "@/lib/url-handle";
 
 export type NoticeKind = "success" | "error";
 
@@ -47,7 +48,8 @@ export function AdminField({
   hint,
   required = false,
   textarea = false,
-  maxLength
+  maxLength,
+  handle = false
 }: {
   label: string;
   value: string | number;
@@ -58,6 +60,8 @@ export function AdminField({
   required?: boolean;
   textarea?: boolean;
   maxLength?: number;
+  /** A URL handle: a hyphen stays where it is typed, and the handle is tidied when the field is left. */
+  handle?: boolean;
 }) {
   const classes = "mt-1 w-full rounded-md border border-[#d4d0cc] bg-white px-3 py-2 text-sm text-[#232323] outline-none placeholder:text-[#a09c97] focus:border-forest focus:ring-2 focus:ring-forest/20";
   return (
@@ -66,7 +70,9 @@ export function AdminField({
       {textarea ? (
         <textarea value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} maxLength={maxLength} className={`${classes} min-h-24 resize-y`} />
       ) : (
-        <input type={type} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} maxLength={maxLength} className={classes} />
+        handle
+          ? <input type={type} value={value} onChange={(event) => onChange(typedHandle(event.currentTarget))} onBlur={() => onChange(tidyHandle(String(value)))} placeholder={placeholder} maxLength={maxLength} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={classes} />
+          : <input type={type} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} maxLength={maxLength} className={classes} />
       )}
       {hint ? <span className="mt-1 block text-[11px] font-normal text-[#737373]">{hint}</span> : null}
     </label>

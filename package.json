@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test:domain": "node --test tests/domain.test.mjs"
+    "test:domain": "node --test tests/domain.test.mjs tests/url-handle.test.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^12.4.1",

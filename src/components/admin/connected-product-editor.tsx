@@ -11,6 +11,7 @@ import { DIAMOND_SIZES, caratValue, diamondSizeError, isDiamondSizePrice, type D
 import { metalChoices, metalError, metalOptions, type MetalChoice, type MetalPrices } from "@/lib/product-options";
 import type { Metal } from "@/data/products";
 import { PRODUCT_IMAGE_SIZE, sizeLabel, sizeVerdict } from "@/lib/site-images";
+import { tidyHandle, typedHandle } from "@/lib/url-handle";
 import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
 
 const placeholder = "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85";
@@ -18,7 +19,7 @@ const productImageSize = sizeLabel(PRODUCT_IMAGE_SIZE.width, PRODUCT_IMAGE_SIZE.
 // The metal the product opens on first, then the others in the order of metalOptions.
 const orderMetals = (first: Metal, metals: Metal[]) => [first, ...metalOptions.map((option) => option.name).filter((name) => name !== first && metals.includes(name))];
 const startingMetals = (initial?: AdminProduct): MetalChoice[] => initial ? metalChoices(initial) : [{ name: "18K Yellow Gold", usdAdjustment: 0 }];
-const slugify = (text: string) => text.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+const slugify = (text: string) => tidyHandle(text);
 const fieldClass = "mt-1 w-full rounded-md border border-[#d4d0cc] bg-white px-3 py-2 text-sm outline-none focus:border-[#236339] focus:ring-2 focus:ring-[#236339]/20";
 const secondaryButtonClass = "rounded-full border border-[#d4d0cc] bg-white px-3 py-2 text-xs font-medium text-[#253e2b] hover:border-[#236339] disabled:cursor-not-allowed disabled:opacity-35";
 type RichTextCommand = "bold" | "italic" | "link" | "heading";
@@ -161,7 +162,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const enteredSizePrices: DiamondSizePrices = Object.fromEntries(DIAMOND_SIZES.flatMap(size => sizePrices[size].trim() && caratValue(size) !== caratValue(carat) ? [[size, Number(sizePrices[size])]] : []));
   const diamondSizePrices: DiamondSizePrices = sizesOn ? enteredSizePrices : Object.fromEntries(Object.entries(enteredSizePrices).filter(([, price]) => isDiamondSizePrice(price)));
   const sizeError = diamondSizeError({ carat, priceUsd: Number(priceUsd), diamondSizeOptions: sizesOn, diamondSizePrices });
-  const detailsValid = Boolean(name.trim() && slug.trim() && Number(priceUsd) > 0 && primaryImage?.src.trim() && selectedCollectionIds.length && metal.length);
+  const detailsValid = Boolean(name.trim() && tidyHandle(slug) && Number(priceUsd) > 0 && primaryImage?.src.trim() && selectedCollectionIds.length && metal.length);
   // Only the ticked metals are sent. An empty box is missing, not 0.
   const metalPrices: MetalPrices = Object.fromEntries(metal.flatMap((name) => metalAmounts[name]?.trim() ? [[name, Number(metalAmounts[name])]] : []));
   const metalsError = metalError({ metal, metalPrices, priceUsd: Number(priceUsd), diamondSizeOptions: sizesOn, diamondSizePrices });
@@ -203,9 +204,16 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
     if (!slugEdited) setSlug(slugify(nextName));
   }
 
-  function handleSlugChange(nextSlug: string) {
-    setSlug(slugify(nextSlug));
+  // A hyphen stays where it is typed; the handle is tidied when the field is left. Emptying it goes back to following the name.
+  function handleSlugChange(input: HTMLInputElement) {
+    setSlug(typedHandle(input));
     setSlugEdited(true);
+  }
+
+  function handleSlugBlur() {
+    const tidy = tidyHandle(slug);
+    setSlug(tidy || slugify(name));
+    if (!tidy) setSlugEdited(false);
   }
 
   function updateImage(index: number, patch: Partial<ProductImage>) {
@@ -320,7 +328,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
       const normalizedOgImage = ogImage.trim() || normalizedImages.find((image) => image.isPrimary)?.src || placeholder;
       const value: AdminProduct = {
         id: productId,
-        slug: slug || slugify(name),
+        slug: tidyHandle(slug) || slugify(name),
         name: name.trim(),
         collectionIds: selectedCollectionIds,
         metal,
@@ -435,7 +443,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
           <h2 className="font-serif text-2xl text-[#253e2b]">Product details</h2>
           <div className="mt-4 grid gap-4 md:grid-cols-2">
             <label className="text-xs font-medium">Product name *<input value={name} onChange={(event) => handleNameChange(event.target.value)} className={fieldClass} /></label>
-            <label className="text-xs font-medium">Slug *<input value={slug} onChange={(event) => handleSlugChange(event.target.value)} className={fieldClass} /></label>
+            <label className="text-xs font-medium">Slug *<input value={slug} onChange={(event) => handleSlugChange(event.currentTarget)} onBlur={handleSlugBlur} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={fieldClass} /></label>
             <label className="text-xs font-medium">SKU<input value={initial?.sku ?? `GM-${primaryCollection.slice(0, 3).toUpperCase()}-AUTO`} readOnly className={`${fieldClass} bg-[#faf6ef]`} /></label>
             <label className="text-xs font-medium">Stock<input type="number" min="0" value={stock} onChange={(event) => setStock(event.target.value)} className={fieldClass} /></label>
             <label className="text-xs font-medium">Price USD *<input type="number" min="0" step="0.01" value={priceUsd} onChange={(event) => setPriceUsd(event.target.value)} className={fieldClass} /></label>

@@ -17,6 +17,7 @@ import { downloadAdminCsv } from "./data-table";
 import { useAdminToast } from "./toast";
 import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
 import { BLOG_COVER_SIZE, sizeLabel } from "@/lib/site-images";
+import { tidyHandle, typedHandle } from "@/lib/url-handle";
 
 type ResourceName = "subscribers" | "instagram" | "products" | "blog" | "storefront-config";
 type StorefrontConfig = { quizPublished: boolean; instagramHandle: string };
@@ -53,9 +54,7 @@ async function deleteResource(resource: ResourceName, id: string) {
   if (!response.ok) throw new Error(await responseError(response, `Unable to delete ${resource}.`));
 }
 
-function slugify(value: string) {
-  return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-}
+const slugify = (value: string) => tidyHandle(value);
 
 function formatDate(value: string) {
   const date = new Date(value.length === 10 ? `${value}T00:00:00` : value);
@@ -391,7 +390,7 @@ function BlogEditor({ post, isNew, saving, onSave, onDelete }: { post: BlogPost;
   const [uploadingCover, setUploadingCover] = useState(false);
   const { notify } = useAdminToast();
   const bodyId = useId();
-  const valid = Boolean(draft.title.trim() && draft.slug.trim() && draft.cover.trim() && draft.body.trim() && draft.category.trim() && draft.publishDate && draft.excerpt.trim());
+  const valid = Boolean(draft.title.trim() && slugify(draft.slug) && draft.cover.trim() && draft.body.trim() && draft.category.trim() && draft.publishDate && draft.excerpt.trim());
   const update = <K extends keyof BlogPost,>(key: K, value: BlogPost[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
   const insertMarkup = (markup: string) => update("body", `${draft.body}${draft.body ? "\n\n" : ""}${markup}`);
@@ -421,7 +420,7 @@ function BlogEditor({ post, isNew, saving, onSave, onDelete }: { post: BlogPost;
   return <form onSubmit={(event) => void submit(event)} className="space-y-5">
     <div className="grid gap-4 sm:grid-cols-2">
       <label className="text-xs font-medium text-[#253e2b] sm:col-span-2">Title<input required value={draft.title} onChange={(event) => { const title = event.target.value; setDraft((current) => ({ ...current, title, slug: slugTouched ? current.slug : slugify(title) })); }} className={field} /></label>
-      <label className="text-xs font-medium text-[#253e2b]">Slug<input required value={draft.slug} onChange={(event) => { setSlugTouched(true); update("slug", slugify(event.target.value)); }} className={field} /></label>
+      <label className="text-xs font-medium text-[#253e2b]">Slug<input required value={draft.slug} onChange={(event) => { setSlugTouched(true); update("slug", typedHandle(event.currentTarget)); }} onBlur={() => update("slug", slugify(draft.slug))} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={field} /></label>
       <label className="text-xs font-medium text-[#253e2b]">Category<input required value={draft.category} onChange={(event) => update("category", event.target.value)} className={field} /></label>
       <label className="text-xs font-medium text-[#253e2b]">Publish date<input required type="date" value={draft.publishDate.slice(0, 10)} onChange={(event) => update("publishDate", event.target.value)} className={field} /></label>
       <label className="text-xs font-medium text-[#253e2b]">Status<select value={draft.status} onChange={(event) => update("status", event.target.value as BlogPost["status"])} className={field}><option value="draft">Draft</option><option value="published">Published</option></select></label>

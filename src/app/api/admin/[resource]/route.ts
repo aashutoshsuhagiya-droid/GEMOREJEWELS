@@ -4,6 +4,7 @@ import { adminRepository } from "@/lib/admin-repository";
 import { isJewelryType } from "@/lib/jewelry-type";
 import { diamondSizeError } from "@/lib/diamond-sizes";
 import { metalError } from "@/lib/product-options";
+import { tidyHandle } from "@/lib/url-handle";
 import { discountIsUsable, normalizeWelcomeOffer } from "@/lib/welcome-offer";
 import type { EntityName, RedirectRule } from "@/shared/admin-types";
 
@@ -31,6 +32,8 @@ function welcomeOfferAnswer() {
 async function authorized() {
   return Boolean(await getAdminSession());
 }
+
+const HANDLE_ENTITIES = new Set<EntityName>(["products", "collections", "blog"]);
 
 function mutationError(resource: EntityName, value: Record<string, unknown>) {
   if (typeof value.id !== "string" || !value.id.trim()) return "Every record requires a stable id.";
@@ -174,6 +177,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
     if (resource === "seo-site" && isRecord(body.value)) return NextResponse.json(adminRepository.updateSeoSite(body.value));
     if (entities.has(resource as EntityName) && isRecord(body.value)) {
       const entity = resource as EntityName;
+      // A handle typed as "gold-" or "Gold  Ring" is saved as "gold" and "gold-ring", the address the storefront can serve.
+      if (HANDLE_ENTITIES.has(entity) && typeof body.value.slug === "string") body.value.slug = tidyHandle(body.value.slug);
       const error = mutationError(entity, body.value);
       if (error) return NextResponse.json({ error }, { status: 400 });
       if (entity === "orders") {

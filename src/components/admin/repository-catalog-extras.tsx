@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { QuizBand } from "@/components/marketing/quiz-band";
 import type { AdminProduct, Collection, QuizOutcome, QuizQuestion } from "@/shared/admin-types";
+import { tidyHandle } from "@/lib/url-handle";
 import { AdminButton, AdminCard, AdminField, AdminSelect } from "./catalog/admin-ui";
 import { AdminDataTable, AdminPagination, TableSkeleton, downloadAdminCsv, type AdminTableColumn } from "./data-table";
 import { AdminDrawer, EmptyAdminState, PageHeading } from "./orders";
@@ -31,7 +32,7 @@ async function saveResource<T>(resource: string, value: T): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-const slugify = (value: string) => value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+const slugify = (value: string) => tidyHandle(value);
 
 export function RepositoryCollectionsScreen() {
   const { notify } = useAdminToast();
@@ -64,10 +65,10 @@ export function RepositoryCollectionsScreen() {
   const names = useMemo(() => new Map(products.map((product) => [product.id, product.name])), [products]);
 
   async function saveCollection() {
-    if (!editing || !editing.name.trim() || !editing.slug.trim()) return;
+    if (!editing || !editing.name.trim() || !slugify(editing.slug)) return;
     setSaving(true);
     try {
-      const saved = await saveResource<Collection>("collections", editing);
+      const saved = await saveResource<Collection>("collections", { ...editing, slug: slugify(editing.slug) });
       setCollections((current) => current.map((item) => item.id === saved.id ? saved : item).sort((a, b) => a.homepageOrder - b.homepageOrder));
       setEditing(null);
       setProductQuery("");
@@ -125,9 +126,9 @@ export function RepositoryCollectionsScreen() {
       </AdminCard>)}
     </div>
     {!collections.length ? <AdminCard><EmptyAdminState title="No collections yet" body="Shared collection records will appear here."/></AdminCard> : null}
-    {editing ? <AdminDrawer title={`Edit ${editing.name}`} onClose={() => setEditing(null)} footer={<div className="flex justify-end gap-2"><AdminButton tone="secondary" onClick={() => setEditing(null)}>Cancel</AdminButton><AdminButton disabled={saving || !editing.name.trim() || !editing.slug.trim()} onClick={() => void saveCollection()}>{saving ? "Saving…" : "Save collection"}</AdminButton></div>}>
+    {editing ? <AdminDrawer title={`Edit ${editing.name}`} onClose={() => setEditing(null)} footer={<div className="flex justify-end gap-2"><AdminButton tone="secondary" onClick={() => setEditing(null)}>Cancel</AdminButton><AdminButton disabled={saving || !editing.name.trim() || !slugify(editing.slug)} onClick={() => void saveCollection()}>{saving ? "Saving…" : "Save collection"}</AdminButton></div>}>
       <div className="space-y-5">
-        <div className="grid gap-4 sm:grid-cols-2"><AdminField label="Collection name" value={editing.name} onChange={(name) => setEditing({ ...editing, name })} required/><AdminField label="URL slug" value={editing.slug} onChange={(value) => setEditing({ ...editing, slug: slugify(value) })} required/></div>
+        <div className="grid gap-4 sm:grid-cols-2"><AdminField label="Collection name" value={editing.name} onChange={(name) => setEditing({ ...editing, name })} required/><AdminField label="URL slug" value={editing.slug} onChange={(slug) => setEditing({ ...editing, slug })} handle required/></div>
         <AdminField label="Description" value={editing.description} onChange={(description) => setEditing({ ...editing, description })} textarea/>
         <AdminField label="Cover image URL" value={editing.coverImage} onChange={(coverImage) => setEditing({ ...editing, coverImage })}/>
         {editing.coverImage ? <img src={editing.coverImage} alt="Collection cover preview" className="aspect-[16/9] w-full rounded-md object-cover"/> : null}
