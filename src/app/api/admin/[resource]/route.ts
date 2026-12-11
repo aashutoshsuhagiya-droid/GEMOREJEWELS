@@ -8,7 +8,9 @@ import { orderWriteError } from "@/lib/inventory";
 import { discountIsUsable, normalizeWelcomeOffer, welcomePrize } from "@/lib/welcome-offer";
 import { readSeoInput } from "@/lib/collection-rules";
 import { normalizeRedirect } from "@/lib/redirect-rules";
-import { DESCRIPTION_MAX, TITLE_MAX, readAlt, readListingText, readSeoSiteExtras } from "@/lib/seo-rules";
+import { readSeoSiteExtras } from "@/lib/seo-rules";
+import { cleanProductMetaobjects } from "@/lib/metaobjects";
+import { listDefinitions, listEntries } from "@/lib/metaobject-store";
 import type { EntityName } from "@/shared/admin-types";
 
 const entities = new Set<EntityName>([
@@ -21,6 +23,8 @@ const entities = new Set<EntityName>([
 // src/lib/admin-repository.ts), and restock to cancelling an order.
 type AdminBody = { action?: string; id?: string; value?: Record<string, unknown>; restock?: unknown; builtIn?: unknown; create?: unknown; seo?: unknown; redirect?: unknown; ids?: unknown };
 const DISCOUNTS_ELSEWHERE = "Discounts are saved through Admin → Discounts.";
+// A post's body must pass sanitizeBlogHtml (src/lib/blog-content.ts), so posts are saved through their own routes.
+const POSTS_ELSEWHERE = "Blog posts are saved through Admin → Blog posts.";
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 // What Admin → Welcome offer and the storefront preview read. Only a signed-in admin gets here, and the answer still
@@ -70,15 +74,6 @@ function mutationError(resource: EntityName, value: Record<string, unknown>) {
     if (metalsError) return metalsError;
   }
   if (resource === "seoPages" && !String(value.slug).startsWith("/")) return "SEO page slugs must start with /.";
-  // A story's search listing and the alt text of its cover (src/lib/seo-rules.ts).
-  if (resource === "blog") {
-    const title = readListingText(value.seoTitle, "Page title", TITLE_MAX);
-    if ("error" in title) return title.error;
-    const description = readListingText(value.seoDescription, "Meta description", DESCRIPTION_MAX);
-    if ("error" in description) return description.error;
-    const alt = readAlt(value.coverAlt ?? "");
-    if ("error" in alt) return alt.error;
-  }
   return null;
 }
 
@@ -107,6 +102,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
   const { resource } = await params;
   // Discounts have their own routes (src/app/api/admin/discounts), which check every rule.
   if (resource === "discounts") return NextResponse.json({ error: DISCOUNTS_ELSEWHERE }, { status: 400 });
+  if (resource === "blog") return NextResponse.json({ error: POSTS_ELSEWHERE }, { status: 400 });
   const body = await request.json().catch(() => ({})) as AdminBody;
 
   try {
@@ -172,7 +168,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
       if (entity === "collections") {
         return NextResponse.json(adminRepository.upsert("collections", body.value as never, { builtIn: body.builtIn === true, create: body.create === true, seo: readSeoInput(body.seo), redirect: body.redirect === true }));
       }
-      const value = entity === "redirects" ? normalizeRedirect(body.value, adminRepository.list("redirects")) : body.value;
+      // A product keeps only entries of Admin → Metaobjects that exist, each under its own definition.
+      const value = entity === "redirects" ? normalizeRedirect(body.value, adminRepository.list("redirects"))
+        : entity === "products" ? { ...body.value, metaobjects: adminRepository.metaobjects(db => cleanProductMetaobjects(body.value?.metaobjects, listDefinitions(db), listEntries(db))) }
+        : body.value;
       // actor: who the inventory history names for a new product's opening stock.
       return NextResponse.json(adminRepository.upsert(entity, value as never, { actor: session.email }));
     }
@@ -189,6 +188,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ r
   const { id } = await request.json().catch(() => ({})) as { id?: string };
   if (resource === "orders") return NextResponse.json({ error: "Orders cannot be deleted" }, { status: 405 });
   if (resource === "discounts") return NextResponse.json({ error: DISCOUNTS_ELSEWHERE }, { status: 400 });
+  if (resource === "blog") return NextResponse.json({ error: POSTS_ELSEWHERE }, { status: 400 });
   if (!id || !entities.has(resource as EntityName)) return NextResponse.json({ error: "Invalid delete" }, { status: 400 });
   // A refused delete answers with its reason: a collection that is a built-in page's record or that a discount names,
   // or a product with pieces still to come on a purchase order or that a discount names.

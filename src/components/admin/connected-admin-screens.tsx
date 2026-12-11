@@ -33,6 +33,8 @@ export function ConnectedSeoScreen() {
   const { data: products } = useResource<AdminProduct>("products");
   const [selected, setSelected] = useState("");
   const [tab, setTab] = useState<SeoTab>("Checklist");
+  // ?tab=redirects (Admin → Menus → URL redirects) opens the Redirects tab.
+  useEffect(() => { if (new URLSearchParams(window.location.search).get("tab") === "redirects") setTab("Redirects"); }, []);
   const [notice, setNotice] = useState("");
   const [sourceOpen, setSourceOpen] = useState(false);
   const [renderedSource, setRenderedSource] = useState("");

@@ -12,7 +12,7 @@ export const adminNavGroups: AdminNavGroup[] = [
   { label: "Overview", items: [{ label: "Dashboard", href: "/admin", icon: "grid" }, { label: "Orders", href: "/admin/orders", icon: "orders" }, { label: "Invoices", href: "/admin/invoices", icon: "invoice" }, { label: "Customers", href: "/admin/customers", icon: "users" }] },
   { label: "Catalog", items: [{ label: "Products", href: "/admin/products", icon: "gem" }, { label: "Collections", href: "/admin/collections", icon: "stack" }, { label: "Inventory", href: "/admin/inventory", icon: "box" }, { label: "Purchase orders", href: "/admin/purchase-orders", icon: "invoice" }] },
   { label: "Marketing", items: [{ label: "Discounts", href: "/admin/discounts", icon: "tag" }, { label: "Newsletter", href: "/admin/newsletter", icon: "mail" }, { label: "Welcome offer", href: "/admin/welcome-offer", icon: "spark" }, { label: "Instagram feed", href: "/admin/instagram", icon: "image" }, { label: "SEO & Analytics", href: "/admin/seo", icon: "chart" }] },
-  { label: "Content", items: [{ label: "Site images", href: "/admin/site-images", icon: "image" }, { label: "FAQs", href: "/admin/faqs", icon: "help" }, { label: "Blog", href: "/admin/blog", icon: "pen" }, { label: "Review responses", href: "/admin/reviews", icon: "star" }] },
+  { label: "Content", items: [{ label: "Site images", href: "/admin/site-images", icon: "image" }, { label: "Metaobjects", href: "/admin/metaobjects", icon: "metaobjects" }, { label: "Files", href: "/admin/files", icon: "files" }, { label: "Menus", href: "/admin/menus", icon: "menu" }, { label: "FAQs", href: "/admin/faqs", icon: "help" }, { label: "Blog posts", href: "/admin/blog", icon: "pen" }, { label: "Review responses", href: "/admin/reviews", icon: "star" }] },
   { label: "Gemoire extras", items: [{ label: "Craft Tracker", href: "/admin/craft-tracker", icon: "spark" }, { label: "Quiz Builder", href: "/admin/quiz-builder", icon: "quiz" }, { label: "Showroom bookings", href: "/admin/bookings", icon: "calendar" }] },
   { label: "System", items: [{ label: "Reports", href: "/admin/reports", icon: "report" }, { label: "Preferences", href: "/admin/settings", icon: "settings" }] }
 ];
@@ -42,6 +42,9 @@ export function AdminSidebar({ open, onClose }: { open: boolean; onClose: () => 
 export function AdminIcon({ name, className = "" }: { name: string; className?: string }) {
   const common = `h-4 w-4 shrink-0 stroke-current ${className}`;
   const paths: Record<string, ReactNode> = {
+    menu: <><path d="M4 6h16M4 12h16M4 18h10"/></>,
+    metaobjects: <><path d="M4 10h16v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 10 6 5h4l1.2 3H18l2 2"/></>,
+    files: <><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M4 7v14h11"/></>,
     grid: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
     orders: <><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></>,
     invoice: <><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></>,

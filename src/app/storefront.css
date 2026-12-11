@@ -1087,6 +1087,218 @@ img {
   min-height: 44px;
 }
 
+/* Admin → Menus: a top-level item without sub-items is a plain link row, drawn like the accordion rows beside it.
+   A sub-item with its own sub-items is a small heading over them. */
+.mobile-menu nav > .mobile-menu-link {
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 255, 255, .25);
+  color: inherit;
+  display: flex;
+  font-family: var(--display);
+  font-size: 23px;
+  line-height: 1.2;
+  min-height: 60px;
+  padding-block: 12px;
+}
+
+.mobile-menu .mobile-menu-group {
+  margin-top: 6px;
+}
+
+.mobile-menu .mobile-menu-heading {
+  color: rgba(255, 255, 255, .55);
+  font-size: 11px;
+  letter-spacing: .12em;
+  margin: 8px 0 0;
+  text-transform: uppercase;
+}
+
+.mobile-menu .mobile-menu-heading a {
+  color: inherit;
+}
+
+/* A header item with sub-items and no link of its own opens its panel from a button that looks like the links. */
+button.nav-button {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+  min-height: 0;
+}
+
+.mega h4 a {
+  color: inherit;
+}
+
+/* Admin → Blog posts: a post's body (src/lib/blog-content.ts) on its page, and in the editor and its preview.
+   Paragraphs keep the look posts had before: 17px on 32px lines, muted, 20px apart. */
+.blog-content {
+  color: var(--cullen-muted);
+  font-size: 17px;
+  line-height: 2rem;
+  overflow-wrap: anywhere;
+}
+
+.blog-content > * + * {
+  margin-top: 1.25rem;
+}
+
+.blog-content p {
+  margin: 0;
+}
+
+.blog-content h2,
+.blog-content h3,
+.blog-content h4 {
+  color: var(--cullen-charcoal);
+  font-family: var(--display);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.2;
+  margin-bottom: 0;
+}
+
+.blog-content h2 {
+  font-size: clamp(28px, 3.2vw, 36px);
+  margin-top: 2.5rem;
+}
+
+.blog-content h3 {
+  font-size: clamp(23px, 2.6vw, 28px);
+  margin-top: 2rem;
+}
+
+.blog-content h4 {
+  font-size: 20px;
+  margin-top: 1.75rem;
+}
+
+.blog-content > :first-child {
+  margin-top: 0;
+}
+
+.blog-content strong {
+  color: var(--cullen-charcoal);
+  font-weight: 600;
+}
+
+.blog-content a {
+  color: var(--cullen-forest);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.blog-content ul,
+.blog-content ol {
+  margin-bottom: 0;
+  padding-left: 1.4em;
+}
+
+.blog-content ul {
+  list-style: disc;
+}
+
+.blog-content ol {
+  list-style: decimal;
+}
+
+.blog-content li + li {
+  margin-top: .35rem;
+}
+
+.blog-content blockquote {
+  border-left: 2px solid var(--cullen-gold);
+  color: var(--cullen-charcoal);
+  font-family: var(--display);
+  font-size: 22px;
+  line-height: 1.5;
+  margin-inline: 0;
+  padding-left: 1.25rem;
+}
+
+.blog-content img {
+  border-radius: 6px;
+  display: block;
+  height: auto;
+  margin-block: .5rem;
+  max-width: 100%;
+}
+
+.blog-content .blog-video {
+  aspect-ratio: 16 / 9;
+}
+
+.blog-content .blog-video iframe {
+  border: 0;
+  border-radius: 6px;
+  height: 100%;
+  width: 100%;
+}
+
+.blog-content .blog-table {
+  overflow-x: auto;
+}
+
+.blog-content table {
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.5;
+  min-width: 100%;
+}
+
+.blog-content th,
+.blog-content td {
+  border: 1px solid var(--cullen-border);
+  padding: .6rem .8rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.blog-content th {
+  background: var(--cullen-oatmeal);
+  color: var(--cullen-charcoal);
+  font-weight: 600;
+}
+
+/* In the editor a video is a box that can't be typed into. */
+.blog-content .blog-editor-video {
+  align-items: center;
+  background: #f7f7f7;
+  border: 1px dashed #b5b5b5;
+  border-radius: 8px;
+  color: #616161;
+  display: flex;
+  font-size: 14px;
+  justify-content: center;
+  min-height: 120px;
+  user-select: none;
+}
+
+.blog-byline {
+  color: var(--cullen-muted);
+  font-size: 14px;
+  letter-spacing: .04em;
+  margin-top: 12px;
+}
+
+.blog-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+}
+
+.blog-tags li {
+  border: 1px solid var(--cullen-border);
+  border-radius: 999px;
+  color: var(--cullen-muted);
+  font-size: 12px;
+  letter-spacing: .06em;
+  padding: 4px 12px;
+  text-transform: uppercase;
+}
+
 .mobile-menu-contact {
   display: grid;
   margin-top: 14px;
@@ -3238,7 +3450,8 @@ button.video-play-badge:hover {
 .footer-grid {
   display: grid;
   gap: 32px;
-  grid-template-columns: 1.5fr repeat(4, minmax(0, 1fr));
+  /* --footer-columns: how many columns the footer menu has (Admin → Menus); 4 before menus could be edited. */
+  grid-template-columns: 1.5fr repeat(var(--footer-columns, 4), minmax(0, 1fr));
 }
 
 @media (max-width: 1023px) {

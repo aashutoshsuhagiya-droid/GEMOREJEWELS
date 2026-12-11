@@ -1,40 +1,12 @@
-import Link from "next/link";
+import type { CSSProperties } from "react";
+import type { StorefrontMenuItem } from "@/lib/menus";
+import { MenuLink } from "@/components/layout/menu-link";
 import { CurrencyRatesIndicator, CurrencyRegionLabel } from "@/components/commerce/currency-store";
 import { FooterNewsletter } from "@/components/layout/footer-newsletter";
 
-const groups = [
-  { title: "Shop", links: [
-      { label: "Engagement rings", href: "/collections/engagement" },
-      { label: "Wedding rings", href: "/collections/wedding" },
-      { label: "Fine jewellery", href: "/collections/fine-jewellery" },
-      { label: "Ring styles", href: "/ring-styles" },
-      { label: "Ready-to-ship", href: "/collections/ready-to-ship" },
-    ]
-  },
-  { title: "About us", links: [
-      { label: "Our story", href: "/about" },
-      { label: "Diamond origins", href: "/about#origins" },
-      { label: "Our ateliers", href: "/about#ateliers" },
-      { label: "Journal", href: "/blog" },
-    ]
-  },
-  { title: "Client care", links: [
-      { label: "Shipping Policy", href: "/shipping-policy" },
-      { label: "Returns & exchanges", href: "/return-exchange-policy" },
-      { label: "Ring sizing", href: "/ring-sizing" },
-      { label: "FAQs", href: "/faq" },
-    ]
-  },
-  { title: "Policies", links: [
-      { label: "Payment Policy", href: "/payment-policy" },
-      { label: "Privacy Policy", href: "/privacy-policy" },
-      { label: "Terms of Service", href: "/terms-of-service" },
-      { label: "Contact us", href: "/contact" },
-    ]
-  },
-];
-
-export function Footer() {
+// The link columns come from the menu shown in the footer (Admin → Menus, src/lib/menus.ts): each top-level item is a
+// column heading and its sub-items are the column's links. The root layout resolves the menu on the server.
+export function Footer({ menu = [] }: { menu?: StorefrontMenuItem[] }) {
   return (
     <footer className="footer">
       <div className="shell">
@@ -42,7 +14,7 @@ export function Footer() {
           <h3>Join the Club</h3>
           <FooterNewsletter />
         </div>
-        <div className="footer-grid">
+        <div className="footer-grid" style={{ "--footer-columns": Math.max(1, menu.length) } as CSSProperties}>
           <div>
             <div className="logo">
               <span className="logo-main">GEMOIRE</span>
@@ -56,12 +28,12 @@ export function Footer() {
               })}
             </div>
           </div>
-          {groups.map((group) => (
-            <div key={group.title}>
-              <h4>{group.title}</h4>
+          {menu.map((group) => (
+            <div key={group.id}>
+              <h4>{group.url ? <MenuLink href={group.url}>{group.title}</MenuLink> : group.title}</h4>
               <div className="footer-links">
-                {group.links.map((link) => (
-                  <Link key={link.label} href={link.href}>{link.label}</Link>
+                {group.children.map((link) => (
+                  <MenuLink key={link.id} href={link.url}>{link.title}</MenuLink>
                 ))}
               </div>
             </div>

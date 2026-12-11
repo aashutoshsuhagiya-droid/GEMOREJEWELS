@@ -82,10 +82,13 @@ async function prepare(file: File, target: ImageTarget) {
   }
 }
 
-// Resizes the file for a spot of the given size, stores it and answers with its address on the site.
-export async function uploadImage(file: File, target: ImageTarget): Promise<UploadedImage> {
+// Resizes the file for a spot of the given size, stores it and answers with its address on the site. The file's own
+// name goes along (Admin → Files shows it). With library, it is stored as a file of Admin → Files, in that folder.
+export async function uploadImage(file: File, target: ImageTarget, library?: { folderId: string | null }): Promise<UploadedImage> {
   const prepared = await prepare(file, target);
-  const response = await fetch("/api/admin/media", { method: "POST", credentials: "same-origin", headers: { "Content-Type": prepared.blob.type || "application/octet-stream" }, body: prepared.blob });
+  const headers: Record<string, string> = { "Content-Type": prepared.blob.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name.slice(0, 200)) };
+  if (library?.folderId) headers["X-Folder-Id"] = encodeURIComponent(library.folderId);
+  const response = await fetch(library ? "/api/admin/files" : "/api/admin/media", { method: "POST", credentials: "same-origin", headers, body: prepared.blob });
   const result = await response.json().catch(() => ({})) as Partial<UploadedImage> & { error?: string };
   if (!response.ok || typeof result.src !== "string") throw new Error(result.error || "The image could not be uploaded.");
   return { src: result.src, width: result.width ?? prepared.width, height: result.height ?? prepared.height, size: result.size ?? prepared.blob.size, originalWidth: prepared.original.width, originalHeight: prepared.original.height };

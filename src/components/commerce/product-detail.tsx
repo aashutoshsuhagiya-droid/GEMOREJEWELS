@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useMemo, useRef, useState } from "react";
+import { Fragment, useId, useMemo, useRef, useState } from "react";
 import type { Metal, Product, StorefrontProductImage } from "@/data/products";
 import { ENGRAVING_MAX_LENGTH, engravingError, normalizeEngraving } from "@/lib/engraving";
 import { RING_SIZES, type RingSize } from "@/lib/ring-sizes";
@@ -28,7 +28,9 @@ function RichProductCopy({ value }: { value: string }) {
   return <div className="product-rich-copy" dangerouslySetInnerHTML={{ __html: sanitizeLimitedRichText(value) }}/>
 }
 
-export function ProductDetail({ product, initialMetal }: { product: Product; initialMetal?: Metal }) {
+// detailRows: the product's entries of Admin → Metaobjects shown on product pages (src/lib/metaobjects.ts), listed
+// under the specifications after the metal.
+export function ProductDetail({ product, initialMetal, detailRows = [] }: { product: Product; initialMetal?: Metal; detailRows?: Array<{ label: string; values: string[] }> }) {
   const { addItem, items, setOpen } = useCart();
   const router = useRouter();
   const { formatMoney } = useCurrency();
@@ -131,7 +133,7 @@ export function ProductDetail({ product, initialMetal }: { product: Product; ini
         <div className="pdp-buttons"><button type="button" className="button pdp-add" disabled={soldOut} onClick={addToBag}>{soldOut ? "Sold out" : "Add to cart"}</button>{soldOut && otherMetalAvailable ? <p className="pdp-sold-out-note" role="status">Sold out in {metal}. Choose another metal.</p> : null}<button type="button" className={`pdp-wishlist ${saved ? "saved" : ""}`} aria-pressed={saved} onClick={() => setSaved((value) => !value)}><svg viewBox="0 0 24 24" width="20" height="20" focusable="false" aria-hidden="true"><path d="M12 20.4s-7.6-4.7-7.6-10.3a4.4 4.4 0 0 1 7.6-3 4.4 4.4 0 0 1 7.6 3c0 5.6-7.6 10.3-7.6 10.3Z"/></svg>{saved ? "Added to Wishlist" : "Add to Wishlist"}</button>{soldOut ? null : <button type="button" className="pdp-shop" aria-label="Buy with Shop" onClick={buyNow}><span>Buy with</span><ShopWordmark/></button>}</div><ShareProduct slug={product.slug} name={product.name} image={gallery[0]?.src}/>        <div className="delivery-estimator"><strong>Delivery estimator</strong><input className="postcode" value={postcode} onChange={event => setPostcode(event.target.value)} placeholder="Enter postcode"/><p>{postcode ? "Express: arrives Jan 12 · Standard: Jan 25" : "Enter a postcode for estimated delivery"}</p></div>
         <div className="detail-accordions">
           <details open><summary>Product Description</summary><RichProductCopy value={product.description}/></details>
-          <details><summary>Product Specifications</summary><div className="details-table"><span>Setting</span><b>{product.setting}</b><span>Diamond</span><b>{carat} {product.shape}</b><span>Clarity / colour</span><b>{product.clarity} / {product.color || "E"}</b><span>Metal</span><b>{metal}</b></div></details>
+          <details><summary>Product Specifications</summary><div className="details-table"><span>Setting</span><b>{product.setting}</b><span>Diamond</span><b>{carat} {product.shape}</b><span>Clarity / colour</span><b>{product.clarity} / {product.color || "E"}</b><span>Metal</span><b>{metal}</b>{detailRows.map(row => <Fragment key={row.label}><span>{row.label}</span><b>{row.values.join(", ")}</b></Fragment>)}</div></details>
           {product.details?.trim() ? <details><summary>Care & provenance</summary><RichProductCopy value={product.details}/></details> : null}
           <details><summary>Certification</summary><p>IGI certificate no. {product.igeCertNo || "pending"} is included with your order. Download becomes available after purchase.</p></details>
           <details><summary>Shipping & Returns</summary><p>Insured delivery is complimentary. You have ten days from arrival to begin a return on unworn ready-to-ship pieces.</p></details>

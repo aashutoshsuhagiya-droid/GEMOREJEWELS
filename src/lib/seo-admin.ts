@@ -45,7 +45,7 @@ export function seoChecklist(): SeoAudit {
 
   for (const post of adminRepository.list("blog")) {
     inputs.push({
-      kind: "blog", id: post.id, name: post.title, path: `/blog/${post.slug}`, editHref: `/admin/blog?edit=${encodeURIComponent(post.id)}`,
+      kind: "blog", id: post.id, name: post.title, path: `/blog/${post.slug}`, editHref: `/admin/blog/${encodeURIComponent(post.id)}`,
       title: post.seoTitle?.trim() || post.title,
       // Without its own meta description a story shows its excerpt, which is written for exactly this.
       description: post.seoDescription?.trim() || post.excerpt.trim(),

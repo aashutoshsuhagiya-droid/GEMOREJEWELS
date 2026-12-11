@@ -17,6 +17,8 @@ export type AdminProduct = {
   id: string; slug: string; name: string; collectionIds: string[]; metal: string[]; shape: string; setting: string;
   carat: string; clarity: string; color: string; priceAud: number; priceUsd: number; cost: number; sku: string;
   stock: number; igeCertNo: string; images: ProductImage[]; hoverImage?: string; badges: string[]; description: string;
+  // metaobjects: the entries of Admin → Metaobjects the product has, by definition id (src/lib/metaobjects.ts).
+  metaobjects?: Record<string, string[]>;
   details?: string; seoTitle?: string; seoDescription?: string; ogImage?: string; jsonLdEnabled?: boolean;
   readyToShip: boolean; featured: boolean; status: RecordStatus; createdAt: string; rating: number; reviewCount: number; baseCurrency?: "USD";
   // Diamond size dropdown on the product page (src/lib/diamond-sizes.ts). Absent on older records, which means off.
@@ -73,9 +75,10 @@ export type RedirectRule = { id: string; from: string; to: string; type: 301 | 3
 export type SeoAnalytics = { id: "analytics"; topTerms: Array<{ term: string; clicks: number; ctr: number; position: number; trend: "up" | "down" }>; landingPages: Array<{ page: string; clicks: number; impressions: number }>; vitals: { LCP: number; CLS: number; INP: number }; orphanedPages: number; notFoundClicks: number };
 export type Faq = { id: string; question: string; answer: string; position: number; published: boolean };
 export type Review = { id: string; productId: string; customerName: string; city: string; rating: number; quote: string; status: "published" | "hidden"; reply?: string; createdAt: string; platform?: "Google" | "Trustpilot" | "Jagga" | "Facebook"; externalUrl?: string; productImage?: string };
-export type BlogPost = { id: string; title: string; slug: string; cover: string; body: string; category: string; publishDate: string; excerpt: string; status: "draft" | "published";
-  // The story's search listing and the alt text of its cover. Absent or "": the title, the excerpt, no alt text.
-  seoTitle?: string; seoDescription?: string; coverAlt?: string };
+// body: HTML in the set of src/lib/blog-content.ts (older posts: paragraphs and four tags, read the same way).
+// category is the post's blog (Shopify's "Blog"). publishDate is when it shows: a draft never, a published post
+// from that time. The optional fields came with Admin → Blog posts in Shopify's layout.
+export type BlogPost = { id: string; title: string; slug: string; cover: string; body: string; category: string; publishDate: string; excerpt: string; status: "draft" | "published"; coverAlt?: string; author?: string; tags?: string[]; seoTitle?: string; seoDescription?: string; createdAt?: string; editedAt?: string };
 export type Booking = { id: string; name: string; email: string; city: string; date: string; preferredTime: string; status: "New" | "Confirmed" | "No-show" };
 export type CraftStage = { id: string; orderId: string; stage: 0 | 1 | 2 | 3; dates: string[]; expectedDates: string[]; blocked?: boolean; note?: string };
 export type QuizQuestion = { id: string; question: string; answers: string[]; position: number };

@@ -10,6 +10,11 @@ import { RING_SIZES, RING_SIZE_CHART, isRingSize, ringSizeText } from "../src/li
 import { TYPEAHEAD_RESET_MS, typeaheadMatch } from "../src/lib/option-select.ts";
 import { ENGRAVING_MAX_LENGTH, engravingError, engravingText, normalizeEngraving } from "../src/lib/engraving.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
+import { MENU_LIMITS, appendItem, checkMenu, countItems, defaultMenus, describeLink, findItem, handleFromName, indentItem, itemHeight, itemMoves, megaColumns, menuPlaces, menuSummary, moveItem, moveItemTo, outdentItem, placeMenu, removeItem, resolveMenuItems, tidyLink, updateItem, walkItems } from "../src/lib/menus.ts";
+import { BLOG_COLORS, blogHtmlToEditorHtml, blogHtmlToText, legacyBodyToHtml, parseVideoUrl, renderBlogHtml, sanitizeBlogHtml, storedBodyToHtml, textExcerpt } from "../src/lib/blog-content.ts";
+import { BLOG_LIMITS, DEFAULT_BLOG, blogNames, blogVisibility, checkBlogPost, isPostLive, postListingDescription, postListingTitle } from "../src/lib/blog-posts.ts";
+import { FILES_PER_PAGE, FILE_LIMITS, checkFileChange, cleanFileName, displayFileName, extensionFor, filterFiles, folderNameError, formatFileSize, pageOfFiles, referenceSummary, sortFiles } from "../src/lib/files.ts";
+import { META_LIMITS, blankDefinitionFields, checkDefinition, checkEntry, cleanProductMetaobjects, defaultMetaobjects, detailConditionOptions, detailConditionValue, entryLabel, metaobjectStats, parseDetailCondition, productDetailRows, typeFromName } from "../src/lib/metaobjects.ts";
 import { collectionContent } from "../src/data/collection-content.ts";
 import { builtInCollections, builtInSlugs, isBuiltInSlug, selectBuiltInProducts } from "../src/data/built-in-collections.ts";
 import { COLLECTION_LIMITS, applyManualMembers, collectionHandleError, collectionKind, handPickedIds, handleFromTitle, hasHandPicked, matchesRule, readCollectionInput, readSeoInput, reconcileMembership, ruleError, ruleFields } from "../src/lib/collection-rules.ts";
@@ -599,7 +604,8 @@ test("image uploads need an admin session, are stored by content and are served 
   const productEditor = read("src/components/admin/connected-product-editor.tsx");
   assert.doesNotMatch(productEditor, /readAsDataURL|FileReader/, "a product photo is uploaded, not stored inside the product as a data: URL");
   assert.match(productEditor, /uploadImage\(file, PRODUCT_IMAGE_SIZE\)/);
-  assert.match(read("src/components/admin/repository-marketing-content.tsx"), /uploadImage\(file, BLOG_COVER_SIZE\)/);
+  // Since Admin → Blog posts was laid out like Shopify's, the cover is uploaded from the post's own page.
+  assert.match(read("src/components/admin/blog/blog-post-editor.tsx"), /uploadImage\(file, BLOG_COVER_SIZE\)/);
 
   assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Site images", href: "\/admin\/site-images", icon: "image" \}/);
   assert.equal(existsSync(resolve(root, "src/app/admin/site-images/page.tsx")), true);
@@ -1418,7 +1424,7 @@ test("the welcome offer code reaches a visitor only in answer to an email, and t
   const newsletter = read("src/components/admin/repository-marketing-content.tsx");
 
   // The popup is inside CartProvider, and is handed the words and the size of the offer only.
-  assert.match(layout, /<CartProvider>.*<Footer \/><WelcomeOffer config=\{welcomeOffer\} picture=\{welcomePicture\}\/><\/CartProvider>/);
+  assert.match(layout, /<CartProvider>.*<Footer menu=\{footerMenu\}\/><WelcomeOffer config=\{welcomeOffer\} picture=\{welcomePicture\}\/><\/CartProvider>/);
   assert.match(layout, /const welcomeOffer = welcome\.live && welcome\.discount \? welcomeOfferConfig\(welcome\.settings, welcome\.discount\) : null;/, "nothing is passed while the offer is not live");
   assert.doesNotMatch(layout, /discount\.code|discountId/, "the code and the discount's id never reach the page's HTML");
 
@@ -1641,9 +1647,9 @@ test("collection descriptions and FAQs are plain text, belong to a real collecti
 });
 
 // ── Collections: conditions, built-in pages, membership and the server rules ──
-test("an automatic collection reads eight product fields, and a rule that cannot be read is refused", () => {
+test("an automatic collection reads nine product fields, and a rule that cannot be read is refused", () => {
   // An older record: metal names from before 10K and 14K, a shape and a setting typed with stray spaces and capitals.
-  const ring = { jewelryType: "ring", shape: "radiant ", setting: " Halo", metal: ["18ct Yellow Gold", "18ct White Gold"], priceUsd: 2500, readyToShip: true, badges: ["Bestseller"], name: "Kavya Radiant Bloom" };
+  const ring = { jewelryType: "ring", shape: "radiant ", setting: " Halo", metal: ["18ct Yellow Gold", "18ct White Gold"], priceUsd: 2500, readyToShip: true, badges: ["Bestseller"], name: "Kavya Radiant Bloom", metaobjects: { "meta-ring-design": ["meta-ring-design-halo"] } };
   const cases = [
     ["jewelryType", "is", "ring", true], ["jewelryType", "is", "earring", false], ["jewelryType", "is-not", "ring", false], ["jewelryType", "is-not", "earring", true],
     ["shape", "is", "Radiant", true], ["shape", "is", "Oval", false], ["shape", "is-not", "Radiant", false], ["shape", "is-not", "Oval", true],
@@ -1653,6 +1659,8 @@ test("an automatic collection reads eight product fields, and a rule that cannot
     ["readyToShip", "is", "yes", true], ["readyToShip", "is", "no", false],
     ["badge", "includes", "Bestseller", true], ["badge", "includes", "Sale", false], ["badge", "does-not-include", "Sale", true], ["badge", "does-not-include", "Bestseller", false],
     ["title", "contains", "radiant", true], ["title", "contains", " BLOOM ", true], ["title", "contains", "trilogy", false], ["title", "does-not-contain", "trilogy", true], ["title", "does-not-contain", "Kavya", false],
+    // Admin → Metaobjects: an entry the product has, by its list's and its own id.
+    ["metaobject", "is", "meta-ring-design:meta-ring-design-halo", true], ["metaobject", "is", "meta-ring-design:meta-ring-design-pave", false], ["metaobject", "is-not", "meta-ring-design:meta-ring-design-halo", false], ["metaobject", "is-not", "meta-ring-design:meta-ring-design-pave", true],
   ];
   for (const [field, relation, value, expected] of cases) {
     const rule = { match: "all", conditions: [{ field, relation, value }] };
@@ -1660,7 +1668,7 @@ test("an automatic collection reads eight product fields, and a rule that cannot
     assert.equal(matchesRule(ring, rule), expected, `${field} ${relation} "${value}"`);
   }
   // Every field is tried with every relation it offers.
-  assert.deepEqual(ruleFields.map(field => field.label), ["Product type", "Diamond shape", "Setting", "Metal", "Price (USD)", "Ready to ship", "Badge", "Title"]);
+  assert.deepEqual(ruleFields.map(field => field.label), ["Product type", "Diamond shape", "Setting", "Metal", "Price (USD)", "Ready to ship", "Badge", "Title", "Product detail"]);
   for (const field of ruleFields) for (const relation of field.relations) assert.ok(cases.some(([id, tried]) => id === field.id && tried === relation.id), `${field.label} ${relation.label} is not tried`);
   assert.deepEqual(ruleFields.find(field => field.id === "shape").options.map(option => option.value), [...diamondShapes]);
   assert.deepEqual(ruleFields.find(field => field.id === "metal").options.map(option => option.value), metalOptions.map(option => option.name));
@@ -2654,7 +2662,8 @@ test("the two lists get their rows from the server, and a bulk status change onl
   assert.match(server, /if \(!row\.offered\) continue;/, "Inventory counts the metals the product offers");
   assert.match(read("src/app/admin/products/page.tsx"), /<ProductsListScreen data=\{productListData\(\)\} initialQuery=\{readProductQuery\(params\)\} initialDays=\{readStatsPeriod\(params\.days\)\}\/>/);
   assert.match(read("src/app/admin/collections/page.tsx"), /<CollectionsListScreen rows=\{collectionListRows\(\)\} initialQuery=\{readCollectionQuery\(await searchParams\)\}\/>/);
-  assert.match(read("src/lib/collection-admin.ts"), /conditions: kind === "built-in" \? builtInCollection\(collection\.slug\)\?\.products \?\? "" : kind === "automatic" \? conditionsText\(collection\.rule\) : "",/);
+  // Since Admin → Metaobjects, a "Product detail" condition is written with its entry's name (labels).
+  assert.match(read("src/lib/collection-admin.ts"), /conditions: kind === "built-in" \? builtInCollection\(collection\.slug\)\?\.products \?\? "" : kind === "automatic" \? conditionsText\(collection\.rule, labels\) : "",/);
   const list = read("src/components/admin/products/products-list.tsx");
   assert.match(list, /\[csvSafeText\(row\.name\), csvSafeText\(row\.sku\), statusLabel\[row\.status\], categoryLabel\(row\.jewelryType\), row\.priceUsd, Math\.max\(0, row\.available\), row\.metals, csvSafeText\(row\.collections\.join\(", "\)\)/, "typed text cannot run as a formula, numbers stay numbers");
   assert.match(list, /fetch\("\/api\/admin\/product-status"/);
@@ -3046,4 +3055,508 @@ test("the ring size reaches the bag, the discount quote and the order", () => {
   assert.match(repository, /type StorefrontLineInput = \{ key\?: string; slug: string; quantity: number; usdPrice\?: number; metal\?: string; carat\?: string; ringSize\?: string; engraving\?: string \};/);
   assert.doesNotMatch(repository, /item\.setting/, "checkout no longer takes a setting from the browser");
   assert.match(repository, /if \(product\.jewelryType !== "ring"\) return undefined;\s*if \(!isRingSize\(item\.ringSize\)\) throw new Error/, "checkout must refuse a ring without a valid size");
+});
+
+// ── Admin → Menus (src/lib/menus.ts) ──
+
+const menuContext = (extra = {}) => ({ id: "menu-x", now: "2026-12-10T10:00:00.000Z", takenHandles: new Set(["footer"]), ...extra });
+const menuItem = (id, title, url, children = [], extra = {}) => ({ id, title, url, children, ...extra });
+
+test("menus: a save is checked field by field, and what passes is stored tidy", () => {
+  const ok = checkMenu({ title: "  Holiday   menu ", items: [menuItem("a", " Sale ", "/collections/sale")] }, menuContext());
+  assert.equal(ok.errors, undefined);
+  assert.equal(ok.menu.title, "Holiday menu", "the name is one line, trimmed");
+  assert.equal(ok.menu.handle, "holiday-menu", "an empty handle is made from the name");
+  assert.equal(ok.menu.items[0].title, "Sale");
+  assert.equal(ok.menu.createdAt, "2026-12-10T10:00:00.000Z");
+  assert.equal(ok.menu.editedAt, "2026-12-10T10:00:00.000Z");
+  const stored = { ...ok.menu, createdAt: "2026-01-01T00:00:00.000Z" };
+  assert.equal(checkMenu({ title: "Holiday menu", items: [] }, menuContext({ stored, now: "2026-12-11T00:00:00.000Z" })).menu.createdAt, "2026-01-01T00:00:00.000Z", "createdAt comes from the stored menu");
+
+  assert.equal(checkMenu({ title: "", items: [] }, menuContext()).errors.title, "Enter a name for the menu.");
+  assert.equal(checkMenu({ title: "x".repeat(MENU_LIMITS.name), items: [] }, menuContext()).errors, undefined, "a name at the limit");
+  assert.match(checkMenu({ title: "x".repeat(MENU_LIMITS.name + 1), items: [] }, menuContext()).errors.title, /up to 60 characters/);
+  assert.match(checkMenu({ title: "Footer", items: [] }, menuContext()).errors.handle, /already has the handle "footer"/, "handles are unique");
+  assert.match(checkMenu({ title: "A", handle: "Bad Handle", items: [] }, menuContext()).errors.handle, /lowercase letters/);
+  assert.match(checkMenu({ title: "A", handle: "a--b", items: [] }, menuContext()).errors.handle, /single hyphens/);
+  assert.equal(checkMenu({ title: "A", handle: "MAIN-menu", items: [] }, menuContext()).menu.handle, "main-menu", "a typed handle is read in lower case");
+  assert.equal(handleFromName("Crème Brûlée — Menu!"), "creme-brulee-menu");
+
+  const label = (title) => checkMenu({ title: "A", items: [menuItem("i", title, "/")] }, menuContext()).errors?.["item.i.title"];
+  assert.equal(label(""), "Enter a label.");
+  assert.equal(label("x".repeat(MENU_LIMITS.label)), undefined);
+  assert.match(label("x".repeat(MENU_LIMITS.label + 1)), /up to 80 characters/);
+
+  const link = (url, children = []) => checkMenu({ title: "A", items: [menuItem("i", "Item", url, children)] }, menuContext()).errors?.["item.i.url"];
+  for (const good of ["/", "/collections/sale?filter=Platinum", "/about#origins", "#top", "https://www.instagram.com/gemoire", "http://example.com/x", "mailto:hello@gemoire.com", "tel:+918849760876"]) assert.equal(link(good), undefined, good);
+  for (const [bad, why] of [["javascript:alert(1)", /starts with \//], ["ftp://example.com", /starts with \//], ["//evil.example", /single \//], ["/a\\b", /single \//], ["/a b", /spaces/], ["https://localhost", /full web address/], ["#", /heading/], ["mailto:nobody", /starts with \//], ["/" + "x".repeat(MENU_LIMITS.url), /500 characters/]]) assert.match(link(bad), why, bad);
+  assert.match(link(""), /Add a link, or add sub-items/, "an item with no link and nothing under it goes nowhere");
+  assert.equal(link("", [menuItem("c", "Child", "/faq")]), undefined, "an item with sub-items may be a heading without a link");
+  const auto = checkMenu({ title: "A", items: [menuItem("h", "Panel", "", [menuItem("c", "Collections", "", [menuItem("x", "Dropped", "/")], { auto: "header-collections" })])] }, menuContext());
+  assert.equal(auto.errors, undefined, "an automatic item needs no link");
+  assert.deepEqual(auto.menu.items[0].children[0].children, [], "an automatic item keeps no sub-items of its own");
+  assert.equal(checkMenu({ title: "A", items: [menuItem("c", "Collections", "", [], { auto: "something-else" })] }, menuContext()).errors["item.c.url"].startsWith("Add a link"), true, "an unknown automatic kind is no automatic item");
+
+  const deep = (levels) => { let node = menuItem(`l${levels}`, "Leaf", "/"); for (let level = levels - 1; level >= 1; level -= 1) node = menuItem(`l${level}`, "Level", "", [node]); return [node]; };
+  assert.equal(checkMenu({ title: "A", items: deep(MENU_LIMITS.depth) }, menuContext()).errors, undefined, "three levels");
+  assert.match(checkMenu({ title: "A", items: deep(MENU_LIMITS.depth + 1) }, menuContext()).errors.items, /3 levels deep at most/);
+  const many = (count) => Array.from({ length: count }, (_, index) => menuItem(`n${index}`, `Item ${index}`, "/"));
+  assert.equal(checkMenu({ title: "A", items: many(MENU_LIMITS.items) }, menuContext()).errors, undefined, "200 items");
+  assert.match(checkMenu({ title: "A", items: many(MENU_LIMITS.items + 1) }, menuContext()).errors.items, /up to 200 items. This one has 201/);
+
+  const ids = checkMenu({ title: "A", items: [menuItem("same", "One", "/"), menuItem("same", "Two", "/"), menuItem("bad id!", "Three", "/")] }, menuContext()).menu.items.map(item => item.id);
+  assert.equal(ids[0], "same");
+  assert.equal(new Set(ids).size, 3, "a repeated or malformed item id is replaced");
+  assert.match(ids[2], /^item-[a-z0-9]+$/);
+});
+
+test("menus: items move up, down, into the item above and out a level, never past three levels", () => {
+  const tree = [menuItem("a", "A", "/a"), menuItem("b", "B", "", [menuItem("b1", "B1", "/b1", [menuItem("b1x", "B1x", "/x")]), menuItem("b2", "B2", "/b2")]), menuItem("c", "C", "/c"), menuItem("auto", "Collections", "", [], { auto: "header-collections" }), menuItem("d", "D", "/d")];
+  const titles = (items) => items.map(item => item.id + (item.children.length ? `(${titles(item.children)})` : "")).join(",");
+  assert.equal(titles(moveItem(tree, "c", -1)), "a,c,b(b1(b1x),b2),auto,d");
+  assert.equal(titles(moveItem(tree, "b2", -1)), "a,b(b2,b1(b1x)),c,auto,d", "moves stay among siblings");
+  assert.equal(titles(moveItem(tree, "a", -1)), titles(tree), "the first item can't move up");
+  assert.equal(titles(moveItemTo(tree, "a", 99)), "b(b1(b1x),b2),c,auto,d,a", "a drag past the end is the last place");
+  assert.equal(titles(indentItem(tree, "c")), "a,b(b1(b1x),b2,c),auto,d", "into the item above, as its last sub-item");
+  assert.equal(titles(indentItem(tree, "b2")), "a,b(b1(b1x,b2)),c,auto,d");
+  assert.equal(titles(indentItem(tree, "b")), titles(tree), "B and its two levels below can't go a level deeper");
+  assert.equal(itemMoves(tree, "b").into, null);
+  assert.equal(itemMoves(tree, "d").into, null, "nothing moves into an automatic item");
+  assert.equal(titles(outdentItem(tree, "b1")), "a,b(b2),b1(b1x),c,auto,d", "out of its parent, right after it");
+  assert.equal(titles(outdentItem(tree, "a")), titles(tree), "a top-level item has no level to move out to");
+  assert.deepEqual(itemMoves(tree, "b1"), { up: false, down: true, into: null, out: true });
+  assert.equal(titles(removeItem(tree, "b1")), "a,b(b2),c,auto,d", "deleting an item deletes its sub-items");
+  assert.equal(titles(appendItem(tree, "b2", menuItem("new", "New", "/n"))), "a,b(b1(b1x),b2(new)),c,auto,d");
+  assert.equal(updateItem(tree, "b1x", { title: "Changed" })[1].children[0].children[0].title, "Changed");
+  assert.equal(countItems(tree), 8);
+  assert.equal(itemHeight(tree[1]), 3);
+  assert.equal(findItem(tree, "b1x").depth, 3);
+  assert.equal(findItem(tree, "b1x").parent.id, "b1");
+});
+
+test("menus: the storefront draws the placed menus, and a new database starts with the links it showed before", () => {
+  const lists = { "header-collections": [{ title: "Aaria", url: "/collections/aaria" }, { title: "Mira", url: "/collections/mira" }] };
+  const resolved = resolveMenuItems([
+    menuItem("top", "Rings", "/collections/engagement", [menuItem("auto", "Collections", "", [], { auto: "header-collections" }), menuItem("empty", "Heading", "", [menuItem("emptyauto", "Nothing", "", [], { auto: "header-collections" })])]),
+  ], lists);
+  assert.deepEqual(resolved[0].children[0].children.map(item => [item.id, item.title, item.url]), [["auto-0", "Aaria", "/collections/aaria"], ["auto-1", "Mira", "/collections/mira"]], "an automatic item becomes its list");
+  assert.equal(resolveMenuItems([menuItem("h", "Collections", "", [], { auto: "header-collections" })], { "header-collections": [] }).length, 0, "an empty automatic list without a link is left out");
+  assert.equal(resolveMenuItems([menuItem("h", "Heading", "", [menuItem("a", "Collections", "", [], { auto: "header-collections" })])], { "header-collections": [] }).length, 0, "and so is a heading left with nothing under it");
+
+  const columns = megaColumns({ id: "p", title: "Panel", url: "", children: [
+    { id: "l1", title: "Loose one", url: "/1", children: [] },
+    { id: "c1", title: "Column", url: "/col", children: [{ id: "x", title: "X", url: "/x", children: [] }] },
+    { id: "l2", title: "Loose two", url: "/2", children: [] },
+  ] });
+  assert.deepEqual(columns.map(column => [column.title, column.links.map(link => link.title)]), [["", ["Loose one", "Loose two"]], ["Column", ["X"]]], "sub-items without sub-items share one column, placed where the first is");
+
+  const { menus, placement } = defaultMenus("2026-12-10T00:00:00.000Z");
+  assert.deepEqual(placement, { header: "menu-main", footer: "menu-footer" });
+  const [main, footer] = menus;
+  assert.deepEqual(main.items.map(item => [item.title, item.url]), [["Sale", "/collections/sale"], ["Ready-to-Ship", "/collections/ready-to-ship"], ["Engagement Rings", "/collections/engagement"], ["Wedding Rings", "/collections/wedding"], ["Jewelry", "/collections/fine-jewelry"], ["Ring Styles", "/ring-styles"], ["Loose Stones", "/collections/loose-stones"], ["Gifts", "/collections/gifts"]], "the header's eight links, in their order");
+  for (const title of ["Engagement Rings", "Wedding Rings", "Jewelry"]) {
+    const panel = main.items.find(item => item.title === title);
+    assert.deepEqual(panel.children.map(child => child.title), ["Shop by metal", "Collections", "Guidance"], `${title} opens the mega menu it opened before`);
+    assert.equal(panel.children[1].auto, "header-collections");
+    assert.deepEqual(panel.children[2].children.map(link => [link.title, link.url]), [["Diamond education", "/faq"], ["Our craft promise", "/faq"], ["Book an appointment", "/showroom"], ["Find your setting", "/"]]);
+  }
+  assert.deepEqual(footer.items.map(group => [group.title, group.children.length]), [["Shop", 5], ["About us", 4], ["Client care", 4], ["Policies", 4]]);
+  assert.equal(footer.items[0].children.find(link => link.title === "Fine jewellery").url, "/collections/fine-jewelry", "the footer's broken Fine jewellery link goes to the real page");
+  for (const menu of menus) assert.equal(checkMenu(menu, menuContext({ takenHandles: new Set() })).errors, undefined, `${menu.title} passes its own check`);
+  const allIds = [...walkItems([...main.items, ...footer.items])].map(entry => entry.item.id);
+  assert.equal(new Set(allIds).size, allIds.length, "every seeded item has its own id");
+
+  assert.match(placeMenu(placement, "menu-main", "none").error, /header always shows a menu/, "a menu can't leave its place empty");
+  assert.match(placeMenu(placement, "menu-main", "footer").error, /header always shows a menu/);
+  assert.deepEqual(placeMenu(placement, "menu-main", "header").placement, placement);
+  assert.deepEqual(placeMenu(placement, "menu-new", "footer").placement, { header: "menu-main", footer: "menu-new" }, "another menu takes the footer's place");
+  assert.deepEqual(placeMenu(placement, "menu-new", "none").placement, placement);
+  assert.deepEqual(menuPlaces(placement, "menu-footer"), ["footer"]);
+
+  const targets = [{ url: "/collections/sale", title: "Sale", kind: "collection" }, { url: "/", title: "Home", kind: "page" }];
+  assert.equal(describeLink("/collections/sale?filter=Gold#top", targets).target.title, "Sale");
+  assert.equal(describeLink("/collections/sale/", targets).target.title, "Sale", "a trailing slash is the same page");
+  assert.equal(describeLink("/", targets).target.title, "Home");
+  assert.equal(describeLink("/collections/nope", targets).missing, true);
+  assert.equal(describeLink("https://example.com", targets).missing, false, "another website is not judged");
+  assert.equal(tidyLink(" https://gemorejewels.vercel.app/collections/sale?x=1#y ", ["gemorejewels.vercel.app"]), "/collections/sale?x=1#y", "a pasted address on this site is kept as its path");
+  assert.equal(tidyLink("https://example.com/a", ["gemorejewels.vercel.app"]), "https://example.com/a");
+  assert.equal(menuSummary(main), "Sale, Ready-to-Ship, Engagement Rings, Wedding Rings, Jewelry, Ring Styles, Loose Stones, Gifts");
+});
+
+test("menus: the header, the mobile menu and the footer draw the placed menus, which change only through their own routes", () => {
+  const layout = read("src/app/layout.tsx");
+  assert.match(layout, /const placedMenus = adminRepository\.menus\(db => storefrontMenus\(db\)\);/);
+  assert.match(layout, /"header-collections": collectionRecords\.map\(\(\{ name, slug \}\) => \(\{ title: name, url: `\/collections\/\$\{slug\}` \}\)\)/, "the automatic item lists the header menu's collections, in their order");
+  assert.match(layout, /<Header menu=\{mainMenu\} featured=\{featured\}\/>\{children\}<Footer menu=\{footerMenu\}\/>/);
+  const mobile = read("src/components/layout/mobile-menu.tsx");
+  const footerSource = read("src/components/layout/footer.tsx");
+  for (const [name, source] of [["header", header], ["mobile menu", mobile], ["footer", footerSource]]) {
+    assert.doesNotMatch(source, /const (nav|navHref|groups) = /, `the ${name} keeps no links of its own`);
+    assert.match(source, /<MenuLink /, `the ${name} draws menu links`);
+  }
+  assert.match(header, /<MegaMenu open=\{megaId !== null\} item=\{panel\} featured=\{featured\}\/>/);
+  assert.match(mobile, /\{menu\.map\(\(item\) => item\.children\.length \?/);
+  assert.match(footerSource, /style=\{\{ "--footer-columns": Math\.max\(1, menu\.length\) \} as CSSProperties\}/);
+  assert.match(storefrontCss, /grid-template-columns: 1\.5fr repeat\(var\(--footer-columns, 4\), minmax\(0, 1fr\)\);/, "the footer grid has a column per menu column, 4 as before");
+  assert.match(read("src/components/layout/menu-link.tsx"), /if \(href\.startsWith\("\/"\)\) return <Link href=\{href\}/);
+
+  const generic = read("src/app/api/admin/[resource]/route.ts");
+  const entitiesList = generic.slice(generic.indexOf("const entities"), generic.indexOf("]);"));
+  assert.doesNotMatch(entitiesList, /"menus"/, "the generic admin route can't write menus");
+  const store = read("src/lib/menu-store.ts");
+  assert.match(store, /if \(seenEditedAt !== stored\.editedAt\) return \{ status: 409, error: STALE_MENU, menu: stored \};/, "a save from an old copy of the menu is refused");
+  assert.match(store, /if \(stored\.places\.length\) \{/, "a menu shown on the site can't be deleted");
+  assert.match(store, /if \(db\.prepare\("SELECT 1 FROM meta_store WHERE key=\?"\)\.get\(PLACEMENT_KEY\)\) return false;/, "the seed runs once per database");
+  for (const route of ["src/app/api/admin/menus/route.ts", "src/app/api/admin/menus/[id]/route.ts"]) {
+    const source = read(route);
+    for (const handler of source.split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: every handler answers 401 first`);
+  }
+  assert.match(repository, /resetDemoData\(\) \{[^}]*ensureMenus\(db\);/, "Reset demo data brings the menus back");
+});
+
+// ── Admin → Blog posts (src/lib/blog-content.ts, src/lib/blog-posts.ts) ──
+
+test("blog posts: the body keeps only the tags the post page draws, and nothing that can run", () => {
+  const clean = sanitizeBlogHtml;
+  assert.equal(clean("<p>Hello <b>bold</b>, <i>it</i> and <u>u</u></p>"), "<p>Hello <strong>bold</strong>, <em>it</em> and <u>u</u></p>", "the browser's own bold and italic are stored as strong and em");
+  assert.equal(clean("plain text"), "<p>plain text</p>", "text at the top level is a paragraph");
+  assert.equal(clean("<p style=\"text-align: center;\">a</p><h2 align=\"right\">b</h2><p style=\"text-align:left\">c</p>"), "<p style=\"text-align:center\">a</p><h2 style=\"text-align:right\">b</h2><p>c</p>", "alignment is kept as one style, left as none");
+  assert.equal(clean("<h1>a</h1><h5>b</h5><h6>c</h6>"), "<h2>a</h2><h4>b</h4><h4>c</h4>", "headings are H2 to H4: the post's title is the page's H1");
+  for (const [input, expected] of [
+    ["<p>x<script>alert(1)</script>y</p>", "<p>xy</p>"],
+    ["<style>p{color:red}</style><p>a</p>", "<p>a</p>"],
+    ["<p onclick=\"x()\" class=\"c\" id=\"i\">a</p>", "<p>a</p>"],
+    ["<p><a href=\"javascript:alert(1)\">a</a></p>", "<p>a</p>"],
+    ["<p><a href=\" JAVASCRIPT:alert(1)\">a</a></p>", "<p>a</p>"],
+    ["<p><a href=\"//evil.example\">a</a></p>", "<p>a</p>"],
+    ["<p><a href=\"data:text/html,x\">a</a></p>", "<p>a</p>"],
+    ["<iframe src=\"https://evil.example\"></iframe><p>a</p>", "<p>a</p>"],
+    ["<p><img src=\"x\" onerror=\"alert(1)\"></p>", ""],
+    ["<p><img src=\"javascript:alert(1)\"></p>", ""],
+    ["<p><img src=\"data:image/png;base64,AA\"></p>", ""],
+    ["<p><span style=\"color:red;background:url(javascript:x)\">a</span></p>", "<p>a</p>"],
+    ["<svg><script>alert(1)</script></svg><p>a</p>", "<p>a</p>"],
+    ["<p>a < b & c > d</p>", "<p>a &lt; b &amp; c &gt; d</p>"],
+    ["<p title=\"\"><a href=\"/x\" onmouseover=\"y\">a</a></p>", "<p><a href=\"/x\">a</a></p>"],
+    ["<!-- <script>alert(1)</script> --><p>a</p>", "<p>a</p>"],
+    ["<p>\"><script>alert(1)</script></p>", "<p>\"&gt;</p>"],
+  ]) assert.equal(clean(input), expected, input);
+  assert.equal(clean("<p><a href=\"https://x.com/a?b=1&amp;c=2\">a</a> <a href=\"/about#x\">b</a> <a href=\"mailto:a@b.co\">c</a> <a href=\"tel:+918849760876\">d</a></p>"), "<p><a href=\"https://x.com/a?b=1&amp;c=2\">a</a> <a href=\"/about#x\">b</a> <a href=\"mailto:a@b.co\">c</a> <a href=\"tel:+918849760876\">d</a></p>", "safe links are kept, their ampersands escaped once");
+  assert.equal(clean("<p><span style=\"color: rgb(27, 56, 43);\">a</span> <span style=\"color:#123456\">b</span> <font color=\"#A3262A\">c</font></p>"), "<p><span style=\"color:#1b382b\">a</span> b <span style=\"color:#a3262a\">c</span></p>", "only the palette's colours are kept");
+  for (const color of BLOG_COLORS) assert.match(color.value, /^#[0-9a-f]{6}$/);
+  assert.equal(clean("<b style=\"font-weight:normal\" id=\"docs-internal\"><p><span style=\"font-weight:700\">Docs</span> text</p></b>"), "<p><strong>Docs</strong> text</p>", "a Google Docs paste keeps its bold and not its wrapper");
+  assert.equal(clean("<b style=\"font-weight:normal;\" id=\"docs-internal\"><span style=\"font-weight:400\">one line</span></b>"), "<p>one line</p>", "a one-line Docs paste is not bold");
+  assert.equal(clean("<ul><li><p>one</p></li><li>two</li></ul><li>orphan</li>"), "<ul><li>one</li><li>two</li></ul><ul><li>orphan</li></ul>");
+  assert.equal(clean("<blockquote><p>one</p><p>two</p></blockquote>"), "<blockquote>one<br>two</blockquote>", "a quote's paragraphs are lines of one quote");
+  assert.equal(clean("<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td><td></td></tr></tbody></table>"), "<table><tbody><tr><th>A</th></tr></tbody><tbody><tr><td>1</td><td><br></td></tr></tbody></table>");
+  assert.equal(clean("<tr><td>no table</td></tr>"), "<p>no table</p>", "a row outside a table is no row, and its text is kept as a paragraph");
+  assert.equal(clean("<div data-video=\"youtube:dQw4w9WgXcQ\" contenteditable=\"false\">YouTube video · <b>x</b></div><p>after</p>"), "<div data-video=\"youtube:dQw4w9WgXcQ\"></div><p>after</p>", "a video is one tag, whatever the editor drew inside it");
+  assert.equal(clean("<div data-video=\"youtube:x&quot;onload\"></div>"), "", "a video with a bad id is dropped");
+  assert.equal(clean("<p><img src=\"/media/abc123.webp\" alt=\"a &quot;ring&quot;\"> <img src=\"https://cdn.example/x.jpg\"></p>"), "<p><img src=\"/media/abc123.webp\" alt=\"a &quot;ring&quot;\"> <img src=\"https://cdn.example/x.jpg\" alt=\"\"></p>");
+  assert.equal(clean("<p>unclosed <strong>bold"), "<p>unclosed <strong>bold</strong></p>");
+  assert.equal(clean("</p></strong>stray"), "<p>stray</p>");
+  assert.equal(clean("<a href=\"/x\"><a href=\"/y\">nested</a></a>"), "<p><a href=\"/x\">nested</a></p>", "no link inside a link");
+  const samples = ["<p>a <b>b <i>c</i></b></p><ul><li>x</li></ul>", "<blockquote><p>q</p><p>r</p></blockquote><table><tr><td>1</td></tr></table>", "text<br>more<h3>h</h3>"];
+  for (const sample of samples) assert.equal(clean(clean(sample)), clean(sample), "sanitizing twice changes nothing");
+});
+
+test("blog posts: old bodies, videos, the page's HTML and plain text", () => {
+  assert.equal(legacyBodyToHtml("Intro with <strong>bold</strong>.\n\n<h3>Heading</h3>\n\nLine one\nline two <a href=\"/faq\">faq</a>"), "<p>Intro with <strong>bold</strong>.</p><h3>Heading</h3><p>Line one<br>line two <a href=\"/faq\">faq</a></p>", "a post saved before keeps its paragraphs, heading, line break and link");
+  assert.equal(storedBodyToHtml("A thoughtful editorial note."), "<p>A thoughtful editorial note.</p>");
+  assert.equal(storedBodyToHtml("<p>New</p>"), "<p>New</p>");
+  assert.equal(storedBodyToHtml("   "), "");
+  assert.deepEqual(parseVideoUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3"), { provider: "youtube", id: "dQw4w9WgXcQ" });
+  assert.deepEqual(parseVideoUrl("youtu.be/dQw4w9WgXcQ"), { provider: "youtube", id: "dQw4w9WgXcQ" });
+  assert.deepEqual(parseVideoUrl("https://youtube.com/shorts/dQw4w9WgXcQ"), { provider: "youtube", id: "dQw4w9WgXcQ" });
+  assert.deepEqual(parseVideoUrl("https://vimeo.com/76979871"), { provider: "vimeo", id: "76979871" });
+  assert.deepEqual(parseVideoUrl("https://player.vimeo.com/video/76979871"), { provider: "vimeo", id: "76979871" });
+  for (const bad of ["https://evil.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/watch?v=<x>", "not a link", "https://vimeo.com/abc"]) assert.equal(parseVideoUrl(bad), null, bad);
+  const page = renderBlogHtml("<div data-video=\"vimeo:76979871\"></div><p><a href=\"https://x.com\">x</a> <a href=\"/faq\">f</a><img src=\"/media/a1.webp\" alt=\"\"></p><table><tbody><tr><td>1</td></tr></tbody></table>");
+  assert.match(page, /<div class="blog-video"><iframe src="https:\/\/player\.vimeo\.com\/video\/76979871" title="Vimeo video" loading="lazy"/);
+  assert.match(renderBlogHtml("<div data-video=\"youtube:dQw4w9WgXcQ\"></div>"), /src="https:\/\/www\.youtube-nocookie\.com\/embed\/dQw4w9WgXcQ"/, "YouTube plays from its no-cookie address");
+  assert.match(page, /<a href="https:\/\/x\.com" rel="noopener noreferrer">x<\/a> <a href="\/faq">f<\/a>/, "links to other websites get rel, the site's own do not");
+  assert.match(page, /<img loading="lazy" src="\/media\/a1\.webp" alt="">/);
+  assert.match(page, /<div class="blog-table"><table>.*<\/table><\/div>/, "a wide table scrolls on its own on a phone");
+  assert.doesNotMatch(renderBlogHtml("<p><script>x</script><img src=x onerror=y></p>"), /script|onerror/, "the page sanitizes again");
+  assert.equal(blogHtmlToText("<h2>Title</h2><p>One &amp; two<br>three</p><div data-video=\"youtube:dQw4w9WgXcQ\"></div>"), "Title One & two three");
+  assert.equal(textExcerpt(`<p>${"word ".repeat(60)}</p>`, 40), "word word word word word word word…");
+  assert.match(blogHtmlToEditorHtml("<div data-video=\"youtube:dQw4w9WgXcQ\"></div>"), /contenteditable="false"/, "in the editor a video can't be typed into");
+});
+
+test("blog posts: a save is checked field by field, and visibility follows status and date", () => {
+  const now = "2026-12-10T10:00:00.000Z";
+  const context = (extra = {}) => ({ id: "blog-x", now, takenHandles: new Set(["taken-handle"]), defaultAuthor: "Asha", ...extra });
+  const ok = checkBlogPost({ title: "  A  guide to  oval diamonds ", body: "<p>Hi<script>x</script></p>", tags: "Rings, rings, Guides ,", status: "published" }, context());
+  assert.equal(ok.errors, undefined);
+  assert.equal(ok.post.title, "A guide to oval diamonds");
+  assert.equal(ok.post.slug, "a-guide-to-oval-diamonds", "the handle is made from the title");
+  assert.equal(ok.post.body, "<p>Hi</p>", "the body is sanitized on save");
+  assert.deepEqual(ok.post.tags, ["Rings", "Guides"], "tags are trimmed, one of each whatever the case");
+  assert.equal(ok.post.author, "Asha", "an empty author is the signed-in admin");
+  assert.equal(ok.post.category, DEFAULT_BLOG);
+  assert.equal(ok.post.publishDate, now, "a post made visible without a date goes live now");
+  assert.equal(ok.post.createdAt, now);
+  assert.equal(checkBlogPost({ title: "T" }, context({ stored: { ...ok.post, createdAt: "2026-01-01T00:00:00.000Z" } })).post.createdAt, "2026-01-01T00:00:00.000Z");
+  assert.equal(checkBlogPost({ title: "Crème brûlée’s day" }, context()).post.slug, "creme-brulees-day");
+
+  const error = (value, field) => checkBlogPost({ title: "T", ...value }, context()).errors?.[field];
+  assert.equal(checkBlogPost({ title: "" }, context()).errors.title, "Enter a title.");
+  assert.equal(error({ title: "x".repeat(BLOG_LIMITS.title) }, "title"), undefined);
+  assert.match(error({ title: "x".repeat(BLOG_LIMITS.title + 1) }, "title"), /up to 255/);
+  assert.equal(error({ excerpt: "x".repeat(BLOG_LIMITS.excerpt) }, "excerpt"), undefined);
+  assert.match(error({ excerpt: "x".repeat(BLOG_LIMITS.excerpt + 1) }, "excerpt"), /up to 500/);
+  assert.equal(error({ seoTitle: "x".repeat(70) }, "seoTitle"), undefined);
+  assert.match(error({ seoTitle: "x".repeat(71) }, "seoTitle"), /up to 70/);
+  assert.equal(error({ seoDescription: "x".repeat(160) }, "seoDescription"), undefined);
+  assert.match(error({ seoDescription: "x".repeat(161) }, "seoDescription"), /up to 160/);
+  assert.match(error({ slug: "taken-handle" }, "slug"), /already uses the handle/);
+  assert.match(error({ slug: "Bad Handle" }, "slug"), /lowercase letters/);
+  assert.match(error({ cover: "javascript:alert(1)" }, "cover"), /Upload an image/);
+  assert.equal(error({ cover: "/media/abc.webp" }, "cover"), undefined);
+  assert.match(error({ tags: Array.from({ length: 21 }, (_, index) => `t${index}`) }, "tags"), /up to 20 tags/);
+  assert.match(error({ tags: ["x".repeat(41)] }, "tags"), /up to 40/);
+  assert.match(error({ author: "x".repeat(81) }, "author"), /up to 80/);
+  assert.match(error({ category: "x".repeat(61) }, "category"), /up to 60/);
+  assert.match(error({ publishDate: "soon" }, "publishDate"), /valid date/);
+  assert.match(error({ body: `<p>${"x".repeat(200_001)}</p>` }, "body"), /at most 200,000/);
+
+  assert.equal(blogVisibility({ status: "draft", publishDate: "2020-01-01" }, Date.parse(now)), "hidden");
+  assert.equal(blogVisibility({ status: "published", publishDate: "2026-12-10T09:59:59.000Z" }, Date.parse(now)), "visible");
+  assert.equal(blogVisibility({ status: "published", publishDate: now }, Date.parse(now)), "visible", "visible from that very moment");
+  assert.equal(blogVisibility({ status: "published", publishDate: "2026-12-10T10:00:00.001Z" }, Date.parse(now)), "scheduled");
+  assert.equal(blogVisibility({ status: "published", publishDate: "2026-12-03" }, Date.parse(now)), "visible", "a date saved before posts had times still reads");
+  assert.equal(isPostLive({ status: "published", publishDate: "2027-01-01" }, Date.parse(now)), false);
+  assert.equal(postListingTitle({ title: "T", seoTitle: " " }), "T");
+  assert.equal(postListingDescription({ excerpt: "", body: "<p>First words</p>", seoDescription: "" }), "First words");
+  assert.deepEqual(blogNames([{ category: "Style" }, { category: "Guides" }, { category: "Style" }]), ["Guides", "News", "Style"], "News is always a choice, as on Shopify");
+  assert.deepEqual(blogNames([]), [DEFAULT_BLOG]);
+});
+
+test("blog posts: the journal shows live posts through the sanitizer, and posts change only through their own routes", () => {
+  const post = read("src/app/blog/[slug]/page.tsx");
+  assert.match(post, /dangerouslySetInnerHTML=\{\{ __html: renderBlogHtml\(post\.body\) \}\}/, "the post page draws the body through renderBlogHtml");
+  assert.doesNotMatch(post, /sanitizeLimitedMarkup|post\.body\.split/, "the old line-by-line drawing is gone");
+  assert.match(post, /if \(isPostLive\(post, Date\.now\(\)\)\) return \{ post, isPreview: false \};/);
+  const asks = post.indexOf("adminRepository.resolveRedirect(`/blog/${slug}`)");
+  assert.ok(asks > 0 && asks < post.indexOf("notFound();"), "a changed handle's old address redirects before 404");
+  assert.match(read("src/app/blog/page.tsx"), /adminRepository\.blogPosts\(db => livePosts\(db\)\)/);
+  assert.match(read("src/app/sitemap.ts"), /\.filter\(post => isPostLive\(post, now\)\)/, "a scheduled post is not in the sitemap before its time");
+  const generic = read("src/app/api/admin/[resource]/route.ts");
+  assert.equal(generic.split('if (resource === "blog") return NextResponse.json({ error: POSTS_ELSEWHERE }, { status: 400 });').length - 1, 2, "the generic route refuses to save or delete a post");
+  const store = read("src/lib/blog-store.ts");
+  assert.match(store, /if \(seenEditedAt !== \(stored\.editedAt \?\? null\)\) return \{ status: 409, error: STALE_POST/, "a save from an old copy is refused");
+  assert.match(store, /const check = checkBlogPost\(value,/, "every save passes the checks, the sanitizer among them");
+  for (const route of ["src/app/api/admin/blog-posts/route.ts", "src/app/api/admin/blog-posts/[id]/route.ts"]) {
+    for (const handler of read(route).split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*(?:const session = await getAdminSession\(\);\s*if \(!session\)|if \(!await getAdminSession\(\)\)) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: 401 first`);
+  }
+  const editor = read("src/components/admin/blog/blog-content-editor.tsx");
+  assert.match(editor, /const html = sanitizeBlogHtml\(element\.innerHTML\);/, "what the browser writes is read back through the sanitizer");
+  assert.match(editor, /const \[initialMarkup\] = useState\(\(\) => \(\{ __html: blogHtmlToEditorHtml\(value\) \}\)\);/, "the editor's markup object is made once");
+  assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Blog posts", href: "\/admin\/blog", icon: "pen" \}/);
+});
+
+// ── Admin → Files (src/lib/files.ts) ──
+
+const mediaFile = (id, extra = {}) => ({ id, src: `/media/${id}`, name: "", ext: "webp", mime: "image/webp", size: 1000, width: 10, height: 10, alt: "", folderId: null, createdAt: "2026-12-01T00:00:00.000Z", kept: false, references: [], ...extra });
+
+test("files: names, sizes and where a file is used read as in Shopify's list", () => {
+  assert.equal(cleanFileName("C:\\Users\\me\\Pictures\\Oval Ring  (final).JPG"), "Oval Ring (final)", "no folder path, no extension, one space");
+  assert.equal(cleanFileName("ring<script>.webp"), "ringscript");
+  assert.equal(cleanFileName("a\u0007b:c?.png"), "abc");
+  assert.equal(cleanFileName(`${"x".repeat(130)}.png`).length, FILE_LIMITS.name);
+  assert.equal(cleanFileName(42), "");
+  assert.equal(displayFileName({ name: "", id: "0123456789abcdef01234567.webp" }), "image-01234567", "an upload saved before files had names");
+  assert.equal(displayFileName({ name: "Oval", id: "x" }), "Oval");
+  assert.equal(extensionFor("image/jpeg"), "jpg");
+  assert.equal(extensionFor("image/png"), "png");
+  assert.equal(extensionFor("image/webp"), "webp");
+  assert.equal(formatFileSize(999), "999 B");
+  assert.equal(formatFileSize(849_580), "849.58 KB");
+  assert.equal(formatFileSize(1_620_000), "1.62 MB");
+  assert.equal(formatFileSize(1_000_000), "1 MB");
+  assert.equal(referenceSummary([]), "");
+  assert.equal(referenceSummary([{ kind: "product", label: "A" }]), "1 product");
+  assert.equal(referenceSummary([{ kind: "product", label: "A" }, { kind: "product", label: "B" }, { kind: "blog", label: "C" }]), "2 products, 1 blog post");
+  assert.equal(referenceSummary([{ kind: "site-image", label: "Hero" }]), "1 site image");
+});
+
+test("files: a change and a folder are checked, and the list filters, sorts and pages like Shopify's", () => {
+  const folders = [{ id: "f1", name: "Lookbook", createdAt: "" }];
+  assert.deepEqual(checkFileChange({ name: " Oval ring.jpg ", alt: "  An  oval  ring ", folderId: "f1" }, folders).value, { name: "Oval ring", alt: "An oval ring", folderId: "f1" });
+  assert.equal(checkFileChange({ name: "  ", alt: "" }, folders).errors.name, "Enter a file name.");
+  assert.match(checkFileChange({ name: "a", alt: "x".repeat(FILE_LIMITS.alt + 1) }, folders).errors.alt, /up to 512/);
+  assert.equal(checkFileChange({ name: "a", alt: "x".repeat(FILE_LIMITS.alt) }, folders).errors, undefined);
+  assert.match(checkFileChange({ name: "a", folderId: "gone" }, folders).errors.folderId, /no longer exists/);
+  assert.equal(checkFileChange({ name: "a", folderId: "" }, folders).value.folderId, null, "no folder is Files itself");
+  assert.equal(folderNameError("  ", folders), "Enter a folder name.");
+  assert.match(folderNameError("lookbook", folders), /already a folder named/, "folder names are unique whatever their case");
+  assert.equal(folderNameError("Lookbook", folders, "f1"), null, "a folder keeps its own name");
+  assert.match(folderNameError("a/b", folders), /can't contain/);
+  assert.match(folderNameError("x".repeat(FILE_LIMITS.folder + 1), folders), /up to 60/);
+  assert.match(folderNameError("new", Array.from({ length: FILE_LIMITS.folders }, (_, index) => ({ id: `f${index}`, name: `F${index}`, createdAt: "" }))), /up to 100 folders/);
+
+  const files = [
+    mediaFile("a", { name: "Zebra", size: 300, createdAt: "2026-12-03T00:00:00.000Z", references: [{ kind: "product", label: "Ring" }] }),
+    mediaFile("b", { name: "apple", size: 100, createdAt: "2026-12-01T00:00:00.000Z", folderId: "f1", alt: "Oval diamond" }),
+    mediaFile("c", { name: "Mango", size: 200, createdAt: "2026-12-02T00:00:00.000Z" }),
+  ];
+  assert.deepEqual(filterFiles(files, { view: "all", query: "" }).map(file => file.id), ["a", "b", "c"]);
+  assert.deepEqual(filterFiles(files, { view: "used", query: "" }).map(file => file.id), ["a"]);
+  assert.deepEqual(filterFiles(files, { view: "unused", query: "" }).map(file => file.id), ["b", "c"]);
+  assert.deepEqual(filterFiles(files, { view: "all", query: "", folderId: null }).map(file => file.id), ["a", "c"], "Files lists the files outside any folder");
+  assert.deepEqual(filterFiles(files, { view: "all", query: "", folderId: "f1" }).map(file => file.id), ["b"]);
+  assert.deepEqual(filterFiles(files, { view: "all", query: "OVAL" }).map(file => file.id), ["b"], "search reads names and alt text, whatever the case");
+  assert.deepEqual(filterFiles(files, { view: "all", query: "mango.webp" }).map(file => file.id), ["c"], "and the extension");
+  assert.deepEqual(sortFiles(files, "date-desc").map(file => file.id), ["a", "c", "b"]);
+  assert.deepEqual(sortFiles(files, "date-asc").map(file => file.id), ["b", "c", "a"]);
+  assert.deepEqual(sortFiles(files, "name").map(file => file.id), ["b", "c", "a"], "names sort whatever their case");
+  assert.deepEqual(sortFiles(files, "size-desc").map(file => file.id), ["a", "c", "b"]);
+  assert.deepEqual(sortFiles(files, "size-asc").map(file => file.id), ["b", "c", "a"]);
+  const many = Array.from({ length: 120 }, (_, index) => index);
+  assert.deepEqual(pageOfFiles(many, 1), { items: many.slice(0, 50), page: 1, pages: 3, label: "1-50" });
+  assert.equal(pageOfFiles(many, 3).label, "101-120");
+  assert.equal(pageOfFiles(many, 9).page, 3, "a page past the end is the last page");
+  assert.equal(pageOfFiles([], 1).label, "0");
+  assert.equal(FILES_PER_PAGE, 50);
+});
+
+test("files: uploads are checked like the media route's, kept files are never cleaned up, and a used file is not deleted", () => {
+  const upload = read("src/app/api/admin/files/route.ts");
+  assert.ok(upload.indexOf("getAdminSession()", upload.indexOf("export async function POST")) < upload.indexOf("request.arrayBuffer()"), "the session is checked before the body is read");
+  assert.match(upload, /const info = imageInfo\(bytes\);\s*if \(!info\) return NextResponse\.json\(\{ error: "Upload a JPG, PNG or WebP image\." \}, \{ status: 400 \}\);/, "the file type comes from the bytes");
+  assert.doesNotMatch(upload, /headers\.get\("content-type"\)/i);
+  assert.match(upload, /createHash\("sha256"\)\.update\(bytes\)/);
+  for (const route of ["src/app/api/admin/files/route.ts", "src/app/api/admin/files/[id]/route.ts", "src/app/api/admin/files/bulk/route.ts", "src/app/api/admin/files/folders/route.ts"]) {
+    for (const handler of read(route).split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: 401 first`);
+  }
+  assert.match(repository, /SELECT id FROM media_store WHERE created_at < \? AND kept = 0/, "the clean-up of unused uploads leaves files uploaded through Files");
+  assert.match(repository, /CREATE TABLE IF NOT EXISTS media_folders/);
+  assert.match(repository, /DELETE FROM media_store; DELETE FROM media_folders;/, "Reset clears folders with the files");
+  const store = read("src/lib/file-store.ts");
+  assert.match(store, /if \(file\.references\.length\) \{\s*refused\.push/, "a file the site uses is not deleted");
+  assert.match(store, /INSERT OR IGNORE INTO media_store \(id,mime,bytes,size,width,height,created_at,name,alt,folder_id,kept\) VALUES \(\?,\?,\?,\?,\?,\?,\?,\?,\?,\?,1\)/, "a file uploaded here is kept");
+  assert.match(store, /UPDATE media_store SET folder_id=NULL WHERE folder_id=\?/, "deleting a folder keeps its files");
+  assert.match(read("src/components/admin/image-upload.ts"), /"X-File-Name": encodeURIComponent\(file\.name\.slice\(0, 200\)\)/, "an upload carries its file's name");
+  assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Files", href: "\/admin\/files", icon: "files" \}/);
+});
+
+// ── Admin → Metaobjects (src/lib/metaobjects.ts) ──
+
+const metaDefinition = (extra = {}) => ({ id: "d1", name: "Ring design", type: "ring_design", description: "", fields: [{ key: "name", name: "Name", type: "single_line_text", required: true }, { key: "swatch", name: "Swatch", type: "color", required: false }], displayKey: "name", storefront: true, createdAt: "2026-01-01T00:00:00.000Z", editedAt: "2026-01-01T00:00:00.000Z", ...extra });
+const metaEntry = (id, name, extra = {}) => ({ id, definitionId: "d1", handle: name.toLowerCase(), status: "active", values: { name }, createdAt: "", editedAt: "", ...extra });
+
+test("metaobjects: a definition is checked, and its type and the type of a field that holds values stay as saved", () => {
+  const context = (extra = {}) => ({ id: "new", now: "2026-12-10T00:00:00.000Z", takenTypes: new Set(["gemstone_type"]), hasEntries: false, ...extra });
+  const ok = checkDefinition({ name: " Ring  design ", fields: [{ name: "Name", type: "single_line_text", required: true }, { name: "Stone colour", type: "color" }] }, context());
+  assert.equal(ok.errors, undefined);
+  assert.equal(ok.definition.type, "ring_design", "the type is made from the name");
+  assert.deepEqual(ok.definition.fields.map(field => field.key), ["name", "stone_colour"], "keys are made from the field names");
+  assert.equal(ok.definition.displayKey, "name", "the first single line text field names the entries");
+  assert.equal(ok.definition.storefront, true);
+  assert.equal(checkDefinition({ name: "", fields: [] }, context()).errors.name, "Enter a name.");
+  assert.match(checkDefinition({ name: "x".repeat(META_LIMITS.name + 1), fields: blankDefinitionFields() }, context()).errors.name, /up to 60/);
+  assert.match(checkDefinition({ name: "Gemstone type", fields: blankDefinitionFields() }, context()).errors.type, /already has the type "gemstone_type"/);
+  assert.match(checkDefinition({ name: "A", type: "Bad Type", fields: blankDefinitionFields() }, context()).errors.type, /starts with a letter/);
+  assert.equal(checkDefinition({ name: "A", fields: [] }, context()).errors.fields, "Add at least one field.");
+  assert.match(checkDefinition({ name: "A", fields: Array.from({ length: META_LIMITS.fields + 1 }, (_, index) => ({ name: `F${index}`, type: "single_line_text" })) }, context()).errors.fields, /up to 20 fields/);
+  assert.match(checkDefinition({ name: "A", fields: [{ name: "Name", type: "single_line_text" }, { name: "name", type: "number" }] }, context()).errors["field.1.key"], /can't share the key "name"/);
+  assert.equal(checkDefinition({ name: "A", fields: [{ name: "Name", type: "rich" }] }, context()).errors["field.0.type"], "Choose a type.");
+  assert.match(checkDefinition({ name: "A", fields: [{ name: "Size", type: "number" }] }, context()).errors.displayKey, /single line text field/, "an entry needs a text field to be named by");
+  const stored = metaDefinition();
+  assert.equal(checkDefinition({ name: "Renamed", type: "other", fields: stored.fields }, context({ stored })).definition.type, "ring_design", "the type stays as first saved");
+  assert.match(checkDefinition({ name: "Ring design", fields: [stored.fields[0], { ...stored.fields[1], type: "single_line_text" }] }, context({ stored, hasEntries: true })).errors["field.1.type"], /holds values already/);
+  assert.equal(checkDefinition({ name: "Ring design", fields: [stored.fields[0], { ...stored.fields[1], type: "single_line_text" }] }, context({ stored, hasEntries: false })).errors, undefined, "with no entries a field's type may change");
+  assert.equal(checkDefinition({ name: "R", fields: blankDefinitionFields() }, context({ stored })).definition.createdAt, stored.createdAt);
+  assert.equal(typeFromName("Crème brûlée 2!"), "creme_brulee_2");
+  assert.equal(typeFromName("9 carat"), "_9_carat".slice(0, 40).replace(/^_/, "_"), "a type does not start with a digit");
+});
+
+test("metaobjects: an entry's values are checked by their field's type, and it is named by its display field", () => {
+  const definition = { ...metaDefinition(), fields: [
+    { key: "name", name: "Name", type: "single_line_text", required: true }, { key: "notes", name: "Notes", type: "multi_line_text", required: false },
+    { key: "carats", name: "Carats", type: "number", required: false }, { key: "featured", name: "Featured", type: "boolean", required: false },
+    { key: "swatch", name: "Swatch", type: "color", required: false }, { key: "link", name: "Link", type: "url", required: false }, { key: "picture", name: "Picture", type: "image", required: false },
+  ] };
+  const context = (extra = {}) => ({ id: "e1", now: "2026-12-10T00:00:00.000Z", takenHandles: new Set(["taken"]), ...extra });
+  const ok = checkEntry({ values: { name: "  Hidden   halo ", notes: "a\r\nb", carats: "1.5", featured: "true", swatch: "#C5A880", link: "/collections/halo", picture: "/media/0123456789abcdef01234567.webp" }, status: "draft" }, definition, context());
+  assert.equal(ok.errors, undefined);
+  assert.deepEqual(ok.entry.values, { name: "Hidden halo", notes: "a\nb", carats: 1.5, featured: true, swatch: "#c5a880", link: "/collections/halo", picture: "/media/0123456789abcdef01234567.webp" });
+  assert.equal(ok.entry.handle, "hidden-halo", "the handle is made from the name");
+  assert.equal(ok.entry.status, "draft");
+  assert.equal(entryLabel(ok.entry, definition), "Hidden halo");
+  const error = (values, key) => checkEntry({ values: { name: "A", ...values } }, definition, context()).errors?.[key];
+  assert.match(checkEntry({ values: {} }, definition, context()).errors.name, /Enter name/, "a required field");
+  const needsCarats = { ...definition, fields: definition.fields.map(field => field.key === "carats" ? { ...field, required: true } : field) };
+  assert.equal(checkEntry({ values: { name: "A" } }, needsCarats, context()).errors.carats, "Enter carats.", "a required field other than the name");
+  assert.equal(checkEntry({ values: { name: "A", carats: "0.5" } }, needsCarats, context()).errors, undefined);
+  assert.match(error({ carats: "two" }, "carats"), /enter a number/);
+  assert.match(error({ swatch: "red" }, "swatch"), /#c5a880/);
+  assert.match(error({ link: "javascript:alert(1)" }, "link"), /https:\/\//);
+  assert.match(error({ link: "//evil.example" }, "link"), /https:\/\//);
+  assert.match(error({ picture: "data:image/png;base64,AA" }, "picture"), /Files/);
+  assert.match(error({ name: "x".repeat(META_LIMITS.singleLine + 1) }, "name"), /up to 255/);
+  assert.match(error({ notes: "x\u0007" }, "notes"), /control characters/);
+  assert.equal(error({ featured: false }, "featured"), undefined);
+  assert.match(checkEntry({ values: { name: "Taken" } }, definition, context()).errors.handle, /already has the handle "taken"/);
+  assert.match(checkEntry({ values: { name: "A" }, handle: "Bad Handle" }, definition, context()).errors.handle, /lowercase letters/);
+  const stored = { ...ok.entry, createdAt: "2026-01-01T00:00:00.000Z" };
+  assert.equal(checkEntry({ values: { name: "Renamed" } }, definition, context({ stored })).entry.handle, "hidden-halo", "a saved entry keeps its handle when its name changes");
+  assert.equal(checkEntry({ values: { name: "Renamed" } }, definition, context({ stored })).entry.createdAt, "2026-01-01T00:00:00.000Z");
+});
+
+test("metaobjects: products keep known entries, the product page lists active ones, and collections can match them", () => {
+  const definitions = [metaDefinition(), metaDefinition({ id: "d2", name: "Admin notes", type: "admin_notes", storefront: false })];
+  const entries = [metaEntry("e1", "Halo"), metaEntry("e2", "Solitaire", { status: "draft" }), { ...metaEntry("e3", "Internal"), definitionId: "d2" }];
+  assert.deepEqual(cleanProductMetaobjects({ d1: ["e1", "e1", "e3", "nope", 4], d2: ["e3"], gone: ["e1"] }, definitions, entries), { d1: ["e1"], d2: ["e3"] }, "only entries of their own list, once each");
+  assert.deepEqual(cleanProductMetaobjects("junk", definitions, entries), {});
+  assert.deepEqual(cleanProductMetaobjects({ d1: Array.from({ length: 30 }, (_, index) => `e${index}`) }, definitions, Array.from({ length: 30 }, (_, index) => metaEntry(`e${index}`, `N${index}`))).d1.length, META_LIMITS.perProduct);
+  assert.deepEqual(productDetailRows({ d1: ["e1", "e2"], d2: ["e3"] }, definitions, entries), [{ label: "Ring design", values: ["Halo"] }], "drafts and admin-only lists stay off the product page");
+  assert.deepEqual(productDetailRows(undefined, definitions, entries), []);
+
+  assert.equal(detailConditionValue("d1", "e1"), "d1:e1");
+  assert.deepEqual(parseDetailCondition("d1:e1"), { definitionId: "d1", entryId: "e1" });
+  assert.equal(parseDetailCondition("d1:e1:x"), null);
+  assert.deepEqual(detailConditionOptions(definitions, entries).map(option => option.label), ["Admin notes: Internal", "Ring design: Halo", "Ring design: Solitaire"]);
+  const field = ruleFields.find(item => item.id === "metaobject");
+  assert.equal(field.label, "Product detail");
+  assert.equal(ruleError({ match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:e1" }] }), null);
+  assert.match(ruleError({ match: "all", conditions: [{ field: "metaobject", relation: "is", value: "" }] }), /choose a detail/);
+  const product = { jewelryType: "ring", shape: "Oval", setting: "Halo", metal: ["Platinum"], priceUsd: 1000, readyToShip: false, badges: [], name: "R", metaobjects: { d1: ["e1"] } };
+  assert.equal(matchesRule(product, { match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:e1" }] }), true);
+  assert.equal(matchesRule(product, { match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:e2" }] }), false);
+  assert.equal(matchesRule(product, { match: "all", conditions: [{ field: "metaobject", relation: "is-not", value: "d1:e2" }] }), true);
+  assert.equal(matchesRule({ ...product, metaobjects: undefined }, { match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:e1" }] }), false, "a product saved before has none");
+
+  const stats = metaobjectStats(definitions, entries, [{ metaobjects: { d1: ["e1"] } }, {}]);
+  assert.deepEqual(stats, { storefront: 1, onProducts: 1, active: 2, draft: 1 });
+  const seed = defaultMetaobjects("2026-12-10T00:00:00.000Z");
+  assert.deepEqual(seed.definitions.map(definition => definition.name), ["Ring design", "Gemstone type", "Target gender"]);
+  for (const definition of seed.definitions) {
+    assert.equal(checkDefinition(definition, { id: definition.id, now: "", takenTypes: new Set(), hasEntries: false }).errors, undefined, `${definition.name} passes its own check`);
+    for (const entry of seed.entries.filter(item => item.definitionId === definition.id)) assert.equal(checkEntry(entry, definition, { id: entry.id, now: "", takenHandles: new Set() }).errors, undefined, `${entry.handle} passes its own check`);
+  }
+  assert.equal(new Set(seed.entries.map(entry => entry.id)).size, seed.entries.length);
+});
+
+test("metaobjects: lists change only through their routes, a used entry is never deleted, and saves carry a product's entries", async () => {
+  const { conditionsText } = await import("../src/lib/catalog-index.ts");
+  assert.equal(conditionsText({ match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:e1" }] }, { "d1:e1": "Ring design: Halo" }), "Product detail is Ring design: Halo");
+  assert.equal(conditionsText({ match: "all", conditions: [{ field: "metaobject", relation: "is", value: "d1:gone" }] }), "Product detail is a detail that was removed");
+  const store = read("src/lib/metaobject-store.ts");
+  assert.match(store, /const used = entries\.find\(entry => uses\.has\(entry\.id\)\);\s*if \(used\) return \{ status: 400/, "a definition with a used entry is not deleted");
+  assert.match(store, /const use = entryUses\(db\)\.get\(id\);\s*if \(use\) return \{ status: 400/, "a used entry is not deleted");
+  assert.match(store, /if \(stored && seenEditedAt !== stored\.editedAt\) return \{ status: 409, error: STALE_METAOBJECT \};/);
+  for (const route of ["src/app/api/admin/metaobjects/route.ts", "src/app/api/admin/metaobjects/definitions/route.ts", "src/app/api/admin/metaobjects/definitions/[id]/route.ts", "src/app/api/admin/metaobjects/definitions/[id]/entries/route.ts", "src/app/api/admin/metaobjects/entries/[id]/route.ts"]) {
+    for (const handler of read(route).split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: 401 first`);
+  }
+  assert.match(read("src/app/api/admin/[resource]/route.ts"), /entity === "products" \? \{ \.\.\.body\.value, metaobjects: adminRepository\.metaobjects\(db => cleanProductMetaobjects\(body\.value\?\.metaobjects, listDefinitions\(db\), listEntries\(db\)\)\) \}/, "a product keeps only entries that exist");
+  const editor = read("src/components/admin/connected-product-editor.tsx");
+  assert.match(editor, /<ProductMetaobjectsCard value=\{metaobjects\} onChange=\{setMetaobjects\}\/>/);
+  assert.match(editor, /        details,\r?\n        metaobjects,\r?\n/, "the product's entries are saved with it");
+  assert.match(editor, /const fingerprint = JSON\.stringify\(\[metaobjects, /, "a change of entries is an unsaved change");
+  assert.match(read("src/app/products/[slug]/page.tsx"), /detailRows=\{adminRepository\.metaobjects\(db => productDetailRows\(adminProduct\.metaobjects, listDefinitions\(db\), listEntries\(db\)\)\)\}/);
+  assert.match(read("src/components/commerce/product-detail.tsx"), /\{detailRows\.map\(row => <Fragment key=\{row\.label\}><span>\{row\.label\}<\/span><b>\{row\.values\.join\(", "\)\}<\/b><\/Fragment>\)\}<\/div><\/details>/);
+  assert.match(repository, /ensureMenus\(db\); ensureMetaobjects\(db\);/, "Reset demo data brings the starting lists back");
+  assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Metaobjects", href: "\/admin\/metaobjects", icon: "metaobjects" \}/);
 });

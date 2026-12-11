@@ -380,13 +380,15 @@ export function filterCollections<T extends CollectionIndexRow>(rows: readonly T
 
 // The Conditions cell of an automatic collection: "Product type is Ring and Price (USD) is greater than 1,000".
 // A condition the rules no longer know is written as it is stored.
-export function conditionsText(rule: CollectionRule | undefined | null): string {
+// detailLabels: what a "Product detail" condition's value is called ("Ring design: Halo", src/lib/metaobjects.ts).
+export function conditionsText(rule: CollectionRule | undefined | null, detailLabels: Readonly<Record<string, string>> = {}): string {
   if (!rule?.conditions?.length) return "";
   const parts = rule.conditions.map(condition => {
     const field = ruleField(condition.field);
     if (!field) return `${condition.field} ${condition.relation} ${condition.value}`;
     const relation = field.relations.find(item => item.id === condition.relation)?.label ?? condition.relation;
     const value = field.input === "choice" ? field.options?.find(option => option.value === condition.value)?.label ?? condition.value
+      : field.input === "detail" ? detailLabels[condition.value] ?? "a detail that was removed"
       : field.input === "number" && condition.value.trim() !== "" && Number.isFinite(Number(condition.value)) ? Number(condition.value).toLocaleString("en-US")
       : `"${condition.value}"`;
     return `${field.label} ${relation} ${value}`;

@@ -27,12 +27,14 @@ import { applyManualMembers, handPickedIds, hasHandPicked, readCollectionInput, 
 import { normalizeRedirect } from "@/lib/redirect-rules";
 import { claimPathWrites, movedPathWrites } from "@/lib/seo-rules";
 import { migrateLegacyDiscount, quoteInUsd, toCents, fromCents, type DiscountQuote, type LegacyDiscount, type PricingLine } from "@/lib/discounts";
+import { ensureMenus } from "@/lib/menu-store";
+import { ensureMetaobjects } from "@/lib/metaobject-store";
 import { DiscountsChangedError, collectionDiscountProblem, moveLegacyDiscounts, orderDiscounts, priceBagFor, productDiscountProblem, recordDiscountUse, type Membership as DiscountMembership } from "@/lib/discount-store";
 
 type Sqlite = Database.Database;
 // __gemoireInventoryDbV2: the history table gained the Incoming and purchase order columns. A server that was already
 // running set the first marker before they existed, so the marker was renamed to make it add them.
-declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; var __gemoireInventoryDbV2: Sqlite | undefined; var __gemoireDiscountsDb: Sqlite | undefined; }
+declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; var __gemoireInventoryDbV2: Sqlite | undefined; var __gemoireDiscountsDb: Sqlite | undefined; var __gemoireMenusDb: Sqlite | undefined; var __gemoireMetaobjectsDb: Sqlite | undefined; }
 
 const imagePool = [
   "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85",
@@ -190,6 +192,8 @@ function database(): Sqlite {
     migrateProductJewelryTypes(global.__gemoireDb);
     ensureInventory(global.__gemoireDb);
     ensureDiscounts(global.__gemoireDb);
+    ensureMenusOnce(global.__gemoireDb);
+    ensureMetaobjectsOnce(global.__gemoireDb);
     return global.__gemoireDb;
   }
   const filename = sqliteDatabasePath();
@@ -203,8 +207,23 @@ function database(): Sqlite {
   migrateProductJewelryTypes(db);
   ensureInventory(db);
   ensureDiscounts(db);
+  ensureMenusOnce(db);
+  ensureMetaobjectsOnce(db);
   synchronizeAllProductReviewSummaries();
   return db;
+}
+// Admin → Metaobjects' starting lists (src/lib/metaobject-store.ts), once per database, like the menus.
+function ensureMetaobjectsOnce(db: Sqlite) {
+  if (global.__gemoireMetaobjectsDb === db) return;
+  global.__gemoireMetaobjectsDb = db;
+  try { ensureMetaobjects(db); } catch (error) { global.__gemoireMetaobjectsDb = undefined; throw error; }
+}
+// The header and footer menus (src/lib/menu-store.ts): a database without them gets the links the storefront showed
+// before menus could be edited. Called on every database() call, like ensureDiscounts, so a running server gets them.
+function ensureMenusOnce(db: Sqlite) {
+  if (global.__gemoireMenusDb === db) return;
+  global.__gemoireMenusDb = db;
+  try { ensureMenus(db); } catch (error) { global.__gemoireMenusDb = undefined; throw error; }
 }
 // Discounts saved before they could combine are moved to the record of src/lib/discounts.ts. Called on every
 // database() call, like ensureInventory, so a server that was already running moves them too. Records in the new
@@ -357,6 +376,11 @@ function mediaDatabase(): Sqlite {
   const db = database();
   if (global.__gemoireMediaDb !== db) {
     db.exec("CREATE TABLE IF NOT EXISTS media_store (id TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL, size INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, created_at TEXT NOT NULL);");
+    // Admin → Files (src/lib/file-store.ts): a file's name, alt text and folder, and kept = 1 for a file uploaded
+    // there, which the clean-up of unused uploads leaves alone. Added to a table made before Files existed.
+    const columns = new Set((db.prepare("PRAGMA table_info(media_store)").all() as Array<{ name: string }>).map(column => column.name));
+    for (const [name, type] of [["name", "TEXT"], ["alt", "TEXT"], ["folder_id", "TEXT"], ["kept", "INTEGER NOT NULL DEFAULT 0"]] as const) if (!columns.has(name)) db.exec(`ALTER TABLE media_store ADD COLUMN ${name} ${type}`);
+    db.exec("CREATE TABLE IF NOT EXISTS media_folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL);");
     global.__gemoireMediaDb = db;
   }
   return db;
@@ -365,7 +389,8 @@ function mediaDatabase(): Sqlite {
 // (a product, a blog post) that has not been saved yet.
 function pruneUnusedMedia(db: Sqlite) {
   const cutoff = new Date(Date.now() - MEDIA_GRACE_MS).toISOString();
-  const old = db.prepare("SELECT id FROM media_store WHERE created_at < ?").all(cutoff) as { id: string }[];
+  // A file uploaded through Admin → Files is the admin's to delete, used or not.
+  const old = db.prepare("SELECT id FROM media_store WHERE created_at < ? AND kept = 0").all(cutoff) as { id: string }[];
   if (!old.length) return;
   const used = db.prepare("SELECT 1 FROM entity_store WHERE instr(json, @needle) UNION ALL SELECT 1 FROM meta_store WHERE instr(json, @needle) LIMIT 1");
   const remove = db.prepare("DELETE FROM media_store WHERE id=?");
@@ -707,7 +732,6 @@ export const adminRepository = {
     const previousReview = kind === "reviews" ? entityGet("reviews", value.id) : undefined;
     // Where the page was before this save, for the redirect a changed URL handle leaves behind.
     const previousProduct = kind === "products" ? entityGet("products", value.id) : undefined;
-    const previousPost = kind === "blog" ? entityGet("blog", value.id) : undefined;
     if (kind === "products") {
       const product = value as AdminProduct;
       value = { ...product, jewelryType: product.jewelryType ?? entityGet("products", product.id)?.jewelryType ?? "ring" } as EntityMap[K];
@@ -728,7 +752,6 @@ export const adminRepository = {
         return;
       }
       put(db, kind, value);
-      if (kind === "blog") synchronizePathRedirects(db, `/blog/${(value as BlogPost).slug}`, previousPost ? { path: `/blog/${previousPost.slug}`, wasLive: previousPost.status === "published" } : undefined);
       if (kind === "seoPages") synchronizeProductFieldsFromSeo(value as SeoPage);
       if (kind === "reviews") {
         const review = value as Review;
@@ -743,7 +766,6 @@ export const adminRepository = {
     const db = database();
     const removedReview = kind === "reviews" ? entityGet("reviews", id) : undefined;
     const removedProduct = kind === "products" ? entityGet("products", id) : undefined;
-    const removedPost = kind === "blog" ? entityGet("blog", id) : undefined;
     db.transaction(() => {
       // Refused for a built-in page's record and while a discount names the collection.
       if (kind === "collections") { removeCollection(db, id); return; }
@@ -756,14 +778,13 @@ export const adminRepository = {
       if (kind === "products") recordProductDeleted(db, id, actor);
       db.prepare("DELETE FROM entity_store WHERE kind=? AND id=?").run(kind, id);
       if (removedReview) synchronizeProductReviewSummary(removedReview.productId);
-      // A page visitors could have seen leaves a redirect: a product to the first of its collections that is not
-      // hidden (the home page when it has none), a blog story to the journal.
+      // A product visitors could have seen leaves a redirect to the first of its collections that is not hidden (the
+      // home page when it has none). Blog posts are saved and deleted in src/lib/blog-store.ts.
       if (removedProduct && removedProduct.status !== "draft") {
         const collections = entityList("collections");
         const home = removedProduct.collectionIds.map(collectionId => collections.find(collection => collection.id === collectionId)).find(collection => collection && !collection.hidden);
         leaveDeletedRedirect(db, `/products/${removedProduct.slug}`, home ? `/collections/${home.slug}` : "/");
       }
-      if (removedPost?.status === "published") leaveDeletedRedirect(db, `/blog/${removedPost.slug}`, "/blog");
       if (kind === "products") {
         db.prepare("DELETE FROM entity_store WHERE kind='seoPages' AND id=?").run(`seo-${id}`);
         db.prepare("DELETE FROM entity_store WHERE kind='reviews' AND json_extract(json, '$.productId')=?").run(id);
@@ -978,6 +999,12 @@ export const adminRepository = {
   purchasing<T>(work: (db: Sqlite) => T): T { return work(database()); },
   // Admin → Discounts (src/lib/discount-store.ts), with what the store needs to know about the built-in pages.
   discounts<T>(work: (db: Sqlite, membership: DiscountMembership) => T): T { return work(database(), discountMembership); },
+  // Admin → Menus and the storefront's header and footer (src/lib/menu-store.ts).
+  menus<T>(work: (db: Sqlite) => T): T { return work(database()); },
+  // Admin → Blog posts and the journal (src/lib/blog-store.ts).
+  blogPosts<T>(work: (db: Sqlite) => T): T { return work(database()); },
+  // Admin → Metaobjects (src/lib/metaobject-store.ts).
+  metaobjects<T>(work: (db: Sqlite) => T): T { return work(database()); },
   refundInvoice(id: string) { const invoice = entityGet("invoices", id); if (!invoice) throw new Error("Invoice not found"); if (invoice.status === "refunded") return { invoice, credit: invoice.creditNoteId ? entityGet("creditNotes", invoice.creditNoteId) : undefined, order: entityGet("orders", invoice.orderId) }; const order = entityGet("orders", invoice.orderId); if (!order) throw new Error("Order not found"); if (order.status !== "Cancelled") throw new Error("Only a cancelled order can be refunded."); const refundedAt = new Date().toISOString(); const credit: CreditNote = { id: `credit-${crypto.randomUUID()}`, number: `CN-GM-2026-${String(entityList("creditNotes").length + 1).padStart(4, "0")}`, invoiceId: invoice.id, orderId: invoice.orderId, amount: invoice.totalUsd, reason: "Refunded by demo administrator", createdAt: refundedAt, baseCurrency: "USD" }; const refunded: Invoice = { ...invoice, status: "refunded", stampDate: refundedAt, creditNoteId: credit.id }; const refundedOrder: Order = { ...order, status: "Cancelled", paymentStatus: "Refunded", timeline: [...order.timeline, { stage: "Refunded", at: refundedAt }] }; put(database(), "creditNotes", credit); put(database(), "invoices", refunded); put(database(), "orders", refundedOrder); return { invoice: refunded, credit, order: refundedOrder }; },
   resolveRedirect(source: string) { const rule = entityList("redirects").find(item => item.active && item.from === source); if (!rule) return undefined; const changed = { ...rule, hits: rule.hits + 1 }; put(database(), "redirects", changed); return changed; },
   getSiteImageOverrides: siteImageOverrides,
@@ -987,17 +1014,21 @@ export const adminRepository = {
     setMeta("site-images", next);
     return next;
   },
-  saveMedia(media: { id: string; mime: string; bytes: Uint8Array; width: number; height: number }) {
+  // name: the file's name as it came from the computer (Admin → Files shows it), kept for a file that already has one.
+  saveMedia(media: { id: string; mime: string; bytes: Uint8Array; width: number; height: number; name?: string }) {
     const db = mediaDatabase();
     db.transaction(() => {
       pruneUnusedMedia(db);
-      db.prepare("INSERT OR IGNORE INTO media_store (id,mime,bytes,size,width,height,created_at) VALUES (?,?,?,?,?,?,?)").run(media.id, media.mime, Buffer.from(media.bytes), media.bytes.byteLength, media.width, media.height, new Date().toISOString());
+      db.prepare("INSERT OR IGNORE INTO media_store (id,mime,bytes,size,width,height,created_at,name) VALUES (?,?,?,?,?,?,?,?)").run(media.id, media.mime, Buffer.from(media.bytes), media.bytes.byteLength, media.width, media.height, new Date().toISOString(), media.name || null);
+      if (media.name) db.prepare("UPDATE media_store SET name=? WHERE id=? AND (name IS NULL OR name='')").run(media.name, media.id);
     })();
   },
+  // Admin → Files (src/lib/file-store.ts), on the database with the media table and its columns made.
+  files<T>(work: (db: Sqlite) => T): T { return work(mediaDatabase()); },
   getMedia(id: string) { return mediaDatabase().prepare("SELECT id,mime,bytes,size,width,height FROM media_store WHERE id=?").get(id) as StoredMedia | undefined; },
   getMediaInfo(id: string) { return mediaDatabase().prepare("SELECT id,mime,size,width,height FROM media_store WHERE id=?").get(id) as Omit<StoredMedia, "bytes"> | undefined; },
   // The history is emptied with the records, and the starting balances are written again from the fresh seed.
-  resetDemoData() { const db = mediaDatabase(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store;"); clearInventoryLog(db); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); startInventoryTracking(db); synchronizeAllProductReviewSummaries(); }
+  resetDemoData() { const db = mediaDatabase(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store; DELETE FROM media_folders;"); clearInventoryLog(db); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); startInventoryTracking(db); ensureMenus(db); ensureMetaobjects(db); synchronizeAllProductReviewSummaries(); }
 };
 
 export type StorefrontProduct = {
