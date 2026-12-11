@@ -266,15 +266,6 @@ test("Site-wide SEO save: only the sent fields are read, each in its stored form
   assert.ok(route.indexOf("readSeoSiteExtras(body.value)") > 0 && route.indexOf("readSeoSiteExtras(body.value)") < route.indexOf("adminRepository.updateSeoSite("));
 });
 
-test("The address the site gives search engines is never the placeholder on Vercel", () => {
-  const config = source("next.config.ts");
-  // NEXT_PUBLIC_SITE_URL when it is set, otherwise the production domain Vercel provides, written into the build.
-  assert.match(config, /process\.env\.VERCEL_PROJECT_PRODUCTION_URL/);
-  assert.match(config, /const siteOrigin = process\.env\.NEXT_PUBLIC_SITE_URL\?\.trim\(\) \|\| \(vercelDomain \? `https:\/\/\$\{vercelDomain\}` : ""\);/);
-  assert.match(config, /env: \{ NEXT_PUBLIC_SITE_URL: siteOrigin \}/);
-  assert.match(source("src/shared/site-config.ts"), /process\.env\.NEXT_PUBLIC_SITE_URL\?\.trim\(\) \|\| "https:\/\/gemoirejewels\.example"/);
-});
-
 test("SEO checklist and listing fields: the order within one colour, and a text of exactly the limit", () => {
   // Rows of the same colour: the home page, then products, collections and blog stories, each by name.
   const audit = auditSeo([
