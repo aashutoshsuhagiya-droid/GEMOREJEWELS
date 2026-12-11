@@ -252,11 +252,13 @@ export function ProductsListScreen({ data, initialQuery, initialDays }: { data: 
           </div>
           <ul className="divide-y divide-[#efebe5]" aria-label="Products">{paged.rows.map(row => {
             const text = inventoryText(row);
-            return <li key={row.id} className={`relative flex items-start gap-2 py-2.5 pl-1.5 pr-3 ${selected.has(row.id) ? "bg-[#f5f9f5]" : ""}`}>
+            return <li key={row.id} className={`flex items-start gap-2 py-2.5 pl-1.5 pr-3 ${selected.has(row.id) ? "bg-[#f5f9f5]" : ""}`}>
               <CheckboxCell><CheckboxInput checked={selected.has(row.id)} onChange={() => toggle(row.id)} label={`Select ${row.name}`}/></CheckboxCell>
+              <div className="relative flex min-w-0 flex-1 items-start gap-2">
               <Thumb src={row.image ? previewSrc(row.image, 96) : ""} size={44}/>
               <div className="min-w-0 flex-1">
-                {/* The link covers the whole row, so a tap anywhere but on the check box opens the product. */}
+                {/* The link covers the row beside the check box, so a tap anywhere else opens the product. It stops at
+                    the check box: Chrome on a phone moves a tap to the bigger target when the two overlap. */}
                 <Link href={editHref(row)} className={`line-clamp-2 text-sm font-medium leading-5 text-[#232323] after:absolute after:inset-0 after:content-[''] ${ui.focusRing}`}>{row.name}</Link>
                 <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#5f5a55]">
                   <StatusPill tone={statusTone[row.status]}>{statusLabel[row.status]}</StatusPill>
@@ -265,6 +267,7 @@ export function ProductsListScreen({ data, initialQuery, initialDays }: { data: 
                 <p className="mt-0.5 text-xs text-[#5f5a55]"><span className={text.out ? "text-[#b42318]" : ""}>{text.count}</span>{text.rest}</p>
               </div>
               <span className="self-center pt-0.5 text-[13px] tabular-nums text-[#4a4744]">{price(row.priceUsd)}</span>
+              </div>
             </li>;
           })}</ul>
         </div>

@@ -29,6 +29,8 @@ import { claimPathWrites, movedPathWrites } from "@/lib/seo-rules";
 import { migrateLegacyDiscount, quoteInUsd, toCents, fromCents, type DiscountQuote, type LegacyDiscount, type PricingLine } from "@/lib/discounts";
 import { ensureMenus } from "@/lib/menu-store";
 import { ensureMetaobjects } from "@/lib/metaobject-store";
+import { fulfilOrder } from "@/lib/order-store";
+import type { CheckoutLineSnapshot } from "@/lib/abandoned-checkouts";
 import { DiscountsChangedError, collectionDiscountProblem, moveLegacyDiscounts, orderDiscounts, priceBagFor, productDiscountProblem, recordDiscountUse, type Membership as DiscountMembership } from "@/lib/discount-store";
 
 type Sqlite = Database.Database;
@@ -708,6 +710,18 @@ function pricingLines(items: StorefrontLineInput[], selections: StorefrontSelect
   return selections.map((selection, index) => ({ key: typeof items[index]?.key === "string" ? items[index].key! : String(index), productId: selection.product.id, unitCents: toCents(selection.price), quantity: selection.quantity }));
 }
 
+// What a priced bag comes to as an order: the tax on what is left after the discounts, then the shipping. Checkout
+// and the draft editor's preview both read it here, so a draft shows the total its order will have.
+function orderTotals(priced: { subtotal: number; discountTotal: number; freeShipping: boolean }, settings: StoreSettings) {
+  const subtotal = fromCents(priced.subtotal);
+  const discountAmount = fromCents(priced.discountTotal);
+  const taxableSubtotal = fromCents(priced.subtotal - priced.discountTotal);
+  const gstAmount = Math.round(taxableSubtotal * settings.billing.gstRate / 100);
+  const shipping = priced.freeShipping || taxableSubtotal >= settings.freeShippingThreshold ? 0 : 16;
+  const totalUsd = fromCents(priced.subtotal - priced.discountTotal + toCents(gstAmount) + toCents(shipping));
+  return { subtotal, discountAmount, gstAmount, shipping, totalUsd };
+}
+
 // The built-in pages' products, which the discount rules need for a discount that names one.
 const discountMembership: DiscountMembership = { builtInProductIds: slug => builtInProductIds(slug) };
 
@@ -844,24 +858,76 @@ export const adminRepository = {
     const selections = selectStorefrontProducts(input.items);
     return quoteInUsd(priceBagFor(db, discountMembership, { lines: pricingLines(input.items, selections), codes: input.codes, email: input.email }));
   },
+  // What an order for these lines would come to right now, priced and checked against the stock as checkout does
+  // (Admin → Orders → Drafts shows it before the order is made). It throws checkout's own refusals.
+  quoteOrder(input: { items: StorefrontLineInput[]; codes?: unknown; email?: unknown }) {
+    if (!input.items.length) throw new Error("Your bag is empty.");
+    const db = database();
+    const settings = currentSettings();
+    const selections = selectStorefrontProducts(input.items);
+    const priced = priceBagFor(db, discountMembership, { lines: pricingLines(input.items, selections), codes: input.codes, email: input.email });
+    const quote = quoteInUsd(priced);
+    return {
+      lines: selections.map((selection, index) => ({ productId: selection.product.id, name: selection.product.name, variant: selection.variant, unit: selection.price, quantity: selection.quantity, discount: quote.lines[index]?.discount ?? 0 })),
+      applied: quote.applied.map(item => ({ label: item.label, method: item.method, type: item.type, amount: item.amount })),
+      codes: quote.codes,
+      gstRate: settings.billing.gstRate,
+      ...orderTotals(priced, settings),
+    };
+  },
+  // The bag as a record for Admin → Orders → Abandoned checkouts, each line priced from the server's own prices. A
+  // line the product page would no longer offer (product gone, metal or size dropped) is left out. Stock is not
+  // checked: this is a record of what the shopper wanted, not an order.
+  checkoutLines(items: ReadonlyArray<Record<string, unknown>>): CheckoutLineSnapshot[] {
+    const products = entityList("products");
+    return items.slice(0, 20).flatMap(item => {
+      const product = products.find(candidate => candidate.slug === item.slug && candidate.status === "active");
+      if (!product) return [];
+      const offer = toStorefrontProduct(product);
+      const metal = parseMetal(typeof item.metal === "string" ? item.metal : offer.metal);
+      const carat = typeof item.carat === "string" ? item.carat : product.carat;
+      if (!metal || !offer.metals.some(choice => choice.name === metal) || !caratChoices(offer).includes(carat)) return [];
+      const quantity = Math.max(1, Math.min(9, Math.floor(Number(item.quantity) || 1)));
+      const ringSize = product.jewelryType === "ring" && isRingSize(item.ringSize) ? item.ringSize : undefined;
+      const engraving = product.jewelryType === "ring" && typeof item.engraving === "string" && item.engraving && !engravingError(item.engraving) ? normalizeEngraving(item.engraving) : undefined;
+      const variant = [carat, metal, product.setting, ringSize && ringSizeText(ringSize), engraving && engravingText(engraving)].filter(Boolean).join(" · ");
+      const image = product.images?.find(picture => picture.isPrimary)?.src ?? product.images?.[0]?.src ?? "";
+      return [{ productId: product.id, slug: product.slug, name: product.name, image, variant, metal, carat, ...(ringSize ? { ringSize } : {}), ...(engraving ? { engraving } : {}), quantity, unit: productPrice(offer, metal, carat) }];
+    });
+  },
+  // The products a draft order can hold, each with the metals and diamond sizes its page offers and what every
+  // combination costs. The editor shows these; the order is still priced on the server when it is made.
+  draftCatalog() {
+    return entityList("products").filter(product => product.status === "active").map(product => {
+      const offer = toStorefrontProduct(product);
+      const carats = caratChoices(offer);
+      const available = storedAvailable(product, offeredMetals(product));
+      return {
+        id: product.id, slug: product.slug, name: product.name, sku: product.sku, isRing: product.jewelryType === "ring",
+        image: product.images?.find(image => image.isPrimary)?.src ?? product.images?.[0]?.src ?? "",
+        metal: offer.metal as string, carat: product.carat, metals: offer.metals.map(choice => choice.name as string), carats,
+        prices: Object.fromEntries(offer.metals.flatMap(choice => carats.map(carat => [`${choice.name}|${carat}`, productPrice(offer, choice.name, carat)]))) as Record<string, number>,
+        available: Object.fromEntries(offer.metals.map(choice => [choice.name, available[choice.name] ?? 0])) as Record<string, number>,
+        continueSelling: product.continueSelling === true,
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+  },
   // The discounts are priced again inside the order's transaction, with the checkout email. expectedDiscount is the
   // discount total the shopper saw: when the bag would now get less, no order is placed (DiscountsChangedError).
-  createStorefrontOrder(input: { customer: { name: string; email: string; address: string }; items: StorefrontLineInput[]; codes?: unknown; expectedDiscount?: unknown }) {
+  // admin: the order is made in Admin → Orders → Drafts, not by a shopper. It is priced, checked against the stock and
+  // counted exactly as a checkout order is; only who placed it, whether it is already paid, and its note and tags differ.
+  createStorefrontOrder(input: { customer: { name: string; email: string; address: string; phone?: string }; items: StorefrontLineInput[]; codes?: unknown; expectedDiscount?: unknown; admin?: { actor: string; paid: boolean; note?: string; tags?: string[] } }) {
     if (!input.items.length) throw new Error("Your bag is empty.");
     const db = database();
     return db.transaction(() => {
       const settings = currentSettings();
-      const paymentCaptured = settings.paymentEnabled;
+      const paymentCaptured = input.admin ? input.admin.paid : settings.paymentEnabled;
+      const placedBy = input.admin?.actor;
       const products = selectStorefrontProducts(input.items);
       const priced = priceBagFor(db, discountMembership, { lines: pricingLines(input.items, products), codes: input.codes, email: input.customer.email });
       if (typeof input.expectedDiscount === "number" && Number.isFinite(input.expectedDiscount) && priced.discountTotal < toCents(input.expectedDiscount)) throw new DiscountsChangedError(quoteInUsd(priced));
       const createdAt = new Date().toISOString();
-      const subtotal = fromCents(priced.subtotal);
-      const discountAmount = fromCents(priced.discountTotal);
-      const taxableSubtotal = fromCents(priced.subtotal - priced.discountTotal);
-      const gstAmount = Math.round(taxableSubtotal * settings.billing.gstRate / 100);
-      const shipping = priced.freeShipping || taxableSubtotal >= settings.freeShippingThreshold ? 0 : 16;
-      const totalUsd = fromCents(priced.subtotal - priced.discountTotal + toCents(gstAmount) + toCents(shipping));
+      const { subtotal, discountAmount, gstAmount, shipping, totalUsd } = orderTotals(priced, settings);
       const appliedDiscounts = orderDiscounts(priced.applied);
       const totalAud = Math.round(totalUsd * STATIC_USD_RATES.AUD);
       const email = input.customer.email.trim().toLowerCase();
@@ -871,12 +937,12 @@ export const adminRepository = {
       const customer: Customer = existingCustomer ? { ...existingCustomer, name: customerName, address: input.customer.address.trim() || existingCustomer.address, totalSpent: existingCustomer.totalSpent + (paymentCaptured ? totalUsd : 0), orderCount: existingCustomer.orderCount + 1, baseCurrency: "USD" } : { id: `cust-${crypto.randomUUID()}`, name: customerName, email, tags: [], totalSpent: paymentCaptured ? totalUsd : 0, orderCount: 1, notes: "", address: input.customer.address.trim() || "Address supplied at checkout", createdAt, vasStatus: "None", baseCurrency: "USD" };
       const orderNumber = Math.max(0, ...entityList("orders").map(order => Number(order.code.split("-").at(-1)) || 0)) + 1;
       const invoiceNumber = Math.max(0, ...entityList("invoices").map(invoice => Number(invoice.number.split("-").at(-1)) || 0)) + 1;
-      const order: Order = { id: `order-${crypto.randomUUID()}`, code: `GM-2026-${String(orderNumber).padStart(4, "0")}`, customerId: customer.id, items: products.map(item => ({ productId: item.product.id, variant: item.variant, qty: item.quantity, lineTotal: item.price * item.quantity, hsnCode: hsnForProduct(item.product, settings), metal: item.metal })), subtotal, gstRate: settings.billing.gstRate, gstAmount, shipping, totalAud, totalUsd, status: paymentCaptured ? "Processing" : "Pending", paymentStatus: paymentCaptured ? "Paid" : "Pending", paymentMethod: paymentCaptured ? "Mock card" : "Awaiting manual payment", createdAt, timeline: paymentCaptured ? [{ stage: "Order created", at: createdAt }, { stage: "Payment received", at: createdAt }] : [{ stage: "Order created", at: createdAt }], craftStage: 0, discountCode: appliedDiscounts.map(item => item.label).join(", ") || undefined, discountAmount: discountAmount || undefined, discounts: appliedDiscounts, baseCurrency: "USD" };
+      const order: Order = { id: `order-${crypto.randomUUID()}`, code: `GM-2026-${String(orderNumber).padStart(4, "0")}`, customerId: customer.id, items: products.map(item => ({ productId: item.product.id, variant: item.variant, qty: item.quantity, lineTotal: item.price * item.quantity, hsnCode: hsnForProduct(item.product, settings), metal: item.metal })), subtotal, gstRate: settings.billing.gstRate, gstAmount, shipping, totalAud, totalUsd, status: paymentCaptured ? "Processing" : "Pending", paymentStatus: paymentCaptured ? "Paid" : "Pending", paymentMethod: paymentCaptured ? (input.admin ? "Manual payment" : "Mock card") : "Awaiting manual payment", createdAt, timeline: [{ stage: input.admin ? "Order created from a draft" : "Order created", at: createdAt, ...(placedBy ? { by: placedBy } : {}) }, ...(paymentCaptured ? [{ stage: "Payment received", at: createdAt, ...(placedBy ? { by: placedBy } : {}) }] : [])], craftStage: 0, source: input.admin ? "Draft order" : "Online Store", shipTo: { name: customerName, address: input.customer.address.trim(), ...(input.customer.phone?.trim() ? { phone: input.customer.phone.trim() } : {}) }, ...(input.admin?.note ? { notes: input.admin.note } : {}), ...(input.admin?.tags?.length ? { tags: input.admin.tags } : {}), discountCode: appliedDiscounts.map(item => item.label).join(", ") || undefined, discountAmount: discountAmount || undefined, discounts: appliedDiscounts, baseCurrency: "USD" };
       const invoice: Invoice | undefined = paymentCaptured ? { id: `invoice-${crypto.randomUUID()}`, number: `${settings.billing.prefix}2026-${String(invoiceNumber).padStart(4, "0")}`, orderId: order.id, customerId: customer.id, issuedAt: createdAt, dueAt: createdAt, lines: order.items.map((item, index) => ({ desc: `${products[index].product.name} · ${item.variant}`, hsn: item.hsnCode, qty: item.qty, rate: Math.round(item.lineTotal / item.qty), amount: item.lineTotal })), subtotal, cgst: settings.billing.splitGst ? Math.floor(gstAmount / 2) : gstAmount, sgst: settings.billing.splitGst ? gstAmount - Math.floor(gstAmount / 2) : 0, shipping, totalAud, totalUsd: order.totalUsd, status: "paid", stampDate: createdAt, method: order.paymentMethod, discountCode: order.discountCode, discountAmount: order.discountAmount, billingSnapshot: invoiceBillingSnapshot(settings), baseCurrency: "USD" } : undefined;
       put(db, "customers", customer); put(db, "orders", order); if (invoice) put(db, "invoices", invoice);
       // The pieces leave Available and become Committed. changeStock writes each product once, with every metal's
       // change in it: two lines of the same piece both carry the same starting record.
-      changeStock(db, { event: "Order placed", actor: CHECKOUT_ACTOR, orderId: order.id, orderCode: order.code }, products.map(item => ({ productId: item.product.id, metal: item.metal, available: -item.quantity, committed: item.quantity })));
+      changeStock(db, { event: "Order placed", actor: placedBy ?? CHECKOUT_ACTOR, orderId: order.id, orderCode: order.code }, products.map(item => ({ productId: item.product.id, metal: item.metal, available: -item.quantity, committed: item.quantity })));
       put(db, "craft", { id: order.id, orderId: order.id, stage: 0, dates: [createdAt], expectedDates: [createdAt, isoDaysAgo(-14), isoDaysAgo(-28), isoDaysAgo(-42)], blocked: false });
       recordDiscountUse(db, priced.applied);
       return { order, invoice };
@@ -888,6 +954,7 @@ export const adminRepository = {
       const order = entityGet("orders", id);
       if (!order) throw new Error("Order not found");
       if (order.paymentStatus === "Refunded") throw new Error("A refunded order cannot be marked paid.");
+      if (order.status === "Cancelled" && order.paymentStatus !== "Paid") throw new Error(`${order.code} is cancelled, so it cannot be marked as paid.`);
       const existingInvoice = entityList("invoices").find(invoice => invoice.orderId === id);
       const paymentWasCaptured = order.paymentStatus === "Paid";
       if (paymentWasCaptured && existingInvoice && existingInvoice.status !== "due") return { order, invoice: existingInvoice };
@@ -957,24 +1024,15 @@ export const adminRepository = {
       return { order: paid, invoice };
     })();
   },
-  // Shipping takes the pieces out of Committed and On hand. Only an open order can be shipped, so a second call
-  // cannot take them out twice.
+  // Shipping takes the pieces out of Committed and On hand (fulfilOrder in src/lib/order-store.ts, which Admin →
+  // Orders calls with the carrier and tracking number the admin typed). This older action ships with no tracking.
   markShipped(id: string, actor = "Admin") {
-    const db = database();
-    return db.transaction(() => {
-      const order = entityGet("orders", id);
-      if (!order) throw new Error("Order not found");
-      if (!isOpenOrder(order.status)) throw new Error(`${order.code} is ${order.status.toLowerCase()} and cannot be marked as shipped.`);
-      const shippedAt = new Date().toISOString();
-      const shipped: Order = { ...order, status: "Shipped", trackingCode: order.trackingCode ?? `GMX${Math.floor(10000000 + Math.random() * 89999999)}`, craftStage: 3, timeline: [...order.timeline, { stage: "Shipped", at: shippedAt }] };
-      const craft = entityGet("craft", id);
-      const held = orderStock(db, order);
-      put(db, "orders", shipped);
-      put(db, "craft", craft ? { ...craft, stage: 3, dates: [...craft.dates, shippedAt] } : { id, orderId: id, stage: 3, dates: [shippedAt], expectedDates: [], blocked: false });
-      changeStock(db, { event: "Order shipped", actor, orderId: order.id, orderCode: order.code }, held.map(line => ({ productId: line.productId, metal: line.metal, available: 0, committed: -line.quantity })));
-      return shipped;
-    })();
+    const answer = fulfilOrder(database(), id, {}, actor);
+    if (answer.status !== 200) throw new Error(answer.error);
+    return answer.order;
   },
+  // Admin → Orders (src/lib/order-store.ts, src/lib/draft-order-store.ts), with the database opened the same way as the rest.
+  orders<T>(work: (db: Sqlite) => T): T { return work(database()); },
   // Cancelling releases the order's Committed pieces: back into Available, or out of On hand when they are not put
   // back. Payment is not touched here. A paid order is refunded afterwards with refundInvoice.
   cancelOrder(id: string, restock: boolean, actor = "Admin") {

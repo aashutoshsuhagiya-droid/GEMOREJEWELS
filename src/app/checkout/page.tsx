@@ -61,6 +61,15 @@ export default function CheckoutPage() {
     return () => { active = false; };
   }, []);
 
+  // The first step is done: the checkout is kept, so the store can see it in Admin → Orders → Abandoned checkouts
+  // if the shopper leaves now. Nothing waits for the answer, and a failure changes nothing for the shopper.
+  function saveProgress() {
+    void fetch("/api/checkout/progress", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ customer: { name: `${values.firstName} ${values.lastName}`.trim(), email: values.email, address: [values.address, values.city, values.postcode].filter(Boolean).join(", ") }, items: items.map(bagLine), codes }),
+    }).catch(() => undefined);
+  }
+
   async function placeOrder() {
     if (!items.length) { setNotice("Your bag is empty. Choose a piece before checking out."); return; }
     setSubmitting(true); setNotice("");
@@ -134,7 +143,7 @@ export default function CheckoutPage() {
         {notice ? <p className="promo-message" role="alert">{notice}</p> : null}
         <button className="button" type="button" disabled={submitting} style={{ marginTop: 25 }} onClick={() => {
           if (step === 0 && (!values.email || !values.firstName || !values.lastName || !values.address || !values.city || !values.postcode)) { setNotice("Please complete your delivery details before continuing."); return; }
-          if (step === 0) { quoteBeforeEmail.current = quote; setDiscountNotice([]); setEmail(values.email); }
+          if (step === 0) { quoteBeforeEmail.current = quote; setDiscountNotice([]); setEmail(values.email); saveProgress(); }
           if (step === 2) void placeOrder(); else { setNotice(""); setStep(current => current + 1); }
         }}>{submitting ? (settings.paymentEnabled ? "Placing mock order…" : "Submitting order…") : step === 2 ? (settings.paymentEnabled ? "Place mock order" : "Submit order for payment") : "Continue"}</button>
       </section>

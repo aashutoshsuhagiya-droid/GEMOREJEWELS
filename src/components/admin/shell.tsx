@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AdminProduct, CreditNote, Customer, Invoice, InvoiceStatus, Order, OrderStatus, PaymentStatus } from "@/shared/admin-types";
 import type { AdminSession } from "@/lib/admin-auth";
 import { AdminSidebar } from "./sidebar";
@@ -94,6 +94,9 @@ type OperationsContextValue = {
   refundInvoice: (id: string) => CreditNote | undefined;
   updateCustomer: (id: string, update: Partial<Customer>) => void;
   mergeCustomers: (sourceId: string, targetId: string) => void;
+  // Reads the orders, customers, invoices and credit notes again. The Orders pages save through their own routes
+  // and call this, so the dashboard and the other screens that read this context show what was saved.
+  reload: () => void;
 };
 
 const OperationsContext = createContext<OperationsContextValue | null>(null);
@@ -108,6 +111,8 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
 
   // The shell remains useful without a session, but an authenticated admin is hydrated
   // from the shared repository through its server-only API boundary.
+  const [loads, setLoads] = useState(0);
+  const reload = useCallback(() => setLoads(count => count + 1), []);
   useEffect(() => {
     let active = true;
     const load = async () => {
@@ -129,7 +134,7 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
     };
     void load();
     return () => { active = false; };
-  }, []);
+  }, [loads]);
 
   const save = (resource: string, value: object) => {
     void fetch(`/api/admin/${resource}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }) }).then((response) => {
@@ -168,7 +173,8 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
   const markShipped = (id: string) => {
     const order = orders.find((item) => item.id === id);
     if (!order) return undefined;
-    const trackingCode = `GEM-${Math.floor(100000 + Math.random() * 899999)}`;
+    // No tracking number is made up: the order page asks for the carrier's own (Mark as fulfilled).
+    const trackingCode = order.trackingCode;
     const shipped: Order = { ...order, status: "Shipped", craftStage: 3, trackingCode, timeline: [...order.timeline, { stage: "Shipped", at: new Date().toISOString() }] };
     setOrders((current) => current.map((item) => item.id === id ? shipped : item));
     void fetch("/api/admin/orders", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "mark-shipped", id }) }).then(async (response) => {
@@ -229,7 +235,7 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
     void fetch("/api/admin/customers", { method: "DELETE", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: sourceId }) }).catch(() => undefined);
   };
 
-  const value = useMemo<OperationsContextValue>(() => ({ products, orders, customers, invoices, creditNotes, getCustomer, updateOrder, markOrderPaid, markShipped, cancelOrder, refundInvoice, updateCustomer, mergeCustomers }), [products, orders, customers, invoices, creditNotes]);
+  const value = useMemo<OperationsContextValue>(() => ({ products, orders, customers, invoices, creditNotes, getCustomer, updateOrder, markOrderPaid, markShipped, cancelOrder, refundInvoice, updateCustomer, mergeCustomers, reload }), [products, orders, customers, invoices, creditNotes, reload]);
   return <OperationsContext.Provider value={value}>{children}</OperationsContext.Provider>;
 }
 
@@ -274,7 +280,7 @@ function CommandPalette({ onClose }: { onClose: () => void }) {
   const needle = query.trim().toLowerCase();
   const results = [
     ...products.filter((product) => !needle || `${product.name} ${product.sku} ${product.id}`.toLowerCase().includes(needle)).slice(0, 4).map((product) => ({ key: product.id, title: product.name, subtitle: product.sku, href: `/admin/products/${product.slug}` })),
-    ...orders.filter((order) => !needle || order.code.toLowerCase().includes(needle)).slice(0, 4).map((order) => ({ key: order.id, title: order.code, subtitle: "Order", href: "/admin/orders" })),
+    ...orders.filter((order) => !needle || order.code.toLowerCase().includes(needle)).slice(0, 4).map((order) => ({ key: order.id, title: order.code, subtitle: "Order", href: `/admin/orders/${encodeURIComponent(order.id)}` })),
     ...customers.filter((customer) => !needle || `${customer.name} ${customer.email}`.toLowerCase().includes(needle)).slice(0, 4).map((customer) => ({ key: customer.id, title: customer.name, subtitle: customer.email, href: "/admin/customers" })),
     ...(["Products", "Reports", "Invoices"].filter((item) => !needle || item.toLowerCase().includes(needle)).map((item) => ({ key: item, title: item, subtitle: "Navigate", href: `/admin/${item.toLowerCase() === "products" ? "products" : item.toLowerCase()}` })))
   ];

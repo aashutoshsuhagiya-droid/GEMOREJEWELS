@@ -35,11 +35,19 @@ export type AdminProduct = {
 };
 // metal is written by checkout since stock is counted per metal. Older lines have it only inside the variant text.
 export type OrderItem = { productId: string; variant: string; qty: number; lineTotal: number; hsnCode: string; metal?: Metal };
-export type OrderTimelineEntry = { stage: string; at: string };
+// by: who did it, for entries written since Admin → Orders has its own page. comment: a note the admin left on the
+// timeline (stage holds its text); it is never read as a stage.
+export type OrderTimelineEntry = { stage: string; at: string; by?: string; comment?: boolean };
+// Where an order's pieces go: copied from the checkout or the draft when the order is placed, so a later change to
+// the customer's record does not change where a sent parcel went. Orders from before read the customer's address.
+export type OrderShipTo = { name: string; address: string; phone?: string };
 export type Order = {
   id: string; code: string; customerId: string; items: OrderItem[]; subtotal: number; gstRate: number; gstAmount: number;
   shipping: number; totalAud: number; totalUsd: number; status: OrderStatus; paymentStatus: PaymentStatus; paymentMethod: string;
   createdAt: string; timeline: OrderTimelineEntry[]; craftStage: 0 | 1 | 2 | 3; trackingCode?: string; notes?: string;
+  // Typed in Mark as fulfilled (src/lib/order-index.ts reads them). tags and archived are the admin's own filing:
+  // an archived order leaves the Open view. source: "Draft order" for an order made in the admin.
+  carrier?: string; trackingUrl?: string; tags?: string[]; archived?: boolean; source?: "Online Store" | "Draft order"; shipTo?: OrderShipTo;
   discountCode?: string; discountAmount?: number; baseCurrency?: "USD";
   // Each discount the order used (src/lib/discounts.ts), with what it took off. discountAmount is their total and
   // discountCode their labels joined with ", ", which is what the invoice prints. Orders from before have neither list.

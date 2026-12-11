@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminRepository } from "@/lib/admin-repository";
 import { DiscountsChangedError } from "@/lib/discount-store";
+import { CHECKOUT_COOKIE, completeCheckout } from "@/lib/abandoned-checkout-store";
 import { decodeStorefrontAccess, encodeStorefrontAccess, storefrontAccessCookie } from "@/lib/storefront-access";
 
 // codes: the discount codes in the bag, in the order they were added. expectedDiscount: the discount total (USD) the
@@ -27,9 +28,12 @@ export async function POST(request: NextRequest) {
       codes: body.codes,
       expectedDiscount: body.expectedDiscount,
     });
+    // The checkout this browser started (Admin → Orders → Abandoned checkouts) is completed, and the browser forgets it.
+    adminRepository.orders(db => completeCheckout(db, request.cookies.get(CHECKOUT_COOKIE)?.value, result.order));
     const existing = decodeStorefrontAccess(request.cookies.get(storefrontAccessCookie)?.value)?.orderIds ?? [];
     const response = NextResponse.json({ ...result, paymentRequired: result.order.paymentStatus === "Pending" }, { status: 201 });
     const access = encodeStorefrontAccess([...existing, result.order.id]);
+    response.cookies.delete(CHECKOUT_COOKIE);
     if (access) response.cookies.set(storefrontAccessCookie, access, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 60 * 60 * 24 * 90 });
     return response;
   } catch (error) {

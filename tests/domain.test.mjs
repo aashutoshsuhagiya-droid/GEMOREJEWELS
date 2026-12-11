@@ -748,7 +748,7 @@ test("store payment state controls invoice creation and pending-order messaging"
   const checkout = read("src/app/checkout/page.tsx");
   const settingsRoute = read("src/app/api/storefront/settings/route.ts");
 
-  assert.match(repository, /const paymentCaptured = settings\.paymentEnabled/, "checkout must read the live payment toggle");
+  assert.match(repository, /const paymentCaptured = input\.admin \? input\.admin\.paid : settings\.paymentEnabled/, "checkout must read the live payment toggle");
   assert.match(repository, /paymentStatus: paymentCaptured \? "Paid" : "Pending"/, "disabled payments must create pending orders");
   assert.match(repository, /if \(invoice\) put\(db, "invoices", invoice\)/, "pending orders must not persist an invoice");
   assert.match(repository, /billingSnapshot: invoiceBillingSnapshot\(settings\)/, "new invoices must snapshot billing settings");
@@ -2192,7 +2192,7 @@ test("the bag keeps one line per product, metal and diamond size, and stock is c
   }
   // Checkout hands every line to the one function that changes stock, which writes each product once.
   assert.doesNotMatch(repository, /products\.forEach\(item => put\(db, "products"/, "two lines of one product must not overwrite each other's stock");
-  assert.match(repository, /changeStock\(db, \{ event: "Order placed", actor: CHECKOUT_ACTOR, orderId: order\.id, orderCode: order\.code \}, products\.map\(item => \(\{ productId: item\.product\.id, metal: item\.metal, available: -item\.quantity, committed: item\.quantity \}\)\)\);/);
+  assert.match(repository, /changeStock\(db, \{ event: "Order placed", actor: placedBy \?\? CHECKOUT_ACTOR, orderId: order\.id, orderCode: order\.code \}, products\.map\(item => \(\{ productId: item\.product\.id, metal: item\.metal, available: -item\.quantity, committed: item\.quantity \}\)\)\);/);
   assert.match(repository, /hsnCode: hsnForProduct\(item\.product, settings\), metal: item\.metal \}\)\), subtotal,/, "checkout writes the metal on each order line");
   assert.match(inventoryStore, /const own = merged\.filter\(change => change\.productId === productId\);\s*const offered = offeredMetals\(product\);\s*const record = applyStockChanges\(product, offered, own\);\s*keepInPlace\(db, record\);/, "one record per product, with every metal's change in it");
   assert.doesNotMatch(repository, /stockByMetal:|stock: (product\.)?stock\s*[-+]/, "the repository itself never writes a quantity");
@@ -2418,15 +2418,22 @@ test("orders move stock only through the order actions, and the history is only 
   assert.match(route, /if \(body\.action === "cancel" && body\.id\) return NextResponse\.json\(adminRepository\.cancelOrder\(body\.id, body\.restock !== false, session\.email\)\);/, "the pieces are put back unless the box was unticked");
 
   const text = repository.replace(/\r\n/g, "\n");
-  const ship = text.slice(text.indexOf("  markShipped(id: string"), text.indexOf("  cancelOrder(id: string"));
+  // Shipping is fulfilOrder in src/lib/order-store.ts; adminRepository.markShipped calls it with no tracking.
+  assert.match(text, /markShipped\(id: string, actor = "Admin"\) \{\s*const answer = fulfilOrder\(database\(\), id, \{\}, actor\);/);
+  const orderStore = read("src/lib/order-store.ts").replace(/\r\n/g, "\n");
+  const ship = orderStore.slice(orderStore.indexOf("export function fulfilOrder("), orderStore.indexOf("export function updateTracking("));
   const cancel = text.slice(text.indexOf("  cancelOrder(id: string"), text.indexOf("  listInventory("));
   assert.ok(ship.length > 200 && cancel.length > 200);
-  for (const [action, written] of [[ship, 'put(db, "orders", shipped);'], [cancel, 'put(db, "orders", cancelled);']]) {
-    const check = action.indexOf("if (!isOpenOrder(order.status)) throw new Error(");
+  for (const [action, written, refusal, transaction] of [
+    [ship, 'write(db, "orders", shipped);', "if (!isOpenOrder(order.status)) return refuse(409, ", /return change\(db, id, order => \{/],
+    [cancel, 'put(db, "orders", cancelled);', "if (!isOpenOrder(order.status)) throw new Error(", /return db\.transaction\(\(\) => \{/],
+  ]) {
+    const check = action.indexOf(refusal);
     assert.ok(check > 0 && check < action.indexOf(written), "only an open order is shipped or cancelled, and that is checked before anything is written");
-    assert.match(action, /return db\.transaction\(\(\) => \{/);
+    assert.match(action, transaction);
     assert.ok(action.indexOf(written) < action.indexOf("changeStock(db, {"), "the order is written first, so the entry's Committed is read back from the orders");
   }
+  assert.match(orderStore, /function change\(db: Sqlite, id: unknown, work: \(order: Order\) => Order \| OrderAnswer\): OrderAnswer \{[\s\S]*?return db\.transaction\(\(\): OrderAnswer => \{[\s\S]*?\}\)\.immediate\(\);/, "every order change reads and writes in one transaction");
   assert.match(ship, /changeStock\(db, \{ event: "Order shipped", actor, orderId: order\.id, orderCode: order\.code \}, held\.map\(line => \(\{ productId: line\.productId, metal: line\.metal, available: 0, committed: -line\.quantity \}\)\)\);/);
   assert.match(cancel, /held\.map\(line => \(\{ productId: line\.productId, metal: line\.metal, available: restock \? line\.quantity : 0, committed: -line\.quantity \}\)\)/);
   assert.doesNotMatch(cancel, /paymentStatus/, "cancelling does not touch the payment");

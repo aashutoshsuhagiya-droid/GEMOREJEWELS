@@ -25,6 +25,8 @@ type CartContextValue = {
   quote: DiscountQuote | null; quoteState: "idle" | "busy" | "failed"; setQuote: (quote: DiscountQuote) => void;
   // Checkout sets the email once its first step is done: discounts for some customers are checked against it.
   email: string; setEmail: (email: string) => void;
+  // A recovery link (/checkout/recover/<token>) puts a checkout's pieces and codes back in place of the bag.
+  restore: (items: Array<Omit<CartItem, "key">>, codes: string[]) => void;
 };
 const CartContext = createContext<CartContextValue | null>(null);
 
@@ -125,7 +127,16 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     addItem: (product) => { const key = cartLineKey(product); setItems(current => { const found = current.find(item => item.key === key); return found ? current.map(item => item.key === key ? { ...item, quantity: item.quantity + 1 } : item) : [...current, { key, slug: product.slug, name: product.name, image: product.image, usdPrice: product.usdPrice, metal: product.metal, carat: product.carat, ringSize: product.ringSize, engraving: product.engraving, quantity: 1 }]; }); setOpen(true); },
     updateQuantity: (key, quantity) => { setItems(current => quantity <= 0 ? current.filter(item => item.key !== key) : current.map(item => item.key === key ? { ...item, quantity } : item)); },
     removeItem: key => { setItems(current => current.filter(item => item.key !== key)); },
-    clear: () => { setItems([]); codesRef.current = []; setCodes([]); setQuoteState(null); setOpen(false); }
+    clear: () => { setItems([]); codesRef.current = []; setCodes([]); setQuoteState(null); setOpen(false); },
+    restore: (lines, restoredCodes) => {
+      const merged = new Map<string, CartItem>();
+      for (const line of lines) { const key = cartLineKey(line); const found = merged.get(key); merged.set(key, found ? { ...found, quantity: found.quantity + line.quantity } : { ...line, key }); }
+      setItems([...merged.values()]);
+      const next = [...new Set(restoredCodes.map(normalizeCode).filter(Boolean))].slice(0, DISCOUNT_LIMITS.codesPerOrder);
+      codesRef.current = next;
+      setCodes(next);
+      setOpen(false);
+    }
   }), [items, isOpen, codes, addCode, removeCode, quote, quoteState, setQuote, email, setEmail]);
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }

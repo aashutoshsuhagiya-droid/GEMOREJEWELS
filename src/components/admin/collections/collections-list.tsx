@@ -160,17 +160,20 @@ export function CollectionsListScreen({ rows: initialRows, initialQuery }: { row
             <CheckboxCell><CheckboxInput checked={pageAll} indeterminate={!pageAll && pageSome} onChange={togglePage} disabled={!pageKeys.length} label="Select every collection on this page that can be deleted"/></CheckboxCell>
             <span>{pageAll ? "All on this page selected" : "Select all"}</span>
           </div>
-          <ul className="divide-y divide-[#efebe5]" aria-label="Collections">{paged.rows.map(row => <li key={row.key} className={`relative flex items-start gap-2 py-2.5 pl-1.5 pr-3 ${selected.has(row.key) ? "bg-[#f5f9f5]" : ""}`}>
+          <ul className="divide-y divide-[#efebe5]" aria-label="Collections">{paged.rows.map(row => <li key={row.key} className={`flex items-start gap-2 py-2.5 pl-1.5 pr-3 ${selected.has(row.key) ? "bg-[#f5f9f5]" : ""}`}>
             <CheckboxCell><SelectBox row={row} checked={selected.has(row.key)} onToggle={() => toggle(row.key)}/></CheckboxCell>
+            <div className="relative flex min-w-0 flex-1 items-start gap-2">
             <Thumb src={row.image ? previewSrc(row.image, 96) : ""} size={44}/>
             <div className="min-w-0 flex-1">
-              {/* The link covers the whole row, so a tap anywhere but on the check box opens the collection. */}
+              {/* The link covers the row beside the check box, so a tap anywhere else opens the collection. It stops
+                  at the check box: Chrome on a phone moves a tap to the bigger target when the two overlap. */}
               <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <Link href={editHref(row)} className={`line-clamp-2 text-sm font-medium leading-5 text-[#232323] after:absolute after:inset-0 after:content-[''] ${ui.focusRing}`}>{row.title}</Link>
                 {row.hidden ? <StatusPill tone="red">Hidden</StatusPill> : null}
               </span>
               <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#5f5a55]"><StatusPill tone={kindTone[row.kind]}>{kindLabel[row.kind]}</StatusPill><span>{plural(row.count, "product")}</span></p>
               {row.conditions ? <p className="mt-1 line-clamp-2 text-xs leading-5 text-[#737373]">{row.conditions}</p> : null}
+            </div>
             </div>
           </li>)}</ul>
         </div>
