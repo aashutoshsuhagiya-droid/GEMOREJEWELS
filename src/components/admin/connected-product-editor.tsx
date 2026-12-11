@@ -13,6 +13,7 @@ import { DIAMOND_SIZES, caratValue, diamondSizeError, isDiamondSizePrice, type D
 import { metalChoices, metalError, metalOptions, type MetalChoice, type MetalPrices } from "@/lib/product-options";
 import type { Metal } from "@/data/products";
 import { PRODUCT_IMAGE_SIZE, sizeLabel, sizeVerdict } from "@/lib/site-images";
+import { tidyHandle, typedHandle } from "@/lib/url-handle";
 import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
 import { LOW_STOCK_DEFAULT, openingStockError, stockSettingsError } from "@/lib/inventory";
 import { ProductInventoryBlock } from "./product-inventory-block";
@@ -32,7 +33,7 @@ const MAX_IMAGES = 8;
 // The metal the product opens on first, then the others in the order of metalOptions.
 const orderMetals = (first: Metal, metals: Metal[]) => [first, ...metalOptions.map((option) => option.name).filter((name) => name !== first && metals.includes(name))];
 const startingMetals = (initial?: AdminProduct): MetalChoice[] => initial ? metalChoices(initial) : [{ name: "18K Yellow Gold", usdAdjustment: 0 }];
-const slugify = (text: string) => text.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+const slugify = (text: string) => tidyHandle(text);
 const toolbarButton = "inline-flex h-8 min-h-0 min-w-8 items-center justify-center rounded-md px-2 text-sm text-[#303030] hover:bg-[#f1f0ee] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#236339]";
 const primaryButton = "inline-flex min-h-9 items-center justify-center whitespace-nowrap rounded-lg bg-[#1f2b22] px-4 text-[13px] font-semibold text-white shadow-[0_1px_0_rgba(0,0,0,0.2)] hover:bg-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#236339] disabled:cursor-not-allowed disabled:opacity-50";
 const money = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -204,7 +205,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const enteredSizePrices: DiamondSizePrices = Object.fromEntries(DIAMOND_SIZES.flatMap(size => sizePrices[size].trim() && caratValue(size) !== caratValue(carat) ? [[size, Number(sizePrices[size])]] : []));
   const diamondSizePrices: DiamondSizePrices = sizesOn ? enteredSizePrices : Object.fromEntries(Object.entries(enteredSizePrices).filter(([, price]) => isDiamondSizePrice(price)));
   const sizeError = diamondSizeError({ carat, priceUsd: Number(priceUsd), diamondSizeOptions: sizesOn, diamondSizePrices });
-  const detailsValid = Boolean(name.trim() && slug.trim() && Number(priceUsd) > 0 && primaryImage?.src.trim() && handPickedCount && metal.length);
+  const detailsValid = Boolean(name.trim() && tidyHandle(slug) && Number(priceUsd) > 0 && primaryImage?.src.trim() && handPickedCount && metal.length);
   // Only the ticked metals are sent. An empty box is missing, not 0.
   const metalPrices: MetalPrices = Object.fromEntries(metal.flatMap((name) => metalAmounts[name]?.trim() ? [[name, Number(metalAmounts[name])]] : []));
   const metalsError = metalError({ metal, metalPrices, priceUsd: Number(priceUsd), diamondSizeOptions: sizesOn, diamondSizePrices });
@@ -219,7 +220,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
     : !primaryImage?.src.trim() ? "Add at least one photo under Media."
     : !metal.length ? "Tick at least one metal under Variants."
     : !handPickedCount ? "Choose at least one collection under Product organization."
-    : !slug.trim() ? "Add a URL handle under Search engine listing."
+    : !tidyHandle(slug) ? "Add a URL handle under Search engine listing."
     : optionError;
   const preview = useMemo(() => ({
     slug: slug || "preview",
@@ -264,9 +265,16 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
     if (!slugEdited) setSlug(slugify(nextName));
   }
 
-  function handleSlugChange(nextSlug: string) {
-    setSlug(slugify(nextSlug));
+  // A hyphen stays where it is typed; the handle is tidied when the field is left. Emptying it goes back to following the name.
+  function handleSlugChange(input: HTMLInputElement) {
+    setSlug(typedHandle(input));
     setSlugEdited(true);
+  }
+
+  function handleSlugBlur() {
+    const tidy = tidyHandle(slug);
+    setSlug(tidy || slugify(name));
+    if (!tidy) setSlugEdited(false);
   }
 
   function updateImage(index: number, patch: Partial<ProductImage>) {
@@ -410,7 +418,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
       const normalizedOgImage = ogImage.trim() || normalizedImages.find((image) => image.isPrimary)?.src || placeholder;
       const value: AdminProduct = {
         id: productId,
-        slug: slug || slugify(name),
+        slug: tidyHandle(slug) || slugify(name),
         name: name.trim(),
         collectionIds: selectedCollectionIds,
         metal,
@@ -614,7 +622,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
             <div className="mt-4 grid gap-4 border-t border-[#eeeae5] pt-4">
               <label className={labelText}>Page title<input value={metaTitle} onChange={(event) => setMetaTitle(event.target.value)} className={inputClass} /><CharactersUsed value={metaTitle} limit={60} /></label>
               <label className={labelText}>Meta description<textarea value={metaDescription} onChange={(event) => setMetaDescription(event.target.value)} rows={3} className={`${inputClass} resize-y`} /><CharactersUsed value={metaDescription} limit={160} /></label>
-              <label className={labelText}>URL handle<span className="mt-1 flex min-w-0 items-stretch overflow-hidden rounded-lg border border-[#cfcac4] focus-within:border-[#236339] focus-within:ring-2 focus-within:ring-[#236339]/20"><span className="flex items-center bg-[#f7f6f4] px-3 text-sm text-[#6d6a66]">products/</span><input value={slug} onChange={(event) => handleSlugChange(event.target.value)} className="min-h-10 min-w-0 flex-1 border-0 px-2 text-sm outline-none" /></span><span className={`${hintText} break-all`}>{siteUrl(`/products/${slug}`)}</span></label>
+              <label className={labelText}>URL handle<span className="mt-1 flex min-w-0 items-stretch overflow-hidden rounded-lg border border-[#cfcac4] focus-within:border-[#236339] focus-within:ring-2 focus-within:ring-[#236339]/20"><span className="flex items-center bg-[#f7f6f4] px-3 text-sm text-[#6d6a66]">products/</span><input value={slug} onChange={(event) => handleSlugChange(event.currentTarget)} onBlur={handleSlugBlur} autoCapitalize="none" autoCorrect="off" spellCheck={false} className="min-h-10 min-w-0 flex-1 border-0 px-2 text-sm outline-none" /></span><span className={`${hintText} break-all`}>{siteUrl(`/products/${slug}`)}</span></label>
               <label className={labelText}>Social share image<input value={ogImage} onChange={(event) => setOgImage(event.target.value)} placeholder="Defaults to the primary photo" className={inputClass} /><span className={hintText}>Shown when the page is shared on WhatsApp, Facebook and similar.</span></label>
               <label className="flex items-center gap-2 text-[13px] text-[#303030]"><input type="checkbox" checked={jsonLd} onChange={(event) => setJsonLd(event.target.checked)} className="h-4 min-h-0 w-4" /> Give Google the product&apos;s price, stock and reviews (Product and Review structured data)</label>
             </div>

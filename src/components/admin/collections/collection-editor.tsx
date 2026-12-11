@@ -7,6 +7,7 @@ import type { Collection, CollectionCondition, CollectionRule } from "@/shared/a
 import type { CollectionEditorData, EditorProduct } from "@/lib/collection-admin";
 import { COLLECTION_LIMITS, collectionHandleError, defaultCondition, defaultConditionValue, handleFromTitle, matchesRule, ruleError, ruleField, ruleFields } from "@/lib/collection-rules";
 import { sameStoredText } from "@/lib/rich-text-editor";
+import { tidyHandle, typedHandle } from "@/lib/url-handle";
 import { COLLECTION_IMAGE_SIZE, sizeLabel } from "@/lib/site-images";
 import { StatusPill } from "../catalog/admin-ui";
 import { IMAGE_ACCEPT, previewSrc, uploadImage } from "../image-upload";
@@ -132,9 +133,11 @@ export function CollectionEditor({ data, siteHost }: { data: CollectionEditorDat
   }, [memberIds, products, search]);
 
   const titleProblem = !form.name.trim() ? "Enter a title." : form.name.trim().length > COLLECTION_LIMITS.title ? `Use ${COLLECTION_LIMITS.title} characters at most.` : null;
-  const handleProblem = isBuiltIn ? null : collectionHandleError(form.slug);
+  // What the field holds may end in a hyphen being typed; the tidy handle is the one checked, shown and saved.
+  const cleanHandle = tidyHandle(form.slug, COLLECTION_LIMITS.handle);
+  const handleProblem = isBuiltIn ? null : collectionHandleError(cleanHandle);
   const problem = titleProblem ?? handleProblem ?? conditionsProblem;
-  const handleChanged = saved && !isBuiltIn && form.slug !== record.slug;
+  const handleChanged = saved && !isBuiltIn && cleanHandle !== record.slug;
   const pageTitle = form.seoTitle.trim() || form.name.trim();
   const pageDescription = form.seoDescription.trim() || form.description.trim();
 
@@ -169,9 +172,9 @@ export function CollectionEditor({ data, siteHost }: { data: CollectionEditorDat
     setForm(current => ({ ...current, name, slug: !saved && !isBuiltIn && !handleEdited ? handleFromTitle(name) : current.slug }));
   }
 
-  function changeHandle(value: string) {
+  function changeHandle(input: HTMLInputElement) {
     setHandleEdited(true);
-    set("slug", value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").slice(0, COLLECTION_LIMITS.handle));
+    set("slug", typedHandle(input));
   }
 
   function chooseMode(automatic: boolean) {
@@ -228,11 +231,11 @@ export function CollectionEditor({ data, siteHost }: { data: CollectionEditorDat
       const about = cleanCopy(form.about);
       // A new collection takes its handle as its id. A built-in page's record takes the page's slug.
       const taken = (candidate: string) => !candidate || candidate === "new" || data.takenIds.includes(candidate);
-      const id = saved ? record.id : isBuiltIn ? (taken(record.slug) ? `builtin-${record.slug}` : record.slug) : taken(form.slug) ? `${form.slug.slice(0, 70)}-${Math.random().toString(36).slice(2, 6)}` : form.slug;
+      const id = saved ? record.id : isBuiltIn ? (taken(record.slug) ? `builtin-${record.slug}` : record.slug) : taken(cleanHandle) ? `${cleanHandle.slice(0, 70)}-${Math.random().toString(36).slice(2, 6)}` : cleanHandle;
       const value = {
         id,
         name: form.name.trim(),
-        slug: isBuiltIn ? record.slug : form.slug,
+        slug: isBuiltIn ? record.slug : cleanHandle,
         description: form.description.trim(),
         coverImage: form.coverImage,
         productIds: isBuiltIn || form.automatic ? [] : form.productIds,
@@ -486,7 +489,7 @@ export function CollectionEditor({ data, siteHost }: { data: CollectionEditorDat
     <div className="flex min-w-0 gap-4 rounded-2xl bg-[#f3efe9] p-4 sm:p-5" role="group" aria-label="Preview of the search result" data-seo-preview>
       <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white text-[#b8b2aa] sm:h-[100px] sm:w-[100px]" aria-hidden="true">{form.coverImage ? <img src={form.coverImage} alt="" className="h-full w-full object-cover"/> : <Icon name="image" className="h-5 w-5"/>}</span>
       <div className="min-w-0 flex-1 sm:pt-1">
-        <p className="break-all text-[13px] text-[#5e5a56]">{siteHost}/collections/{form.slug || "…"}</p>
+        <p className="break-all text-[13px] text-[#5e5a56]">{siteHost}/collections/{cleanHandle || "…"}</p>
         <p className="mt-1 break-words text-base font-semibold leading-6 text-[#232323] sm:text-[17px]">{titleText(pageTitle || "Collection title")}</p>
         {pageDescription ? <p className="mt-1 line-clamp-3 break-words text-sm leading-5 text-[#5e5a56]">{pageDescription}</p> : <p className="mt-1 text-sm leading-5 text-[#8a857f]">Add an intro line or a meta description to say what the collection holds.</p>}
       </div>
@@ -506,14 +509,14 @@ export function CollectionEditor({ data, siteHost }: { data: CollectionEditorDat
         <label htmlFor={ids.handle} className={ui.label}>URL handle</label>
         <div className={`mt-1.5 flex min-w-0 flex-col overflow-hidden rounded-[10px] border bg-white sm:flex-row sm:items-stretch ${isBuiltIn ? "border-[#e3e0dc]" : "border-[#d4d0cc] focus-within:border-[#236339] focus-within:ring-2 focus-within:ring-[#236339]/20"} ${handleProblem && (showProblems || handleEdited) && form.slug ? "!border-red-300" : ""}`}>
           <span className="break-all bg-[#f6f3ee] px-3 py-2 text-sm text-[#6b6661] sm:flex sm:items-center sm:py-0">{siteHost}/collections/</span>
-          <input id={ids.handle} value={form.slug} onChange={event => changeHandle(event.target.value)} readOnly={isBuiltIn} aria-invalid={Boolean(handleProblem) && (showProblems || handleEdited)} aria-describedby={`${ids.handle}-hint`} spellCheck={false} autoCapitalize="none" autoCorrect="off" placeholder="radiant-cut-engagement-rings"
+          <input id={ids.handle} value={form.slug} onChange={event => changeHandle(event.currentTarget)} onBlur={() => { if (!isBuiltIn && form.slug !== cleanHandle) set("slug", cleanHandle); }} maxLength={COLLECTION_LIMITS.handle} readOnly={isBuiltIn} aria-invalid={Boolean(handleProblem) && (showProblems || handleEdited)} aria-describedby={`${ids.handle}-hint`} spellCheck={false} autoCapitalize="none" autoCorrect="off" placeholder="radiant-cut-engagement-rings"
             className={`min-h-11 min-w-0 flex-1 px-3 py-2 text-base text-[#232323] outline-none placeholder:text-[#a09c97] lg:min-h-10 lg:text-sm ${isBuiltIn ? "cursor-not-allowed bg-[#faf8f5] text-[#6b6661]" : "bg-white"}`}/>
         </div>
         <p id={`${ids.handle}-hint`} className={ui.hint}>{isBuiltIn ? "The address of one of the site's own pages cannot be changed." : "The last part of the collection's address: lower-case letters, digits and hyphens. Left empty, the listing uses the collection's title for the page title and the intro line for the description."}</p>
         {handleProblem && (showProblems || handleEdited) && form.slug ? <p className="mt-1 text-xs text-red-700">{handleProblem}</p> : null}
         {handleChanged ? <label className="mt-3 flex cursor-pointer items-start gap-3 rounded-xl border border-[#ecd9a6] bg-[#fdf7e6] p-3 text-sm text-[#253e2b]">
           <input type="checkbox" checked={redirectOld} onChange={event => setRedirectOld(event.target.checked)} className="mt-0.5 h-4 min-h-0 w-4 shrink-0 accent-[#236339]"/>
-          <span><strong className="block font-medium">Redirect the old address to the new one</strong><span className="break-all text-xs leading-5 text-[#5f5a55]">/collections/{record.slug} → /collections/{form.slug || "…"}. Links and search results that still point at the old address keep working.</span></span>
+          <span><strong className="block font-medium">Redirect the old address to the new one</strong><span className="break-all text-xs leading-5 text-[#5f5a55]">/collections/{record.slug} → /collections/{cleanHandle || "…"}. Links and search results that still point at the old address keep working.</span></span>
         </label> : null}
       </div>
     </div> : null}

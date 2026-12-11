@@ -12,6 +12,7 @@ import { readSeoSiteExtras } from "@/lib/seo-rules";
 import { cleanProductMetaobjects } from "@/lib/metaobjects";
 import { listDefinitions, listEntries } from "@/lib/metaobject-store";
 import type { EntityName } from "@/shared/admin-types";
+import { tidyHandle } from "@/lib/url-handle";
 
 const entities = new Set<EntityName>([
   "products", "orders", "customers", "invoices", "creditNotes", "collections", "discounts", "subscribers",
@@ -38,6 +39,8 @@ function welcomeOfferAnswer() {
     storageIsTemporary: process.env.VERCEL === "1" && !process.env.GEMOIRE_DATA_DIR?.trim(),
   };
 }
+
+const HANDLE_ENTITIES = new Set<EntityName>(["products", "collections", "blog"]);
 
 function mutationError(resource: EntityName, value: Record<string, unknown>) {
   if (typeof value.id !== "string" || !value.id.trim()) return "Every record requires a stable id.";
@@ -152,6 +155,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
     }
     if (entities.has(resource as EntityName) && isRecord(body.value)) {
       const entity = resource as EntityName;
+      // A handle typed as "gold-" or "Gold  Ring" is saved as "gold" and "gold-ring", the address the storefront can serve.
+      if (HANDLE_ENTITIES.has(entity) && typeof body.value.slug === "string") body.value.slug = tidyHandle(body.value.slug);
       const error = mutationError(entity, body.value);
       if (error) return NextResponse.json({ error }, { status: 400 });
       if (entity === "orders") {

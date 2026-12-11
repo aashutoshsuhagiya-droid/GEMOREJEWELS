@@ -8,6 +8,7 @@ import type { BlogRow } from "@/lib/blog-store";
 import { textExcerpt } from "@/lib/blog-content";
 import { BLOG_LIMITS, DEFAULT_BLOG, blogVisibility, checkBlogPost, postHandle, readTags, type BlogErrors } from "@/lib/blog-posts";
 import { BLOG_COVER_SIZE } from "@/lib/site-images";
+import { tidyHandle, typedHandle } from "@/lib/url-handle";
 import { useAdminToast } from "../toast";
 import { useLeaveGuard } from "../purchase-orders/purchase-ui";
 import { FieldError, Sheet, useMounted } from "../discounts/discount-ui";
@@ -62,7 +63,9 @@ export function BlogPostEditor({ data }: { data: BlogEditorData }) {
   const fileInput = useRef<HTMLInputElement>(null);
 
   const isNew = stored === null;
-  const slug = draft.slugEdited ? draft.slug : postHandle(draft.title);
+  // What the field holds may end in a hyphen being typed; the tidy handle is the one checked, shown and saved.
+  const typedSlug = draft.slugEdited ? draft.slug : postHandle(draft.title);
+  const slug = draft.slugEdited ? tidyHandle(draft.slug, BLOG_LIMITS.handle) : typedSlug;
   // What a save sends. A visible post without a date of its own keeps the time it went live, or goes live now.
   const input = useMemo(() => {
     const publishDate = draft.dateSet ? fromLocalInput(draft.date) : stored && stored.status === "published" && draft.status === "published" && Date.parse(stored.publishDate) <= Date.now() ? stored.publishDate : draft.status === "draft" && stored ? stored.publishDate : "";
@@ -268,7 +271,7 @@ export function BlogPostEditor({ data }: { data: BlogEditorData }) {
                   <label htmlFor={`${ids}-handle`} className={sp.label}>URL handle</label>
                   <div className={`mt-1 flex min-h-9 min-w-0 items-center rounded-lg border bg-white pl-3 focus-within:border-[#303030] focus-within:ring-2 focus-within:ring-[#005bd3]/25 ${errors.slug ? "border-[#e51c00]" : "border-[#d4d4d4]"} ${touch}`}>
                     <span className="shrink-0 text-sm text-[#616161]">{data.siteHost}/blog/</span>
-                    <input id={`${ids}-handle`} value={slug} onChange={event => setDraft(current => ({ ...current, slug: event.target.value.toLowerCase().replace(/\s+/g, "-"), slugEdited: true }))} autoComplete="off" spellCheck={false}
+                    <input id={`${ids}-handle`} value={typedSlug} onChange={event => { const typed = typedHandle(event.currentTarget); setDraft(current => ({ ...current, slug: typed, slugEdited: true })); }} onBlur={() => setDraft(current => current.slugEdited ? { ...current, slug: tidyHandle(current.slug, BLOG_LIMITS.handle) } : current)} maxLength={BLOG_LIMITS.handle} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
                       className="min-h-9 w-full min-w-0 flex-1 bg-transparent px-1 text-base text-[#303030] outline-none lg:text-sm" {...invalid("slug")}/>
                   </div>
                   <FieldError id={errorId("slug")} message={errors.slug}/>
