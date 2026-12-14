@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin-auth";
 import { adminRepository } from "@/lib/admin-repository";
 import { orderDetailData, orderRow } from "@/lib/order-admin";
+import { confirmShopPayOrderForAdmin } from "@/lib/shop-pay-server";
 import { addOrderComment, addOrdersTags, fulfilOrder, markDelivered, saveOrderNote, saveOrderTags, setOrdersArchived, updateTracking, type OrderAnswer, type OrdersAnswer } from "@/lib/order-store";
 
 export const dynamic = "force-dynamic";
@@ -44,7 +45,15 @@ export async function POST(request: Request) {
     if (action === "note") return one(adminRepository.orders(db => saveOrderNote(db, body?.id, body?.note)));
     if (action === "tags") return one(adminRepository.orders(db => saveOrderTags(db, body?.id, body?.tags)));
     if (action === "comment") return one(adminRepository.orders(db => addOrderComment(db, body?.id, body?.comment, actor)));
-    if (action === "paid") return older(body?.id, id => adminRepository.markOrderPaid(id));
+    if (action === "paid") {
+      // A Shop Pay order is paid only when Shopify says so: the same check as /api/shop-pay/complete.
+      const order = typeof body?.id === "string" ? adminRepository.get("orders", body.id) : undefined;
+      if (order?.shopPay && order.paymentStatus !== "Paid") {
+        try { await confirmShopPayOrderForAdmin(order); } catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "The payment could not be checked with Shopify." }, { status: 409 }); }
+        return NextResponse.json({ detail: orderDetailData(order.id) });
+      }
+      return older(body?.id, id => adminRepository.markOrderPaid(id));
+    }
     if (action === "cancel") return older(body?.id, id => adminRepository.cancelOrder(id, body?.restock !== false, actor));
     // Archive or unarchive from the order's own page, which is answered with the page's data.
     if (action === "archive-one") {

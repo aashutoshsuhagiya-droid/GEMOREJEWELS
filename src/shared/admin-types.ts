@@ -55,6 +55,9 @@ export type Order = {
   // Each discount the order used (src/lib/discounts.ts), with what it took off. discountAmount is their total and
   // discountCode their labels joined with ", ", which is what the invoice prints. Orders from before have neither list.
   discounts?: OrderDiscount[];
+  // Set on an order paid with the Shop Pay button (src/lib/shop-pay-server.ts): the source identifier of its
+  // Shop Pay session and the receipts Shopify returned for it. Such an order is marked paid only after Shopify confirms.
+  shopPay?: { sourceIdentifier: string; receiptTokens?: string[] };
 };
 export type Customer = { id: string; name: string; email: string; tags: string[]; totalSpent: number; orderCount: number; notes: string; address: string; createdAt: string; vasStatus: "Active" | "None"; baseCurrency?: "USD" };
 export type InvoiceLine = { desc: string; hsn: string; qty: number; rate: number; amount: number };

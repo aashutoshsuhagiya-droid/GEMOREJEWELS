@@ -33,6 +33,7 @@ import { ensureMetaobjects } from "@/lib/metaobject-store";
 import { fulfilOrder } from "@/lib/order-store";
 import type { CheckoutLineSnapshot } from "@/lib/abandoned-checkouts";
 import { DiscountsChangedError, collectionDiscountProblem, moveLegacyDiscounts, orderDiscounts, priceBagFor, productDiscountProblem, recordDiscountUse, type Membership as DiscountMembership } from "@/lib/discount-store";
+import { SHOP_PAY_PAYMENT_METHOD, type ShopPayAttempt, type ShopPaySelection, type ShopPaySessionRecord } from "@/lib/shop-pay";
 
 type Sqlite = Database.Database;
 // __gemoireInventoryDbV2: the history table gained the Incoming and purchase order columns. A server that was already
@@ -758,6 +759,22 @@ function hsnForProduct(product: AdminProduct, settings: StoreSettings) {
 // Discounts change only through src/lib/discount-store.ts, which checks every rule.
 const DISCOUNTS_ELSEWHERE = "Discounts are saved through Admin → Discounts.";
 
+// ---- Shop Pay: the "Buy with Shop" button on the product page (src/lib/shop-pay-server.ts) ----
+// Sessions are kept under a kind of their own that is not an EntityName, so the admin's generic
+// /api/admin/[resource] routes can neither read nor write them.
+const SHOP_PAY_SESSIONS = "shopPaySessions";
+export type ShopPayPriced = { product: AdminProduct; price: number; variant: string; totals: ReturnType<typeof orderTotals> };
+
+// One piece, quantity one, no discount: the tax and shipping rule of a normal order (orderTotals above).
+function shopPayTotals(price: number, settings: StoreSettings) {
+  return orderTotals({ subtotal: toCents(price), discountTotal: 0, freeShipping: false }, settings);
+}
+
+function shopPaySession(id: string): ShopPaySessionRecord | undefined {
+  const row = database().prepare("SELECT json FROM entity_store WHERE kind=? AND id=?").get(SHOP_PAY_SESSIONS, id) as { json: string } | undefined;
+  return row ? JSON.parse(row.json) as ShopPaySessionRecord : undefined;
+}
+
 export const adminRepository = {
   list: entityList,
   get: entityGet,
@@ -971,13 +988,15 @@ export const adminRepository = {
       return { order, invoice };
     })();
   },
-  markOrderPaid(id: string) {
+  markOrderPaid(id: string, options: { shopPayConfirmed?: boolean } = {}) {
     const db = database();
     return db.transaction(() => {
       const order = entityGet("orders", id);
       if (!order) throw new Error("Order not found");
       if (order.paymentStatus === "Refunded") throw new Error("A refunded order cannot be marked paid.");
       if (order.status === "Cancelled" && order.paymentStatus !== "Paid") throw new Error(`${order.code} is cancelled, so it cannot be marked as paid.`);
+      // A Shop Pay order is paid only after Shopify has confirmed the payment (confirmShopPayOrderPaid below).
+      if (order.shopPay && order.paymentStatus !== "Paid" && !options.shopPayConfirmed) throw new Error("Shopify has not confirmed this Shop Pay payment.");
       const existingInvoice = entityList("invoices").find(invoice => invoice.orderId === id);
       const paymentWasCaptured = order.paymentStatus === "Paid";
       if (paymentWasCaptured && existingInvoice && existingInvoice.status !== "due") return { order, invoice: existingInvoice };
@@ -1129,7 +1148,120 @@ export const adminRepository = {
   getVideoUpload(id: string) { return mediaDatabase().prepare("SELECT id,size,received,created_at FROM video_upload_store WHERE id=?").get(id) as VideoUpload | undefined; },
   setVideoUploadReceived(id: string, received: number) { mediaDatabase().prepare("UPDATE video_upload_store SET received=? WHERE id=?").run(received, id); },
   deleteVideoUpload(id: string) { mediaDatabase().prepare("DELETE FROM video_upload_store WHERE id=?").run(id); },
-  staleVideoUploads(before: string) { return (mediaDatabase().prepare("SELECT id FROM video_upload_store WHERE created_at < ?").all(before) as { id: string }[]).map(row => row.id); }
+  staleVideoUploads(before: string) { return (mediaDatabase().prepare("SELECT id FROM video_upload_store WHERE created_at < ?").all(before) as { id: string }[]).map(row => row.id); },
+
+  // ---- Shop Pay ----
+  // The piece as its product page opens: the metal in the address or its first metal, its own carat, and no
+  // ring size yet. Only for the payment request the button starts with; a session prices the real choice.
+  shopPayOpeningQuote(slug: string, metal?: Metal): ShopPayPriced | undefined {
+    const product = entityList("products").find(candidate => candidate.slug === slug && candidate.status === "active");
+    if (!product) return undefined;
+    const offer = toStorefrontProduct(product);
+    const chosen = metal && offer.metals.some(choice => choice.name === metal) ? metal : offer.metal;
+    const price = productPrice(offer, chosen, product.carat);
+    return { product, price, variant: [product.carat, chosen, product.setting].join(" · "), totals: shopPayTotals(price, currentSettings()) };
+  },
+  // The shopper's choice, checked and priced exactly as a bag line is: metal, diamond size, ring size,
+  // engraving and stock. An error here carries the same message the checkout would show.
+  priceShopPaySelection(selection: ShopPaySelection): ShopPayPriced {
+    const [line] = selectStorefrontProducts([{ ...selection, quantity: 1 }]);
+    return { product: line.product, price: line.price, variant: line.variant, totals: shopPayTotals(line.price, currentSettings()) };
+  },
+  getShopPaySession(id: string) { return shopPaySession(id); },
+  saveShopPaySession(session: ShopPaySessionRecord) { put(database(), SHOP_PAY_SESSIONS, session); return session; },
+  closeShopPaySession(id: string) {
+    const db = database();
+    db.transaction(() => { const session = shopPaySession(id); if (session && !session.closedAt) put(db, SHOP_PAY_SESSIONS, { ...session, closedAt: new Date().toISOString() }); })();
+  },
+  // Recorded before the submission is sent, as "unclear", and updated once Shopify answers.
+  recordShopPayAttempt(id: string, attempt: ShopPayAttempt) {
+    const db = database();
+    db.transaction(() => {
+      const session = shopPaySession(id);
+      if (!session) return;
+      put(db, SHOP_PAY_SESSIONS, { ...session, attempts: [...session.attempts.filter(item => item.key !== attempt.key), attempt] });
+    })();
+  },
+  recordShopPayReceipt(id: string, receiptToken: string) {
+    const db = database();
+    db.transaction(() => {
+      const session = shopPaySession(id);
+      if (!session) return;
+      if (!session.receiptTokens.includes(receiptToken)) put(db, SHOP_PAY_SESSIONS, { ...session, receiptTokens: [...session.receiptTokens, receiptToken] });
+      const order = session.orderId ? entityGet("orders", session.orderId) : undefined;
+      if (order?.shopPay && !order.shopPay.receiptTokens?.includes(receiptToken)) put(db, "orders", { ...order, shopPay: { ...order.shopPay, receiptTokens: [...order.shopPay.receiptTokens ?? [], receiptToken] } });
+    })();
+  },
+  // The GEMOIRE order for a Shop Pay payment. It is created Pending when the customer clicks Pay now, before
+  // anything is sent to Shopify, so a paid customer always has an order. A later attempt in the same session
+  // (a declined card, then another) uses the same order. Its amounts come from the totals function the
+  // normal checkout uses. Whatever settings.paymentEnabled says, it is never created Paid.
+  placeShopPayOrder(id: string, contact: { name: string; email: string; address: string }) {
+    const db = database();
+    return db.transaction(() => {
+      const ended = "This Shop Pay checkout has ended. Close the Shop Pay window and try again.";
+      const session = shopPaySession(id);
+      if (!session || session.closedAt) throw new Error(ended);
+      if (session.orderId) {
+        const existing = entityGet("orders", session.orderId);
+        const product = existing && entityGet("products", existing.items[0]?.productId ?? "");
+        if (!existing || !product || existing.paymentStatus !== "Pending" || existing.status === "Cancelled") throw new Error(ended);
+        return { order: existing, product, created: false };
+      }
+      const settings = currentSettings();
+      const [line] = selectStorefrontProducts([{ ...session.selection, quantity: 1 }]);
+      const { subtotal, gstAmount, shipping, totalUsd } = shopPayTotals(line.price, settings);
+      const createdAt = new Date().toISOString();
+      const email = contact.email.trim().toLowerCase();
+      if (!email) throw new Error("An email address is required to create your order.");
+      const name = contact.name.trim() || "GEMOIREJEWELSLLP client";
+      const existingCustomer = entityList("customers").find(customer => customer.email.toLowerCase() === email);
+      const customer: Customer = existingCustomer ? { ...existingCustomer, name, address: contact.address.trim() || existingCustomer.address, orderCount: existingCustomer.orderCount + 1, baseCurrency: "USD" } : { id: `cust-${crypto.randomUUID()}`, name, email, tags: [], totalSpent: 0, orderCount: 1, notes: "", address: contact.address.trim() || "Address supplied at checkout", createdAt, vasStatus: "None", baseCurrency: "USD" };
+      const orderNumber = Math.max(0, ...entityList("orders").map(order => Number(order.code.split("-").at(-1)) || 0)) + 1;
+      const order: Order = { id: `order-${crypto.randomUUID()}`, code: `GM-2026-${String(orderNumber).padStart(4, "0")}`, customerId: customer.id, items: [{ productId: line.product.id, variant: line.variant, qty: 1, lineTotal: line.price, hsnCode: hsnForProduct(line.product, settings), metal: line.metal }], subtotal, gstRate: settings.billing.gstRate, gstAmount, shipping, totalAud: Math.round(totalUsd * STATIC_USD_RATES.AUD), totalUsd, status: "Pending", paymentStatus: "Pending", paymentMethod: SHOP_PAY_PAYMENT_METHOD, createdAt, timeline: [{ stage: "Order created", at: createdAt }, { stage: "Shop Pay payment started", at: createdAt }], craftStage: 0, baseCurrency: "USD", source: "Online Store", shipTo: { name, address: contact.address.trim() }, shopPay: { sourceIdentifier: id } };
+      put(db, "customers", customer);
+      put(db, "orders", order);
+      // The piece leaves Available and becomes Committed, as for a checkout order.
+      changeStock(db, { event: "Order placed", actor: CHECKOUT_ACTOR, orderId: order.id, orderCode: order.code }, [{ productId: line.product.id, metal: line.metal, available: -1, committed: 1 }]);
+      put(db, "craft", { id: order.id, orderId: order.id, stage: 0, dates: [createdAt], expectedDates: [createdAt, isoDaysAgo(-14), isoDaysAgo(-28), isoDaysAgo(-42)], blocked: false });
+      put(db, SHOP_PAY_SESSIONS, { ...session, orderId: order.id });
+      return { order, product: line.product, created: true };
+    })();
+  },
+  // Cancels a Shop Pay order whose payment did not happen: status Cancelled, a timeline entry, the stock and
+  // the customer's order count put back, in one transaction. Never touches a paid order. Whether Shopify may
+  // still be taking the payment is decided before this is called (src/lib/shop-pay-server.ts).
+  cancelShopPayOrder(orderId: string) {
+    const db = database();
+    return db.transaction(() => {
+      const order = entityGet("orders", orderId);
+      if (!order?.shopPay || order.paymentStatus !== "Pending" || order.status === "Cancelled") return { cancelled: false };
+      const at = new Date().toISOString();
+      const held = orderStock(db, order);
+      put(db, "orders", { ...order, status: "Cancelled", timeline: [...order.timeline, { stage: "Cancelled: the Shop Pay payment was not completed", at }] });
+      changeStock(db, { event: "Order cancelled, pieces put back", actor: CHECKOUT_ACTOR, orderId: order.id, orderCode: order.code }, held.map(line => ({ productId: line.productId, metal: line.metal, available: line.quantity, committed: -line.quantity })));
+      const customer = entityGet("customers", order.customerId);
+      if (customer) put(db, "customers", { ...customer, orderCount: Math.max(0, customer.orderCount - 1) });
+      return { cancelled: true };
+    })();
+  },
+  // Marks a Shop Pay order paid once Shopify has confirmed the payment. The customer's name, email and delivery
+  // address become the ones on Shopify's order when Shopify gave them (an email another customer already has
+  // is left as it was). The invoice is created once, by markOrderPaid.
+  confirmShopPayOrderPaid(orderId: string, contact?: { name?: string; email?: string; address?: string }) {
+    const db = database();
+    return db.transaction(() => {
+      const order = entityGet("orders", orderId);
+      if (!order?.shopPay) throw new Error("This is not a Shop Pay order.");
+      const customer = entityGet("customers", order.customerId);
+      if (contact && customer && order.paymentStatus !== "Paid") {
+        const email = contact.email?.trim().toLowerCase();
+        const emailFree = Boolean(email) && !entityList("customers").some(other => other.id !== customer.id && other.email.toLowerCase() === email);
+        put(db, "customers", { ...customer, name: contact.name?.trim() || customer.name, address: contact.address?.trim() || customer.address, email: emailFree && email ? email : customer.email });
+      }
+      return adminRepository.markOrderPaid(orderId, { shopPayConfirmed: true });
+    })();
+  }
 };
 
 export type StorefrontProduct = {

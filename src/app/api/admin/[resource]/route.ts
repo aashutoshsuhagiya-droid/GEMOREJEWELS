@@ -14,6 +14,7 @@ import { listDefinitions, listEntries } from "@/lib/metaobject-store";
 import type { EntityName } from "@/shared/admin-types";
 import { tidyHandle } from "@/lib/url-handle";
 import { productVideoError } from "@/lib/site-videos";
+import { confirmShopPayOrderForAdmin } from "@/lib/shop-pay-server";
 
 const entities = new Set<EntityName>([
   "products", "orders", "customers", "invoices", "creditNotes", "collections", "discounts", "subscribers",
@@ -146,7 +147,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
     if (resource === "settings" && body.action === "create-crawler-signature") {
       return NextResponse.json(adminRepository.createCrawlerSignature());
     }
-    if (body.action === "mark-paid" && body.id) return NextResponse.json(adminRepository.markOrderPaid(body.id));
+    if (body.action === "mark-paid" && body.id) {
+      // A Shop Pay order is paid only when Shopify says so: the same check as /api/shop-pay/complete.
+      const order = adminRepository.get("orders", body.id);
+      if (order?.shopPay && order.paymentStatus !== "Paid") return NextResponse.json(await confirmShopPayOrderForAdmin(order));
+      return NextResponse.json(adminRepository.markOrderPaid(body.id));
+    }
     if (body.action === "mark-shipped" && body.id) return NextResponse.json(adminRepository.markShipped(body.id, session.email));
     // Cancel order: the pieces go back into stock unless the admin unticked the box.
     if (body.action === "cancel" && body.id) return NextResponse.json(adminRepository.cancelOrder(body.id, body.restock !== false, session.email));
@@ -177,6 +183,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ res
         // A whole order cannot move stock: its status and its pieces change only through the order actions.
         const stockError = orderWriteError(existing, body.value);
         if (stockError) return NextResponse.json({ error: stockError }, { status: 400 });
+        // An edit in the admin never drops the link to the order's Shop Pay payment.
+        if (existing.shopPay) body.value = { ...body.value, shopPay: existing.shopPay };
       }
       // A collection is checked in full by the collection rules in the repository, with its products and its search listing.
       if (entity === "collections") {
