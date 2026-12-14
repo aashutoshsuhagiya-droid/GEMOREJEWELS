@@ -272,7 +272,7 @@ test("homepage sections share one smaller gap while other pages keep theirs", ()
   assert.match(globalsCss, /\.section \{\s*padding-block: var\(--section-space, 64px\);\s*\}/, "sections read the spacing value and fall back to 64px elsewhere");
   assert.match(globalsCss, /@media \(min-width: 768px\) \{\s*\.section \{\s*padding-block: var\(--section-space, 96px\);/, "from 768px other pages keep 96px");
   assert.match(storefrontCss, /\.home-page \{\s*--section-space: clamp\(40px, 5vw, 64px\);\s*\}/, "the homepage gap scales from 40px to 64px");
-  assert.match(storefrontCss, /\.home-page \.quiz-band \+ \.section-oatmeal,\s*\.home-page \.brand-story \+ \.specials \{\s*padding-top: calc\(var\(--section-space\) \/ 2\);/, "neighbours with the same background get half the gap on top");
+  assert.match(storefrontCss, /\.home-page \.quiz-band \+ \.section-oatmeal \{\s*padding-top: calc\(var\(--section-space\) \/ 2\);/, "neighbours with the same background get half the gap on top");
   assert.doesNotMatch(storefrontCss, /\.home-page \.section \{/, "a .home-page .section padding rule would override the value strip's, gifting's and reviews' own padding");
 });
 
@@ -504,6 +504,14 @@ test("storefront pages read their pictures from the site image registry", () => 
   assert.match(selector, /if \(broken\) return <ShapeIcon shape=\{shape\}\/>;/, "a picture that does not load falls back to the line icon");
   assert.match(read("src/app/collections/[slug]/page.tsx"), /siteImage\(subcategoryImageKey\(slug, item\.name\)\)/, "collection strips read each tile's slot");
   assert.match(files.showroomPage, /export const dynamic = "force-dynamic";/, "a statically built page would keep showing the old photo");
+});
+
+test("the homepage has no Gemoire Specials offer cards", () => {
+  // Removed on request. Older branches still have it in page.tsx, so a merge could bring it back.
+  assert.doesNotMatch(read("src/app/page.tsx"), /GemoireSpecials/);
+  assert.match(read("src/app/page.tsx"), /<BrandStorySection\/><CollectionTiles\/>/, "Who we are is followed by the collection tiles");
+  assert.equal(existsSync(resolve(root, "src/components/marketing/gemoire-specials.tsx")), false);
+  assert.doesNotMatch(storefrontCss, /\.specials\b/, "no styles left for the removed section (.gifting-specials is a different section)");
 });
 
 test("a slot shows the admin's image only when its address is safe, and falls back to the default", () => {

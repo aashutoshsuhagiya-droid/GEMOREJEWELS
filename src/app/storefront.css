@@ -2243,92 +2243,6 @@ button.nav-button {
   }
 }
 
-/* ===== GEMOIRE SPECIALS — 3-col to 1-col ===== */
-.specials {
-  background: var(--cullen-linen);
-}
-
-.specials-cards {
-  display: grid;
-  gap: 20px;
-  grid-template-columns: repeat(3, 1fr);
-}
-
-@media (max-width: 900px) {
-  .specials-cards {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.specials-card {
-  align-items: center;
-  background: var(--cullen-white);
-  border: 1px solid var(--cullen-border);
-  display: grid;
-  gap: 8px;
-  justify-items: center;
-  padding: 30px 26px;
-  text-align: center;
-  transition: box-shadow .3s ease, transform .3s ease;
-}
-
-.specials-card:hover {
-  box-shadow: 0 14px 30px rgba(28, 25, 23, .1);
-  transform: translateY(-4px);
-}
-
-.specials-card h3 {
-  font-size: 20px;
-  margin: 6px 0 0;
-}
-
-.specials-card p {
-  color: var(--cullen-muted);
-  font-size: 13.5px;
-  line-height: 1.55;
-  margin: 0;
-  max-width: 220px;
-}
-
-.specials-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: center;
-  min-height: 30px;
-  margin-top: 12px;
-}
-
-.specials-code {
-  border: 1px dashed var(--cullen-gold);
-  color: var(--cullen-charcoal);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: .12em;
-  padding: 6px 12px;
-  text-transform: uppercase;
-}
-
-.specials-valid {
-  color: var(--cullen-muted);
-  font-size: 11px;
-  letter-spacing: .05em;
-  align-self: center;
-}
-
-.specials-note {
-  color: var(--cullen-forest);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  align-self: center;
-}
-
-.specials-card .button {
-  margin-top: 8px;
-}
-
 /* ===== GIFTING SPECIALS ===== */
 .gifting-specials,
 .section.gifting-specials {
@@ -2670,8 +2584,7 @@ button.nav-button {
 
 /* Neighbours with the same background: the second one gets half the space on top,
    so there is no doubled gap of one flat colour. */
-.home-page .quiz-band + .section-oatmeal,
-.home-page .brand-story + .specials {
+.home-page .quiz-band + .section-oatmeal {
   padding-top: calc(var(--section-space) / 2);
 }
 
