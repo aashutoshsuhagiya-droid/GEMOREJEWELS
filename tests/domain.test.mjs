@@ -3201,7 +3201,8 @@ test("menus: the storefront draws the placed menus, and a new database starts wi
   assert.deepEqual(jewelry.children.map(child => child.title), ["Shop by metal", "Collections", "Guidance"], "Jewelry opens the mega menu it opened before");
   assert.equal(jewelry.children[1].auto, "header-collections");
   assert.deepEqual(jewelry.children[2].children.map(link => [link.title, link.url]), [["Diamond education", "/faq"], ["Our craft promise", "/faq"], ["Book an appointment", "/showroom"], ["Find your setting", "/"]]);
-  assert.deepEqual(footer.items.map(group => [group.title, group.children.length]), [["Shop", 5], ["About us", 4], ["Client care", 4], ["Policies", 4]]);
+  // Client care's fifth link is "Client reviews" (/reviews), added 2026-12-14 (tests/client-reviews.test.mjs).
+  assert.deepEqual(footer.items.map(group => [group.title, group.children.length]), [["Shop", 5], ["About us", 4], ["Client care", 5], ["Policies", 4]]);
   assert.equal(footer.items[0].children.find(link => link.title === "Fine jewellery").url, "/collections/fine-jewelry", "the footer's broken Fine jewellery link goes to the real page");
   for (const menu of menus) assert.equal(checkMenu(menu, menuContext({ takenHandles: new Set() })).errors, undefined, `${menu.title} passes its own check`);
   const allIds = [...walkItems([...main.items, ...footer.items])].map(entry => entry.item.id);

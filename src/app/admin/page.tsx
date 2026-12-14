@@ -85,10 +85,12 @@ export default function AdminDashboardPage() {
       { label: "Discount usage above 80%", count: resources?.discounts.filter(discount => discount.usageLimit !== null && discount.used / discount.usageLimit >= .8).length ?? 0, href: "/admin/discounts" },
       { label: "Discounts expiring in 7 days", count: resources?.discounts.filter(discount => { const lastDay = discountEndDay(discount.endsAt); return discountStatus(discount, Date.now()) === "active" && lastDay !== null && lastDay >= range.end && lastDay <= expiringLimit; }).length ?? 0, href: "/admin/discounts" },
       { label: "Payment-pending orders", count: view.current.orders.filter(order => order.paymentStatus === "Pending").length, href: "/admin/orders" },
-      { label: "Flagged reviews", count: periodReviews.filter(review => review.status === "hidden").length, href: "/admin/reviews" },
+      // Waiting reviews are counted whenever they were sent: they show nowhere until someone publishes them.
+      { label: "Reviews awaiting approval", count: resources?.reviews.filter(review => review.status === "pending").length ?? 0, href: "/admin/reviews?status=pending" },
+      { label: "Flagged reviews", count: periodReviews.filter(review => review.status === "hidden").length, href: "/admin/reviews?status=hidden" },
       { label: "Unconfirmed bookings", count: newBookings.length, href: "/admin/bookings" }
     ].filter(alert => alert.count > 0);
-  }, [newBookings.length, periodReviews, range.end, resources?.discounts, resources?.inventory, view.current.orders]);
+  }, [newBookings.length, periodReviews, range.end, resources?.discounts, resources?.inventory, resources?.reviews, view.current.orders]);
   const kpis = [
     kpi("Revenue", formatAdminUsd(view.current.revenue), view.current.revenue, view.previous.revenue, view.revenueSpark),
     kpi("Orders", String(view.current.paid.length), view.current.paid.length, view.previous.paid.length, view.orderSpark),

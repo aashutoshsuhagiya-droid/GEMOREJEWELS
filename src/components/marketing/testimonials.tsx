@@ -11,6 +11,8 @@ export type StorefrontReview = {
   platform?: "Google" | "Trustpilot" | "Jagga" | "Facebook";
   externalUrl?: string;
   productImage?: string;
+  // false for a review sent from the /reviews page's form: anyone can send one, so it carries no "Verified" mark.
+  verified?: boolean;
 };
 
 function initialsOf(name: string) {
@@ -134,9 +136,11 @@ export function Testimonials({ reviews }: { reviews: StorefrontReview[] }) {
                     <span className="review-avatar" aria-hidden="true">{initialsOf(review.name)}</span>
                     <span className="review-name-text">
                       <cite className="review-name">{review.name}</cite>
-                      <span className="review-verified">
-                        <span aria-hidden="true">✓</span>Verified
-                      </span>
+                      {review.verified !== false ? (
+                        <span className="review-verified">
+                          <span aria-hidden="true">✓</span>Verified
+                        </span>
+                      ) : null}
                     </span>
                   </div>
                   <blockquote className="review-quote">

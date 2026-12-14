@@ -82,7 +82,10 @@ export type SeoSite = { id: "site"; titleTemplate: string; defaultOg: { image: s
 export type RedirectRule = { id: string; from: string; to: string; type: 301 | 302; hits: number; active: boolean };
 export type SeoAnalytics = { id: "analytics"; topTerms: Array<{ term: string; clicks: number; ctr: number; position: number; trend: "up" | "down" }>; landingPages: Array<{ page: string; clicks: number; impressions: number }>; vitals: { LCP: number; CLS: number; INP: number }; orphanedPages: number; notFoundClicks: number };
 export type Faq = { id: string; question: string; answer: string; position: number; published: boolean };
-export type Review = { id: string; productId: string; customerName: string; city: string; rating: number; quote: string; status: "published" | "hidden"; reply?: string; createdAt: string; platform?: "Google" | "Trustpilot" | "Jagga" | "Facebook"; externalUrl?: string; productImage?: string };
+// "pending": sent from the /reviews page's form and not shown anywhere until it is published in Admin → Reviews.
+// productId is "" for a review of the whole experience rather than one piece. email (only from the form) is shown to
+// the admin and never on the site.
+export type Review = { id: string; productId: string; customerName: string; city: string; rating: number; quote: string; status: "published" | "hidden" | "pending"; reply?: string; createdAt: string; platform?: "Google" | "Trustpilot" | "Jagga" | "Facebook"; externalUrl?: string; productImage?: string; email?: string; source?: "reviews-page" };
 // body: HTML in the set of src/lib/blog-content.ts (older posts: paragraphs and four tags, read the same way).
 // category is the post's blog (Shopify's "Blog"). publishDate is when it shows: a draft never, a published post
 // from that time. The optional fields came with Admin → Blog posts in Shopify's layout.
