@@ -15,6 +15,10 @@ import type { Metal } from "@/data/products";
 import { PRODUCT_IMAGE_SIZE, sizeLabel, sizeVerdict } from "@/lib/site-images";
 import { tidyHandle, typedHandle } from "@/lib/url-handle";
 import { IMAGE_ACCEPT, uploadImage } from "./image-upload";
+import { PRODUCT_VIDEO_SIZE, videoTargetFacts, videoVerdict, type VideoVerdict } from "@/lib/site-videos";
+import { ShareImageUpload } from "./share-image-upload";
+import { TemporaryStorageNotice } from "./storage-notice";
+import { VIDEO_ACCEPT, uploadVideo } from "./video-upload";
 import { LOW_STOCK_DEFAULT, openingStockError, stockSettingsError } from "@/lib/inventory";
 import { ProductInventoryBlock } from "./product-inventory-block";
 import { Card, CharactersUsed, Switch, chipClass, hintText, inputClass, labelText, quietButton } from "./product-editor-ui";
@@ -30,6 +34,7 @@ import { useAdminToast } from "./toast";
 const placeholder = "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85";
 const productImageSize = sizeLabel(PRODUCT_IMAGE_SIZE.width, PRODUCT_IMAGE_SIZE.height);
 const MAX_IMAGES = 8;
+const productVideoFacts = videoTargetFacts(PRODUCT_VIDEO_SIZE);
 // The metal the product opens on first, then the others in the order of metalOptions.
 const orderMetals = (first: Metal, metals: Metal[]) => [first, ...metalOptions.map((option) => option.name).filter((name) => name !== first && metals.includes(name))];
 const startingMetals = (initial?: AdminProduct): MetalChoice[] => initial ? metalChoices(initial) : [{ name: "18K Yellow Gold", usdAdjustment: 0 }];
@@ -161,6 +166,10 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [uploading, setUploading] = useState(false);
+  // The optional product video, saved with the product like the photos. The verdict is known only after an upload.
+  const [video, setVideo] = useState<AdminProduct["video"]>(initial?.video);
+  const [videoProgress, setVideoProgress] = useState<number | null>(null);
+  const [videoCheck, setVideoCheck] = useState<VideoVerdict | null>(null);
   const [baseline, setBaseline] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<"" | "discard">("");
 
@@ -250,7 +259,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
   }), [badges, carat, clarity, color, description, details, hoverImage, igeCertNo, images, initial, jewelryType, metal, metalAmounts, name, priceUsd, primaryCollection, primaryImage, setting, shape, slug]);
 
   // Unsaved changes: everything the form would send, compared with what it held once the page had loaded.
-  const fingerprint = JSON.stringify([metaobjects, name, slug, status, selectedCollectionIds, priceUsd, cost, openingStock, continueSelling, lowStockAt, igeCertNo, images, hoverImage, description, details, setting, jewelryType, shape, carat, clarity, color, metal, metalAmounts, sizesOn, sizePrices, badges, readyToShip, featured, metaTitle, metaDescription, ogImage, jsonLd]);
+  const fingerprint = JSON.stringify([metaobjects, name, slug, status, selectedCollectionIds, priceUsd, cost, openingStock, continueSelling, lowStockAt, igeCertNo, images, hoverImage, description, details, setting, jewelryType, shape, carat, clarity, color, metal, metalAmounts, sizesOn, sizePrices, badges, readyToShip, featured, metaTitle, metaDescription, ogImage, jsonLd, video?.src ?? ""]);
   useEffect(() => { if (!collectionsLoading && baseline === null) setBaseline(fingerprint); }, [baseline, collectionsLoading, fingerprint]);
   const dirty = baseline !== null && baseline !== fingerprint;
   useLeaveGuard(dirty && !leaving, "Leave this product? Your changes have not been saved.");
@@ -338,6 +347,27 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
     setImages((current) => [...current, { src, alt: name.trim() || "Product image", isPrimary: !current.some((image) => image.isPrimary) }]);
     setImageUrl("");
     setAddingUrl(false);
+  }
+
+  // The video file is stored on the site in parts; the product points at it once it is saved.
+  async function uploadProductVideo(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      setVideoProgress(0);
+      setVideoCheck(null);
+      setNotice(`Uploading ${file.name}…`);
+      const uploaded = await uploadVideo(file, setVideoProgress);
+      setVideo({ src: uploaded.src, width: uploaded.width, height: uploaded.height, duration: uploaded.duration });
+      const verdict = videoVerdict(uploaded, PRODUCT_VIDEO_SIZE);
+      setVideoCheck(verdict);
+      setNotice(`${file.name} is uploaded (${verdict.facts}). Save the product to publish it.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "That video could not be uploaded.");
+    } finally {
+      setVideoProgress(null);
+    }
   }
 
   function toggleCollection(collectionId: string) {
@@ -456,7 +486,8 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
         baseCurrency: "USD",
         diamondSizeOptions: sizesOn,
         diamondSizePrices,
-        metalPrices
+        metalPrices,
+        video: video?.src.trim() ? { ...video, src: video.src.trim() } : undefined
       };
       await requestJson<AdminProduct>("/api/admin/products", {
         method: "POST",
@@ -558,6 +589,22 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
               {hoverImage && !images.some((image) => image.src === hoverImage) ? <p className={hintText}>The hover photo is a separate address: <span className="break-all">{hoverImage}</span>. <button type="button" onClick={() => setHoverImage("")} className="font-medium text-[#236339] underline">Clear it</button></p> : null}
             </div>
 
+            <div data-product-video className="mt-5">
+              <span className={labelText}>Product video (optional)</span>
+              <p className={hintText}><strong className="font-semibold text-[#303030]">Video size: {productVideoFacts.size}</strong>, {productVideoFacts.format}, {productVideoFacts.length}, {productVideoFacts.weight}. {PRODUCT_VIDEO_SIZE.tip} It is the last thumbnail on the product page and plays without sound.</p>
+              <TemporaryStorageNotice className="mt-2"/>
+              <div className="mt-3 grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
+                {video?.src ? <video key={video.src} src={video.src} controls playsInline preload="metadata" aria-label="Product video preview" className="aspect-square w-36 rounded-lg bg-[#1c1a17] object-contain" /> : <div className="flex aspect-square w-36 items-center justify-center rounded-lg border border-dashed border-[#b9b4ae] text-xs text-[#6d6a66]">No video</div>}
+                <div className="min-w-0 space-y-2">
+                  <label className={`${quietButton} cursor-pointer bg-[#f1f0ee] focus-within:outline focus-within:outline-2 focus-within:outline-[#236339] ${videoProgress !== null ? "opacity-50" : ""}`}>{videoProgress !== null ? `Uploading… ${Math.round(videoProgress * 100)}%` : "Upload a video"}<input type="file" accept={VIDEO_ACCEPT} disabled={videoProgress !== null} onChange={(event) => void uploadProductVideo(event)} className="sr-only" /></label>
+                  {videoProgress !== null ? <div role="progressbar" aria-label="Uploading the product video" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(videoProgress * 100)} className="h-1.5 overflow-hidden rounded-full bg-[#ece7e1]"><div className="h-full bg-[#236339]" style={{ width: `${Math.round(videoProgress * 100)}%` }} /></div> : null}
+                  <label className={`${labelText} text-xs`}>Video address<input value={video?.src ?? ""} onChange={(event) => { setVideo(event.target.value ? { src: event.target.value } : undefined); setVideoCheck(null); }} placeholder="https://… the address of an MP4 file, or upload one" className={inputClass} /></label>
+                  {video?.src ? <button type="button" onClick={() => { setVideo(undefined); setVideoCheck(null); }} className={`${quietButton} text-[#b42318]`}>Remove video</button> : null}
+                  {videoCheck ? <div role="status" className={`text-xs leading-5 ${videoCheck.tone === "warn" ? "text-amber-800" : "text-[#1b5730]"}`}><p className="m-0">{videoCheck.tone === "warn" ? "⚠ " : "✓ "}Your video: {videoCheck.facts}{videoCheck.tone === "ok" ? ". Good for a product." : "."}</p>{videoCheck.warnings.map((warning) => <p key={warning} className="m-0">⚠ {warning}</p>)}</div> : null}
+                </div>
+              </div>
+            </div>
+
             <label className={`${labelText} mt-5`}>Category<select value={jewelryType} onChange={(event) => setJewelryType(event.target.value as AdminProduct["jewelryType"])} className={inputClass}>{jewelryTypeOptions.map(option => <option value={option.value} key={option.value}>{option.label}</option>)}</select><span className={hintText}>Decides which built-in collection pages list the piece and which options its page offers, such as ring sizes and engraving for a ring.</span></label>
           </Card>
 
@@ -624,6 +671,7 @@ export function ConnectedProductEditor({ initial }: { initial?: AdminProduct }) 
               <label className={labelText}>Meta description<textarea value={metaDescription} onChange={(event) => setMetaDescription(event.target.value)} rows={3} className={`${inputClass} resize-y`} /><CharactersUsed value={metaDescription} limit={160} /></label>
               <label className={labelText}>URL handle<span className="mt-1 flex min-w-0 items-stretch overflow-hidden rounded-lg border border-[#cfcac4] focus-within:border-[#236339] focus-within:ring-2 focus-within:ring-[#236339]/20"><span className="flex items-center bg-[#f7f6f4] px-3 text-sm text-[#6d6a66]">products/</span><input value={slug} onChange={(event) => handleSlugChange(event.currentTarget)} onBlur={handleSlugBlur} autoCapitalize="none" autoCorrect="off" spellCheck={false} className="min-h-10 min-w-0 flex-1 border-0 px-2 text-sm outline-none" /></span><span className={`${hintText} break-all`}>{siteUrl(`/products/${slug}`)}</span></label>
               <label className={labelText}>Social share image<input value={ogImage} onChange={(event) => setOgImage(event.target.value)} placeholder="Defaults to the primary photo" className={inputClass} /><span className={hintText}>Shown when the page is shared on WhatsApp, Facebook and similar.</span></label>
+              <ShareImageUpload onUploaded={setOgImage} />
               <label className="flex items-center gap-2 text-[13px] text-[#303030]"><input type="checkbox" checked={jsonLd} onChange={(event) => setJsonLd(event.target.checked)} className="h-4 min-h-0 w-4" /> Give Google the product&apos;s price, stock and reviews (Product and Review structured data)</label>
             </div>
           </Card>

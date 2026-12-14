@@ -41,6 +41,8 @@ export type Product = {
   diamondSizes?: DiamondSizeChoice[];
   // The offered metals that cannot be bought now (src/lib/inventory.ts). Absent means every metal can be.
   soldOutMetals?: Metal[];
+  // The product video, the last thumbnail of the product page's gallery. Set only for an address that may be played.
+  video?: { src: string };
 };
 
 const placeholderImages = [

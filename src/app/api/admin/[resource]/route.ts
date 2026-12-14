@@ -13,6 +13,7 @@ import { cleanProductMetaobjects } from "@/lib/metaobjects";
 import { listDefinitions, listEntries } from "@/lib/metaobject-store";
 import type { EntityName } from "@/shared/admin-types";
 import { tidyHandle } from "@/lib/url-handle";
+import { productVideoError } from "@/lib/site-videos";
 
 const entities = new Set<EntityName>([
   "products", "orders", "customers", "invoices", "creditNotes", "collections", "discounts", "subscribers",
@@ -76,6 +77,9 @@ function mutationError(resource: EntityName, value: Record<string, unknown>) {
     if (sizeError) return sizeError;
     const metalsError = metalError(value);
     if (metalsError) return metalsError;
+    // A product's video: an address that may be played, and an upload address has to be a stored video.
+    const videoError = productVideoError(value.video, id => Boolean(adminRepository.getVideo(id)));
+    if (videoError) return videoError;
   }
   if (resource === "seoPages" && !String(value.slug).startsWith("/")) return "SEO page slugs must start with /.";
   if (resource === "reviews") {

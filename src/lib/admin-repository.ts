@@ -9,7 +9,8 @@ import type {
   StorePreferences, StoreSettings, Subscriber, BlogPost
 } from "@/shared/admin-types";
 import { siteUrl } from "@/shared/site-config";
-import { sqliteDatabasePath } from "@/lib/sqlite-storage";
+import { sqliteDatabasePath, videoDirectory } from "@/lib/sqlite-storage";
+import { videoSrcProblem, type SiteVideoSetting, type SiteVideoSettings } from "@/lib/site-videos";
 import { STATIC_USD_RATES } from "@/lib/currency";
 import { inferJewelryType, migrateProductJewelryTypes } from "@/lib/jewelry-type";
 import { diamondSizeChoices, type DiamondSizeChoice } from "@/lib/diamond-sizes";
@@ -384,6 +385,9 @@ function mediaDatabase(): Sqlite {
     const columns = new Set((db.prepare("PRAGMA table_info(media_store)").all() as Array<{ name: string }>).map(column => column.name));
     for (const [name, type] of [["name", "TEXT"], ["alt", "TEXT"], ["folder_id", "TEXT"], ["kept", "INTEGER NOT NULL DEFAULT 0"]] as const) if (!columns.has(name)) db.exec(`ALTER TABLE media_store ADD COLUMN ${name} ${type}`);
     db.exec("CREATE TABLE IF NOT EXISTS media_folders (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL);");
+    // Videos are files in the videos folder beside the database (src/lib/video-store.ts). A row per stored file, and
+    // one per upload that is still arriving in parts.
+    db.exec("CREATE TABLE IF NOT EXISTS video_store (id TEXT PRIMARY KEY, size INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, duration REAL, created_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS video_upload_store (id TEXT PRIMARY KEY, size INTEGER NOT NULL, received INTEGER NOT NULL, created_at TEXT NOT NULL);");
     global.__gemoireMediaDb = db;
   }
   return db;
@@ -398,6 +402,24 @@ function pruneUnusedMedia(db: Sqlite) {
   const used = db.prepare("SELECT 1 FROM entity_store WHERE instr(json, @needle) UNION ALL SELECT 1 FROM meta_store WHERE instr(json, @needle) LIMIT 1");
   const remove = db.prepare("DELETE FROM media_store WHERE id=?");
   for (const { id } of old) if (!used.get({ needle: `/media/${id}` })) remove.run(id);
+}
+// The same rule for stored videos. Answers with the ids it removed, so the caller deletes their files.
+type StoredVideo = { id: string; size: number; width: number; height: number; duration: number | null; created_at: string };
+type VideoUpload = { id: string; size: number; received: number; created_at: string };
+function pruneUnusedVideos(db: Sqlite): string[] {
+  const cutoff = new Date(Date.now() - MEDIA_GRACE_MS).toISOString();
+  const old = db.prepare("SELECT id FROM video_store WHERE created_at < ?").all(cutoff) as { id: string }[];
+  if (!old.length) return [];
+  const used = db.prepare("SELECT 1 FROM entity_store WHERE instr(json, @needle) UNION ALL SELECT 1 FROM meta_store WHERE instr(json, @needle) LIMIT 1");
+  const remove = db.prepare("DELETE FROM video_store WHERE id=?");
+  const removed: string[] = [];
+  for (const { id } of old) if (!used.get({ needle: `/media/${id}` })) { remove.run(id); removed.push(id); }
+  return removed;
+}
+function siteVideoSettings(): SiteVideoSettings {
+  const row = database().prepare("SELECT json FROM meta_store WHERE key='site-videos'").get() as { json: string } | undefined;
+  if (!row) return {};
+  try { const stored = JSON.parse(row.json) as unknown; return stored && typeof stored === "object" && !Array.isArray(stored) ? stored as SiteVideoSettings : {}; } catch { return {}; }
 }
 function siteImageOverrides(): SiteImageOverrides {
   const row = database().prepare("SELECT json FROM meta_store WHERE key='site-images'").get() as { json: string } | undefined;
@@ -1086,8 +1108,28 @@ export const adminRepository = {
   files<T>(work: (db: Sqlite) => T): T { return work(mediaDatabase()); },
   getMedia(id: string) { return mediaDatabase().prepare("SELECT id,mime,bytes,size,width,height FROM media_store WHERE id=?").get(id) as StoredMedia | undefined; },
   getMediaInfo(id: string) { return mediaDatabase().prepare("SELECT id,mime,size,width,height FROM media_store WHERE id=?").get(id) as Omit<StoredMedia, "bytes"> | undefined; },
-  // The history is emptied with the records, and the starting balances are written again from the fresh seed.
-  resetDemoData() { const db = mediaDatabase(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store; DELETE FROM media_folders;"); clearInventoryLog(db); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); startInventoryTracking(db); ensureMenus(db); ensureMetaobjects(db); synchronizeAllProductReviewSummaries(); }
+  // The history is emptied with the records, and the starting balances are written again from the fresh seed. Reset also deletes every stored video and every unfinished upload, files and records together.
+  resetDemoData() { const db = mediaDatabase(); db.exec("DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store; DELETE FROM media_folders;"); db.exec("DELETE FROM video_store; DELETE FROM video_upload_store;"); fs.rmSync(videoDirectory(), { recursive: true, force: true }); clearInventoryLog(db); seed(db); migrateStoredCurrencyToUsd(db); migrateProductJewelryTypes(db); startInventoryTracking(db); ensureMenus(db); ensureMetaobjects(db); synchronizeAllProductReviewSummaries(); },
+
+  // ---- Site videos (Admin → Site videos) and stored video files (src/lib/video-store.ts) ----
+  getSiteVideoSettings: siteVideoSettings,
+  setSiteVideo(key: string, value: SiteVideoSetting | null) {
+    const next = { ...siteVideoSettings() };
+    if (value) next[key] = value; else delete next[key];
+    setMeta("site-videos", next);
+    return next;
+  },
+  getVideo(id: string) { return mediaDatabase().prepare("SELECT id,size,width,height,duration,created_at FROM video_store WHERE id=?").get(id) as StoredVideo | undefined; },
+  // Keeps the first record of a file that was uploaded before.
+  saveVideo(video: { id: string; size: number; width: number; height: number; duration: number | null }) {
+    mediaDatabase().prepare("INSERT OR IGNORE INTO video_store (id,size,width,height,duration,created_at) VALUES (?,?,?,?,?,?)").run(video.id, video.size, video.width, video.height, video.duration, new Date().toISOString());
+  },
+  pruneUnusedVideos() { const db = mediaDatabase(); return db.transaction(() => pruneUnusedVideos(db))(); },
+  startVideoUpload(id: string, size: number) { mediaDatabase().prepare("INSERT INTO video_upload_store (id,size,received,created_at) VALUES (?,?,0,?)").run(id, size, new Date().toISOString()); },
+  getVideoUpload(id: string) { return mediaDatabase().prepare("SELECT id,size,received,created_at FROM video_upload_store WHERE id=?").get(id) as VideoUpload | undefined; },
+  setVideoUploadReceived(id: string, received: number) { mediaDatabase().prepare("UPDATE video_upload_store SET received=? WHERE id=?").run(received, id); },
+  deleteVideoUpload(id: string) { mediaDatabase().prepare("DELETE FROM video_upload_store WHERE id=?").run(id); },
+  staleVideoUploads(before: string) { return (mediaDatabase().prepare("SELECT id FROM video_upload_store WHERE created_at < ?").all(before) as { id: string }[]).map(row => row.id); }
 };
 
 export type StorefrontProduct = {
@@ -1102,6 +1144,7 @@ export type StorefrontProduct = {
   // The storefront is told which metals cannot be bought and the schema.org availability of the piece, never how many
   // there are. /api/catalog is public.
   soldOutMetals: Metal[]; availability: ProductAvailability;
+  video?: { src: string };
 };
 
 export function toStorefrontProduct(product: AdminProduct): StorefrontProduct {
@@ -1140,6 +1183,8 @@ export function toStorefrontProduct(product: AdminProduct): StorefrontProduct {
     readyToShip: product.readyToShip,
     diamondSizes: diamondSizeChoices(product),
     soldOutMetals: soldOutMetals(product, metals.map(choice => choice.name)),
-    availability: productAvailability(product, metals.map(choice => choice.name))
+    availability: productAvailability(product, metals.map(choice => choice.name)),
+    // Only an address that may be played reaches the page.
+    video: product.video && !videoSrcProblem(product.video.src) ? { src: product.video.src } : undefined
   };
 }

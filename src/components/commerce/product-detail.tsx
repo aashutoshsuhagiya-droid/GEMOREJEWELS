@@ -55,6 +55,12 @@ export function ProductDetail({ product, initialMetal, detailRows = [] }: { prod
   // A character that cannot be engraved shows at once, an empty box once the shopper tries to add the ring.
   const engravingMessage = engravingProblem && (engravingTried || normalizeEngraving(engraving)) ? engravingProblem : null;
   const [image, setImage] = useState(0);
+  // The product video is the last thumbnail. Its <video> is in the page only while that thumbnail is chosen, so
+  // nothing of it is downloaded before. A video that cannot be played takes its thumbnail away for this page view.
+  const [videoChosen, setVideoChosen] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const video = product.video && !videoFailed ? product.video : undefined;
+  const chooseImage = (index: number) => { setImage(index); setVideoChosen(false); };
   const [saved, setSaved] = useState(false);
   const [postcode, setPostcode] = useState("");
 
@@ -114,10 +120,9 @@ export function ProductDetail({ product, initialMetal, detailRows = [] }: { prod
     <main className="shell pdp-grid">
       <section className="pdp-gallery" aria-label={`${product.name} image gallery`}>
         <div className="pdp-primary">
-          <Image src={activeImage.src} alt={activeImage.alt || product.imageAlt} width={900} height={900} priority unoptimized={needsUnoptimizedImage(activeImage.src)}/>
-          {activeImage.src.includes("images.unsplash.com") ? <span className="placeholder-note">Placeholder asset</span> : null}
+          {videoChosen && video ? <video key={video.src} src={video.src} poster={gallery[0]?.src} controls playsInline muted loop autoPlay preload="metadata" aria-label={`Video of ${product.name}`} onError={() => { setVideoFailed(true); setVideoChosen(false); setImage(0); }}/> : <><Image src={activeImage.src} alt={activeImage.alt || product.imageAlt} width={900} height={900} priority unoptimized={needsUnoptimizedImage(activeImage.src)}/>{activeImage.src.includes("images.unsplash.com") ? <span className="placeholder-note">Placeholder asset</span> : null}</>}
         </div>
-        {gallery.length > 1 ? <div className="thumbs" aria-label="Choose product image">{gallery.map((item, index) => <button type="button" className={image === index ? "active" : ""} onClick={() => setImage(index)} key={`${item.src}-${index}`} aria-label={`View product image ${index + 1}`} aria-pressed={image === index}><Image src={item.src} alt="" width={130} height={130} unoptimized={needsUnoptimizedImage(item.src)}/></button>)}</div> : null}
+        {gallery.length + (video ? 1 : 0) > 1 ? <div className="thumbs" aria-label="Choose product image">{gallery.map((item, index) => <button type="button" className={!videoChosen && image === index ? "active" : ""} onClick={() => chooseImage(index)} key={`${item.src}-${index}`} aria-label={`View product image ${index + 1}`} aria-pressed={!videoChosen && image === index}><Image src={item.src} alt="" width={130} height={130} unoptimized={needsUnoptimizedImage(item.src)}/></button>)}{video && gallery[0] ? <button type="button" className={`thumb-video${videoChosen ? " active" : ""}`} onClick={() => setVideoChosen(true)} aria-label="Play product video" aria-pressed={videoChosen}><Image src={gallery[0].src} alt="" width={130} height={130} unoptimized={needsUnoptimizedImage(gallery[0].src)}/><span className="thumb-play" aria-hidden="true">▶</span></button> : null}</div> : null}
       </section>
       <section className="pdp-info">
         <p className="eyebrow">The {product.collection} Collection</p>

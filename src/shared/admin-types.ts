@@ -32,6 +32,9 @@ export type AdminProduct = {
   // added up, a negative counted as 0. continueSelling keeps a metal with nothing Available on sale. lowStockAt is
   // where a row starts to show as Low: 5 when absent, 0 for never.
   stockByMetal?: Partial<Record<Metal, number>>; continueSelling?: boolean; lowStockAt?: number;
+  // One optional video, the last thumbnail of the product page's gallery (src/lib/site-videos.ts). width, height and
+  // duration are known for an uploaded file. Older records have none.
+  video?: { src: string; width?: number; height?: number; duration?: number | null };
 };
 // metal is written by checkout since stock is counted per metal. Older lines have it only inside the variant text.
 export type OrderItem = { productId: string; variant: string; qty: number; lineTotal: number; hsnCode: string; metal?: Metal };

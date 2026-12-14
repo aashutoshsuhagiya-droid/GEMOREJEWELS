@@ -12,7 +12,7 @@ export const adminNavGroups: AdminNavGroup[] = [
   { label: "Overview", items: [{ label: "Dashboard", href: "/admin", icon: "grid" }, { label: "Orders", href: "/admin/orders", icon: "orders" }, { label: "Invoices", href: "/admin/invoices", icon: "invoice" }, { label: "Customers", href: "/admin/customers", icon: "users" }] },
   { label: "Catalog", items: [{ label: "Products", href: "/admin/products", icon: "gem" }, { label: "Collections", href: "/admin/collections", icon: "stack" }, { label: "Inventory", href: "/admin/inventory", icon: "box" }, { label: "Purchase orders", href: "/admin/purchase-orders", icon: "invoice" }] },
   { label: "Marketing", items: [{ label: "Discounts", href: "/admin/discounts", icon: "tag" }, { label: "Newsletter", href: "/admin/newsletter", icon: "mail" }, { label: "Welcome offer", href: "/admin/welcome-offer", icon: "spark" }, { label: "Instagram feed", href: "/admin/instagram", icon: "image" }, { label: "SEO & Analytics", href: "/admin/seo", icon: "chart" }] },
-  { label: "Content", items: [{ label: "Site images", href: "/admin/site-images", icon: "image" }, { label: "Metaobjects", href: "/admin/metaobjects", icon: "metaobjects" }, { label: "Files", href: "/admin/files", icon: "files" }, { label: "Menus", href: "/admin/menus", icon: "menu" }, { label: "FAQs", href: "/admin/faqs", icon: "help" }, { label: "Blog posts", href: "/admin/blog", icon: "pen" }, { label: "Review responses", href: "/admin/reviews", icon: "star" }] },
+  { label: "Content", items: [{ label: "Site images", href: "/admin/site-images", icon: "image" }, { label: "Site videos", href: "/admin/site-videos", icon: "video" }, { label: "Metaobjects", href: "/admin/metaobjects", icon: "metaobjects" }, { label: "Files", href: "/admin/files", icon: "files" }, { label: "Menus", href: "/admin/menus", icon: "menu" }, { label: "FAQs", href: "/admin/faqs", icon: "help" }, { label: "Blog posts", href: "/admin/blog", icon: "pen" }, { label: "Review responses", href: "/admin/reviews", icon: "star" }] },
   { label: "Gemoire extras", items: [{ label: "Craft Tracker", href: "/admin/craft-tracker", icon: "spark" }, { label: "Quiz Builder", href: "/admin/quiz-builder", icon: "quiz" }, { label: "Showroom bookings", href: "/admin/bookings", icon: "calendar" }] },
   { label: "System", items: [{ label: "Reports", href: "/admin/reports", icon: "report" }, { label: "Preferences", href: "/admin/settings", icon: "settings" }] }
 ];
@@ -55,6 +55,7 @@ export function AdminIcon({ name, className = "" }: { name: string; className?: 
     tag: <><path d="M3 12V5h7l9 9-7 7z"/><circle cx="7.5" cy="8.5" r="1"/></>,
     mail: <><rect x="3" y="5" width="18" height="14" rx="1"/><path d="m3 7 9 6 9-6"/></>,
     image: <><rect x="3" y="4" width="18" height="16" rx="1"/><circle cx="8" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 3-3 5 5"/></>,
+    video: <><rect x="3" y="6" width="13" height="12" rx="1"/><path d="m16 10 5-3v10l-5-3z"/></>,
     chart: <><path d="M4 20V4M4 20h17"/><path d="m7 16 4-5 3 2 5-7"/></>,
     help: <><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.1 1.9c-1.1.9-1.6 1.4-1.6 3.1M12 17h.01"/></>,
     pen: <><path d="m4 20 4-1 11-11-3-3L5 16z"/><path d="m14 6 3 3"/></>,

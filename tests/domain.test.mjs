@@ -645,6 +645,255 @@ test("image uploads need an admin session, are stored by content and are served 
   assert.match(screen, /sizeLabel\(slot\.width, slot\.height\)/, "every card states the size to upload");
 });
 
+// MP4 bytes built by hand: a box is a 4-byte big-endian size, a 4-byte type and its content.
+const mp4 = (() => {
+  const be32 = value => [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
+  const be64 = value => [...be32(Math.floor(value / 2 ** 32)), ...be32(value % 2 ** 32)];
+  const text = value => [...value].map(character => character.charCodeAt(0));
+  const zeros = length => new Array(length).fill(0);
+  const box = (type, ...parts) => { const body = parts.flatMap(part => Array.from(part)); return [...be32(8 + body.length), ...text(type), ...body]; };
+  const largeBox = (type, ...parts) => { const body = parts.flatMap(part => Array.from(part)); return [...be32(1), ...text(type), ...be64(16 + body.length), ...body]; };
+  const ftyp = (brand = "isom") => box("ftyp", text(brand), be32(512), text("isomiso2avc1mp41"));
+  const mvhd = (timescale, units, version = 0) => version === 1 ? box("mvhd", [1, 0, 0, 0], zeros(16), be32(timescale), be64(units), zeros(80)) : box("mvhd", [0, 0, 0, 0], zeros(8), be32(timescale), be32(units), zeros(80));
+  // An upright phone video is stored on its side with a matrix that turns it by 90°.
+  const matrix = turned => (turned ? [0, 65536, 0, -65536, 0, 0, 0, 0, 1073741824] : [65536, 0, 0, 0, 65536, 0, 0, 0, 1073741824]).flatMap(be32);
+  const tkhd = (width, height, turned = false, version = 0) => box("tkhd", [version, 0, 0, 3], zeros(version === 1 ? 32 : 20), zeros(16), matrix(turned), be32(width * 65536), be32(height * 65536));
+  const trak = ({ handler = "vide", codec = "avc1", width = 1080, height = 1920, turned = false, tkhdVersion = 0 } = {}) => box("trak", tkhd(width, height, turned, tkhdVersion), box("mdia", box("hdlr", zeros(8), text(handler), zeros(13)), box("minf", box("stbl", box("stsd", zeros(4), be32(1), box(codec, zeros(6), [0, 1], zeros(16), [width >> 8, width & 255, height >> 8, height & 255], zeros(50)))))));
+  const moov = ({ seconds = 30, version = 0, tracks = [trak()] } = {}) => box("moov", mvhd(600, seconds * 600, version), ...tracks);
+  const mdat = length => box("mdat", zeros(length));
+  const file = (...parts) => Uint8Array.from(parts.flat());
+  return { box, largeBox, ftyp, moov, trak, mdat, file, be32, text, zeros };
+})();
+
+test("an uploaded video is read from its own bytes: an MP4 with H.264, its size as the viewer sees it, and its length", async () => {
+  const { VIDEO_REFUSALS, inspectVideo, inspectVideoBytes, startsLikeMp4 } = await import("../src/lib/video-info.ts");
+  const { box, largeBox, ftyp, moov, trak, mdat, file, be32, text, zeros } = mp4;
+  const ok = async bytes => { const result = await inspectVideoBytes(bytes); assert.equal(result.ok, true, JSON.stringify(result)); return result.info; };
+  const refused = async (bytes, reason) => { const result = await inspectVideoBytes(bytes); assert.deepEqual([result.ok, result.reason], [false, reason]); return result.message; };
+
+  assert.deepEqual(await ok(file(ftyp(), moov(), mdat(100))), { codec: "avc1", width: 1080, height: 1920, duration: 30 }, "an H.264 file's size and length");
+  assert.equal((await ok(file(ftyp(), moov({ version: 1, seconds: 45 }), mdat(10)))).duration, 45, "a version 1 mvhd has 64-bit times");
+  assert.deepEqual(await ok(file(ftyp(), moov({ tracks: [trak({ width: 1920, height: 1080, turned: true })] }))).then(info => [info.width, info.height]), [1080, 1920], "a 90° matrix swaps the sides, so an upright phone video is reported as tall");
+  assert.deepEqual(await ok(file(ftyp(), moov({ tracks: [trak({ width: 1920, height: 1080, tkhdVersion: 1 })] }))).then(info => [info.width, info.height]), [1920, 1080], "a version 1 tkhd");
+  assert.equal((await ok(file(ftyp(), mdat(5000), moov({ seconds: 12 })))).duration, 12, "moov is found after mdat");
+  assert.equal((await ok(file(ftyp(), largeBox("mdat", zeros(300)), moov({ seconds: 7 })))).duration, 7, "a 64-bit box size");
+  assert.equal((await ok(file(ftyp(), moov({ seconds: 0 })))).duration, null, "a duration of 0 (a fragmented recording) is a length unknown, and accepted");
+  assert.deepEqual(await ok(file(ftyp(), moov({ tracks: [trak({ handler: "soun", codec: "mp4a" }), trak({ codec: "avc3", width: 1080, height: 1080 })] }))).then(info => [info.codec, info.width]), ["avc3", 1080], "the picture track is the one whose handler is vide");
+
+  assert.equal(await refused(file(ftyp(), moov({ tracks: [trak({ codec: "hvc1" })] })), "hevc"), "This video is HEVC (H.265), which many browsers cannot play. Export it as an MP4 with H.264 and upload it again.");
+  assert.equal(await refused(file(ftyp(), moov({ tracks: [trak({ codec: "hev1" })] })), "hevc"), VIDEO_REFUSALS.hevc);
+  assert.equal(await refused(file(ftyp("qt  "), moov()), "quicktime"), "This is a QuickTime file. Export it as an MP4 with H.264 and upload it again.");
+  assert.equal(await refused(Uint8Array.from(text("This is a text file, not a video. ".repeat(4))), "not-mp4"), "Upload an MP4 video.");
+  assert.equal(await refused(Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, ...zeros(60)]), "not-mp4"), "Upload an MP4 video.", "a WebM");
+  await refused(file(ftyp(), moov({ tracks: [trak({ codec: "av01" })] })), "other-codec");
+  await refused(file(ftyp(), moov({ tracks: [trak({ handler: "soun", codec: "mp4a" })] })), "no-picture");
+  await refused(file(ftyp(), moov({ tracks: [trak({ width: 5000, height: 2000 })] })), "size");
+  await refused(file(ftyp(), moov({ tracks: [trak({ width: 8, height: 8 })] })), "size");
+  await refused(file(ftyp(), moov({ seconds: 181 })), "too-long");
+  assert.equal(new Set(Object.values(VIDEO_REFUSALS)).size, Object.keys(VIDEO_REFUSALS).length, "every refusal has its own message");
+
+  const whole = file(ftyp(), mdat(400), moov());
+  await refused(whole.subarray(0, whole.length - 30), "unreadable");
+  await refused(file(ftyp(), [0, 0, 0, 4, ...text("free")], moov()), "unreadable", "a box smaller than its header");
+  await refused(file(ftyp(), be32(9_000), text("mdat"), zeros(50)), "unreadable", "a box that runs past the end of the file");
+  await refused(file(ftyp(), box("moov", box("trak", be32(3), text("tkhd")))), "unreadable", "a child box smaller than its header");
+  // A good moov whose last box (udta) says it is 400 bytes long when 16 are left in the moov.
+  const overrunBody = [...moov().slice(8), ...be32(400), ...text("udta"), ...zeros(8)];
+  await refused(file(ftyp(), be32(8 + overrunBody.length), text("moov"), overrunBody), "unreadable", "a box that runs past the end of its parent");
+  // A file that says its moov is 9 MB: it is refused before it is read. The bytes are really there, so only the limit refuses it.
+  const claimed = new Uint8Array(9_000_100);
+  claimed.set(file(ftyp(), be32(9_000_008), text("moov")));
+  assert.equal((await inspectVideoBytes(claimed)).reason, "unreadable", "a moov over 8 MB is not read");
+
+  // The walker reads box headers and the description, never the video data.
+  const big = file(ftyp(), mdat(1_000_000), moov());
+  let bytesRead = 0;
+  assert.equal((await inspectVideo((offset, length) => { const part = big.subarray(offset, offset + length); bytesRead += part.length; return part; }, big.length)).ok, true);
+  assert.ok(bytesRead < 2_000, `read ${bytesRead} bytes of a 1 MB file`);
+
+  assert.equal(startsLikeMp4(file(ftyp())), true);
+  assert.equal(startsLikeMp4(Uint8Array.from(text("not a video at all"))), false);
+});
+
+test("a video is uploaded in parts under the request limit and served by byte range, at most 4 MB at a time", async () => {
+  const { MAX_RANGE_BYTES, MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, MAX_VIDEO_SIDE, VIDEO_PART_BYTES, rangeAnswer } = await import("../src/lib/video-info.ts");
+  assert.ok(VIDEO_PART_BYTES < 4_400_000 && MAX_RANGE_BYTES < 4_400_000, "a Vercel function refuses a request or plain response body over 4.5 MB");
+  assert.deepEqual([MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, MAX_VIDEO_SIDE], [50_000_000, 180, 4096]);
+  const size = 30_000_000;
+  const part = (start, end) => ({ kind: "part", start, end });
+  assert.deepEqual(rangeAnswer("bytes=0-", size), part(0, MAX_RANGE_BYTES - 1), "an open range is answered with the first 4 MB");
+  assert.deepEqual(rangeAnswer("bytes=0-1", size), part(0, 1));
+  assert.deepEqual(rangeAnswer("bytes=1000-1999", size), part(1000, 1999), "a range in the middle");
+  assert.deepEqual(rangeAnswer("bytes=-500", size), part(size - 500, size - 1), "a suffix range is the last bytes");
+  assert.deepEqual(rangeAnswer("bytes=-500", 100), part(0, 99));
+  assert.deepEqual(rangeAnswer("bytes=10-29999999", size), part(10, 10 + MAX_RANGE_BYTES - 1), "a range longer than the cap is cut to it");
+  assert.deepEqual(rangeAnswer("bytes=0-99999999", 5000), part(0, 4999));
+  assert.deepEqual(rangeAnswer(`bytes=${size}-`, size), { kind: "unsatisfiable" }, "a start at the end");
+  assert.deepEqual(rangeAnswer(`bytes=${size + 5}-${size + 9}`, size), { kind: "unsatisfiable" }, "a start past the end");
+  assert.deepEqual(rangeAnswer("bytes=-0", size), { kind: "unsatisfiable" });
+  for (const header of [null, "", "bytes=0-1,5-6", "bytes=5-2", "bytes=-", "nonsense", "items=0-1", "bytes=a-b", "bytes=0-1 , 3-4"]) assert.deepEqual(rangeAnswer(header, size), { kind: "whole" }, `${header} is answered as if there were no Range header`);
+});
+
+test("the six homepage video spots, what a video address may be, and what the admin is told about an upload", async () => {
+  const { PRODUCT_VIDEO_SIZE, SHARE_IMAGE_LABEL, SHARE_IMAGE_SIZE, VIDEO_NOT_FOUND_MESSAGE, VIDEO_PAGE_MESSAGE, productVideoError, resolveSiteVideos, siteVideoLabel, siteVideoSlots, storedVideoSrcProblem, videoSizeLabel, videoSrcProblem, videoTargetFacts, videoVerdict } = await import("../src/lib/site-videos.ts");
+  assert.equal(siteVideoSlots.length, 6);
+  assert.equal(new Set(siteVideoSlots.map(slot => slot.key)).size, 6, "unique keys");
+  const imageKeys = new Set(siteImageSlots.map(slot => slot.key));
+  for (const slot of siteVideoSlots) {
+    assert.ok(imageKeys.has(slot.key), `${slot.key}: its cover photo is the site image with the same key`);
+    assert.ok(slot.width > 0 && slot.height > 0 && slot.seconds > 0 && slot.megabytes > 0 && slot.tip && slot.where, `${slot.key} states a size, a length, a weight and a tip`);
+  }
+  const tile = siteVideoSlots.find(slot => slot.key === "home.video.4");
+  const film = siteVideoSlots.find(slot => slot.key === "home.craftsmanship");
+  assert.deepEqual([tile.width, tile.height, tile.fit, tile.seconds, tile.megabytes], [1080, 1920, "cover", 30, 15]);
+  assert.deepEqual([film.width, film.height, film.fit, film.seconds, film.megabytes], [1920, 1080, "cover", 60, 20]);
+  assert.deepEqual([PRODUCT_VIDEO_SIZE.width, PRODUCT_VIDEO_SIZE.height, PRODUCT_VIDEO_SIZE.fit, PRODUCT_VIDEO_SIZE.seconds, PRODUCT_VIDEO_SIZE.megabytes], [1080, 1080, "contain", 30, 15]);
+  assert.deepEqual([SHARE_IMAGE_SIZE.width, SHARE_IMAGE_SIZE.height, SHARE_IMAGE_LABEL], [1200, 630, "1200 × 630 px (1.91:1, wide)"]);
+  assert.equal(siteVideoLabel(tile, siteImageSlots), "Video row · The atelier", "a tile's title is written once, in the site image slot");
+  assert.equal(siteVideoLabel(film, siteImageSlots), "Our Craftsmanship film");
+  assert.deepEqual(videoTargetFacts(tile), { size: "1080 × 1920 px (9:16, tall)", format: "MP4 (H.264)", length: "up to 30 seconds", weight: "under 15 MB" });
+  assert.equal(videoSizeLabel(1920, 1080), "1920 × 1080 px (16:9, wide)");
+
+  const id = "0123456789abcdef01234567.mp4";
+  for (const src of [`/media/${id}`, "/videos/film.mp4", "https://cdn.example.com/film.mp4", "https://notyoutube.com/v.mp4"]) assert.equal(videoSrcProblem(src), null, src);
+  for (const src of ["https://youtube.com/watch?v=x", "https://www.youtube.com/watch?v=x", "https://m.youtube.com/watch?v=x", "https://youtu.be/x", "https://vimeo.com/1", "https://www.vimeo.com/1", "https://www.instagram.com/reel/x", "https://instagram.com/p/x", "https://facebook.com/watch?v=1", "https://m.facebook.com/x", "https://www.tiktok.com/@a/video/1", "https://tiktok.com/x", "https://WWW.YouTube.com/watch?v=x"]) assert.equal(videoSrcProblem(src), VIDEO_PAGE_MESSAGE, src);
+  for (const src of ["javascript:alert(1)", "data:video/mp4;base64,AAAA", "http://cdn.example.com/a.mp4", "//cdn.example.com/a.mp4", "/a/../b.mp4", " /a.mp4", "", "/a\".mp4", "/a b.mp4", "https://", 42, null]) assert.notEqual(videoSrcProblem(src), null, String(src));
+  assert.equal(storedVideoSrcProblem(`/media/${id}`, () => false), VIDEO_NOT_FOUND_MESSAGE, "an upload address has to be a stored video");
+  assert.equal(storedVideoSrcProblem(`/media/${id}`, candidate => candidate === id), null);
+  assert.equal(storedVideoSrcProblem("/media/0123456789abcdef01234567.webp", () => true), VIDEO_NOT_FOUND_MESSAGE, "an image upload is not a video");
+  assert.equal(productVideoError(undefined, () => false), null);
+  assert.equal(productVideoError(null, () => false), null);
+  assert.equal(productVideoError({ src: "https://www.youtube.com/watch?v=x" }, () => true), VIDEO_PAGE_MESSAGE);
+  assert.notEqual(productVideoError({ src: "https://cdn.example.com/a.mp4", width: "wide" }, () => true), null);
+  assert.notEqual(productVideoError("https://cdn.example.com/a.mp4", () => true), null);
+  assert.equal(productVideoError({ src: `/media/${id}`, width: 1080, height: 1080, duration: 12.5 }, () => true), null);
+  assert.deepEqual(resolveSiteVideos(siteVideoSlots, { "home.video.1": { src: "https://cdn.example.com/a.mp4" }, "home.video.2": { src: "javascript:alert(1)" } })["home.video.2"], "", "an address that is not allowed is never played");
+
+  const good = videoVerdict({ width: 1080, height: 1920, duration: 20, size: 9_000_000 }, tile);
+  assert.deepEqual([good.tone, good.warnings], ["ok", []], "a good file earns no warning");
+  assert.equal(good.facts, "1080 × 1920 px, 20 s, 9.0 MB");
+  const warning = file => videoVerdict(file, tile).warnings.join(" ");
+  assert.match(warning({ width: 360, height: 640, duration: 5, size: 300_000 }), /soft/, "soft: under 60% of the size");
+  assert.match(warning({ width: 1920, height: 1080, duration: 5, size: 3_000_000 }), /left and right will be cropped/, "cropped: a wide video in a tall frame that crops");
+  assert.match(warning({ width: 1080, height: 1920, duration: 35, size: 3_000_000 }), /Longer than the 30 seconds/, "long");
+  assert.match(warning({ width: 1080, height: 1920, duration: 10, size: 17_000_000 }), /Heavier than the 15 MB/, "heavy");
+  assert.deepEqual(videoVerdict({ width: 1920, height: 1080, duration: 10, size: 5_000_000 }, PRODUCT_VIDEO_SIZE).warnings, [], "a product video is shown whole, so no shape is cropped");
+  assert.equal(videoVerdict({ width: 1080, height: 1920, duration: null, size: 1_000_000 }, tile).facts, "1080 × 1920 px, length unknown, 1.0 MB");
+});
+
+test("video uploads need an admin session, are checked from their bytes, are refused on temporary storage, and are served by byte range", async () => {
+  const { usesTemporaryStorage, videoDirectory } = await import("../src/lib/sqlite-storage.ts");
+  const start = read("src/app/api/admin/video-uploads/route.ts");
+  const part = read("src/app/api/admin/video-uploads/[uploadId]/route.ts");
+  const finish = read("src/app/api/admin/video-uploads/[uploadId]/complete/route.ts");
+  const store = read("src/lib/video-store.ts");
+  const serve = read("src/app/media/[id]/route.ts");
+  const slotsRoute = read("src/app/api/admin/site-videos/route.ts");
+  const session = 'if (!await getAdminSession()) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });';
+  const firstBodyRead = source => source.search(/request\.(?:clone\(\)\.)?(?:arrayBuffer|json|text|formData|blob|body)\b/);
+  assert.ok(start.includes(session) && firstBodyRead(start) > start.indexOf(session), "start: the session is checked before the body is read");
+  assert.ok(part.includes(session) && firstBodyRead(part) > part.indexOf(session), "a part: the session is checked before the body is read");
+  assert.ok(finish.includes(session) && finish.indexOf(session) < finish.indexOf("finishVideoUpload(") && firstBodyRead(finish) === -1, "finish: the session is checked first, and there is no body");
+  for (const [name, source] of [["start", start], ["part", part], ["finish", finish], ["store", store]]) {
+    assert.doesNotMatch(source, /headers\.get\(["']content-type["']\)|\.name\b|\.type\b/i, `${name}: what a file is never comes from its Content-Type or its name`);
+  }
+  assert.match(part, /if \(Number\(request\.headers\.get\("content-length"\)\) > VIDEO_PART_BYTES\) return/, "a part over the size is refused before it is read");
+  assert.match(store, /if \(offset === 0 && !startsLikeMp4\(bytes\)\) \{\s*await discard\(id\);\s*return answer\(400, \{ error: "Upload an MP4 video\." \}\);/, "nothing that does not start with ftyp is kept past its first part");
+  assert.equal([...store.matchAll(/if \(usesTemporaryStorage\(\)\) return answer\(503, \{ error: TEMPORARY_STORAGE_NOTICE \}\);/g)].length, 3, "start, parts and finish are refused where storage is temporary");
+  assert.match(store, /check = await inspectVideo\(/, "the whole file is checked before it is kept");
+  assert.match(store, /for await \(const chunk of fs\.createReadStream\(file\)\) hash\.update/, "the hash is worked out by streaming the file");
+  assert.doesNotMatch(store, /readFile\(|readFileSync\(/, "a video is never loaded whole into memory");
+  assert.match(store, /function uploadPath\(id: string\) \{\s*if \(!isUploadId\(id\)\) throw/, "an upload id is checked before it is put in a path");
+  assert.match(store, /function videoPath\(id: string\) \{\s*if \(!isVideoId\(id\)\) throw/, "a video id is checked before it is put in a path");
+  assert.match(store, /"Accept-Ranges": "bytes"/);
+  assert.match(store, /status: 206, headers: \{ \.\.\.headers, "Content-Range": `bytes \$\{range\.start\}-\$\{range\.end\}\/\$\{size\}`/);
+  assert.match(store, /status: 416, headers: \{ \.\.\.headers, "Content-Range": `bytes \*\/\$\{size\}` \}/);
+  assert.match(store, /"X-Content-Type-Options": "nosniff"/);
+  assert.match(serve, /if \(isVideoId\(id\)\) return serveVideo\(request, id\);\s*const media = isMediaId\(id\) \? adminRepository\.getMedia\(id\) : undefined;/, "videos are served beside images, which are served as before");
+  assert.equal([...slotsRoute.matchAll(/if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/g)].length, 2, "reading and changing video spots both need a session");
+  assert.match(slotsRoute, /storedVideoSrcProblem\(src, id => Boolean\(adminRepository\.getVideo\(id\)\)\)/, "a spot cannot point at an upload that does not exist, or at a page");
+
+  assert.match(repository, /DELETE FROM entity_store; DELETE FROM meta_store; DELETE FROM media_store;(?: DELETE FROM media_folders;)?"\); db\.exec\("DELETE FROM video_store; DELETE FROM video_upload_store;"\); fs\.rmSync\(videoDirectory\(\), \{ recursive: true, force: true \}\);/, "Reset clears stored videos, their files and unfinished uploads");
+  assert.match(read(".gitignore"), /^\/data\/videos\/$/m, "uploaded videos never show up in git status");
+  assert.equal(usesTemporaryStorage({ VERCEL: "1" }), true);
+  assert.equal(usesTemporaryStorage({ VERCEL: "1", GEMOIRE_DATA_DIR: "/mnt/data" }), false);
+  assert.equal(usesTemporaryStorage({}), false);
+  assert.equal(videoDirectory({ GEMOIRE_DATA_DIR: "store" }, "/srv/app", "/tmp"), resolve("/srv/app", "store", "videos"), "the videos folder is beside the database file");
+
+  assert.match(read("src/components/admin/sidebar.tsx"), /\{ label: "Site images", href: "\/admin\/site-images", icon: "image" \}, \{ label: "Site videos", href: "\/admin\/site-videos", icon: "video" \}/);
+  const screen = read("src/components/admin/site-videos-screen.tsx");
+  assert.match(screen, /const facts = videoTargetFacts\(slot\);/, "every card states the size, format, length and weight to upload");
+  assert.match(screen, /role="progressbar"/);
+  assert.match(screen, /Cover photo: <Link href="\/admin\/site-images"/);
+  assert.match(screen, /<TemporaryStorageNotice temporary=\{temporary\}/);
+  assert.match(read("src/components/admin/site-images-screen.tsx"), /<TemporaryStorageNotice /);
+  assert.match(read("src/components/admin/video-upload.ts"), /file\.slice\(offset, Math\.min\(offset \+ partBytes, file\.size\)\)/, "the file is sent in parts");
+});
+
+test("the homepage plays the videos set in Site videos, and the film waits until it is on screen", () => {
+  const home = read("src/app/page.tsx");
+  const gallery = read("src/components/marketing/video-gallery.tsx");
+  const section = read("src/components/marketing/craftsmanship-section.tsx");
+  const film = read("src/components/marketing/craftsmanship-film.tsx");
+  assert.match(home, /const tileVideos = \[1, 2, 3, 4, 5\]\.map\(number => siteVideos\[`home\.video\.\$\{number\}`\] \?\? ""\);/);
+  assert.match(home, /<VideoGallery posters=\{videoPosters\} videos=\{tileVideos\}\/>/);
+  assert.doesNotMatch(gallery, /src: "/, "the video row has no address of its own");
+  assert.match(gallery, /const src = videos\[index\] \?\? "";/);
+  assert.doesNotMatch(section, /productionVideoSrc/, "the film has no address of its own");
+  assert.match(section, /const film = siteVideo\("home\.craftsmanship"\);/);
+  assert.match(film, /<video ref=\{videoRef\} className="showroom-video" src=\{src\} poster=\{poster \|\| undefined\} muted loop playsInline controls preload="none"/, "nothing is downloaded before the film is on screen, and it plays without sound");
+  assert.doesNotMatch(film, /autoPlay/, "the component starts and stops the film itself");
+  assert.match(film, /entry\.isIntersecting && entry\.intersectionRatio >= \.5\) void video\.play\(\)/, "it starts when half of it is on screen");
+  assert.match(film, /else video\.pause\(\);/);
+  assert.match(film, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches\) return;/, "no autoplay for a visitor who asks for reduced motion");
+});
+
+test("a product may have one video, checked when it is saved and shown as the last thumbnail only when chosen", () => {
+  const adminRoute = read("src/app/api/admin/[resource]/route.ts");
+  const detail = read("src/components/commerce/product-detail.tsx");
+  const editor = read("src/components/admin/connected-product-editor.tsx");
+  assert.match(types, /video\?: \{ src: string; width\?: number; height\?: number; duration\?: number \| null \};/);
+  assert.match(read("src/data/products.ts"), /video\?: \{ src: string \};/);
+  assert.match(repository, /video: product\.video && !videoSrcProblem\(product\.video\.src\) \? \{ src: product\.video\.src \} : undefined/, "only an address that may be played reaches the page");
+  assert.match(adminRoute, /const videoError = productVideoError\(value\.video, id => Boolean\(adminRepository\.getVideo\(id\)\)\);\s*if \(videoError\) return videoError;/, "a product cannot be saved with a video address that fails the check");
+
+  assert.match(detail, /\{videoChosen && video \? <video key=\{video\.src\} src=\{video\.src\} poster=\{gallery\[0\]\?\.src\} controls playsInline muted loop autoPlay preload="metadata" aria-label=\{`Video of \$\{product\.name\}`\} onError=\{\(\) => \{ setVideoFailed\(true\); setVideoChosen\(false\); setImage\(0\); \}\}\/> :/, "the <video> is in the page only while its thumbnail is chosen, muted and looping; one that cannot be played takes the gallery back to the first photo");
+  assert.equal(detail.split("<video ").length - 1, 1, "no other video element on the product page");
+  assert.match(detail, /const video = product\.video && !videoFailed \? product\.video : undefined;/, "a video that failed loses its thumbnail");
+  assert.match(detail, /gallery\.length \+ \(video \? 1 : 0\) > 1 \? <div className="thumbs"/, "the thumbnail row shows when photos and video are more than one");
+  assert.ok(detail.indexOf('aria-label="Play product video"') > detail.indexOf("{gallery.map((item, index) => <button"), "the video is the last thumbnail");
+  assert.match(detail, /const chooseImage = \(index: number\) => \{ setImage\(index\); setVideoChosen\(false\); \};/, "choosing a photo removes the video");
+  assert.doesNotMatch(detail, /<Image src=\{video/, "a video address is never given to next/image");
+  const css = storefrontCss.replace(/\r\n/g, "\n");
+  assert.match(css, /\.pdp-primary video \{\n  background: var\(--cullen-oatmeal\);\n  display: block;\n  height: 100%;\n  object-fit: contain;\n  width: 100%;\n\}/, "the whole video is shown in the square, on the page's own colour");
+
+  assert.match(editor, /Product video \(optional\)/);
+  assert.match(editor, /Video size: \{productVideoFacts\.size\}/, "the editor states the size to upload");
+  assert.match(editor, /const uploaded = await uploadVideo\(file, setVideoProgress\);/);
+  assert.match(editor, /Save the product to publish it\.`\);\s*\} catch \(error\) \{\s*setNotice\(error instanceof Error \? error\.message : "That video could not be uploaded\."\)/, "uploading does not save the product");
+  assert.match(editor, /video: video\?\.src\.trim\(\) \? \{ \.\.\.video, src: video\.src\.trim\(\) \} : undefined/, "the video is saved with the product");
+  assert.match(editor, /<TemporaryStorageNotice className="mt-2" \/>|<TemporaryStorageNotice className="mt-2"\/>/);
+});
+
+test("share pictures are uploaded as JPEG at 1200 × 630 from the product, SEO and collection screens", () => {
+  const client = read("src/components/admin/image-upload.ts");
+  const share = read("src/components/admin/share-image-upload.tsx");
+  const editor = read("src/components/admin/connected-product-editor.tsx");
+  const seo = read("src/components/admin/connected-admin-screens.tsx");
+  const collections = read("src/components/admin/collections/collection-editor.tsx");
+  assert.match(client, /export async function uploadImage\(file: File, target: ImageTarget, library\?: \{ folderId: string \| null \}, format: ImageFormat = "webp"\)/, "the format is an option; every existing call still stores WebP");
+  assert.match(client, /if \(format === "jpeg"\) \{ context\.fillStyle = "#ffffff"; context\.fillRect\(0, 0, size\.width, size\.height\); \}\s*context\.drawImage\(/, "a transparent PNG gets a white background, not black, before it is drawn");
+  assert.match(client, /jpeg = await toBlob\(canvas, "image\/jpeg", quality\);/);
+  assert.match(client, /const keepable = format === "webp" \|\| file\.type === "image\/jpeg";/, "a small file is kept as it is only when it is already a JPEG");
+  assert.match(share, /await uploadImage\(file, SHARE_IMAGE_SIZE, undefined, "jpeg"\)/, "share pictures are stored as JPEG at the share size");
+  assert.match(share, /Share picture size: \{SHARE_IMAGE_LABEL\}/, "the size is stated next to the field");
+  assert.match(editor, /<ShareImageUpload onUploaded=\{setOgImage\} \/>/, "product: Open Graph image");
+  assert.match(editor, /uploadImage\(file, PRODUCT_IMAGE_SIZE\)/, "product photos still upload as before");
+  assert.match(seo, /<ShareImageUpload onUploaded=\{src => patchCurrent\(\{ ogImage: src \}\)\}\/>/, "SEO: each page's Open Graph image");
+  assert.match(seo, /<ShareImageUpload onUploaded=\{src => setSite\(currentSite => currentSite \? \{ \.\.\.currentSite, defaultOg: \{ \.\.\.currentSite\.defaultOg, image: src \} \} : currentSite\)\}\/>/, "SEO: the site-wide default");
+  assert.match(collections, /const uploaded = await uploadImage\(file, COLLECTION_IMAGE_SIZE\);\s*set\("coverImage", uploaded\.src\);/, "collections: the cover image has its own upload in the collection editor");
+});
+
 test("metal swatches cannot be stretched by a global button min-height", () => {
   // globals.css keeps min-height: 48px on every admin <button>, and the admin editor's Card preview renders the real ProductCard.
   const rules = [...storefrontCss.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)];
@@ -810,6 +1059,7 @@ test("all requested admin destinations are implemented as App Router pages", () 
     "admin/welcome-offer/page.tsx",
     "admin/instagram/page.tsx",
     "admin/seo/page.tsx",
+    "admin/site-videos/page.tsx",
     "admin/faqs/page.tsx",
     "admin/blog/page.tsx",
     "admin/reviews/page.tsx",
@@ -3350,7 +3600,7 @@ test("menus: the header, the mobile menu and the footer draw the placed menus, w
     const source = read(route);
     for (const handler of source.split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: every handler answers 401 first`);
   }
-  assert.match(repository, /resetDemoData\(\) \{[^}]*ensureMenus\(db\);/, "Reset demo data brings the menus back");
+  assert.match(repository, /resetDemoData\(\) \{[^\n]*ensureMenus\(db\);/, "Reset demo data brings the menus back");
 });
 
 // ── Admin → Blog posts (src/lib/blog-content.ts, src/lib/blog-posts.ts) ──

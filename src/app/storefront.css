@@ -4054,6 +4054,38 @@ button.video-play-badge:hover {
   width: 100%;
 }
 
+/* The product video (src/components/commerce/product-detail.tsx). In the square frame the whole video is always
+   shown, never cropped, on the page's own oatmeal colour. Its thumbnail is the primary photo with a play mark. */
+.pdp-primary video {
+  background: var(--cullen-oatmeal);
+  display: block;
+  height: 100%;
+  object-fit: contain;
+  width: 100%;
+}
+
+.thumbs .thumb-video {
+  position: relative;
+}
+
+.thumb-play {
+  align-items: center;
+  background: rgba(28, 25, 23, .6);
+  border-radius: 50%;
+  color: white;
+  display: flex;
+  font-size: 10px;
+  height: 26px;
+  justify-content: center;
+  left: 50%;
+  padding-left: 2px;
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  translate: -50% -50%;
+  width: 26px;
+}
+
 .pdp-info {
   padding-bottom: 50px;
 }
