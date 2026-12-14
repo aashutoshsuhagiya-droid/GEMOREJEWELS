@@ -282,13 +282,16 @@ export function outdentItem(items: readonly MenuItem[], id: string): MenuItem[] 
 }
 
 // ── The menus a new database starts with ──
-// The same links the header, the mobile menu and the footer showed before menus could be edited, with two changes.
+// The same links the header, the mobile menu and the footer showed before menus could be edited, with three changes.
 // The footer's "Fine jewellery" went to /collections/fine-jewellery, which is no page; it goes to
-// /collections/fine-jewelry. And, at the owner's request on 2026-12-14, Engagement Rings in the header has no mega
-// menu: a click opens its page. Wedding Rings and Jewelry keep theirs.
+// /collections/fine-jewelry. At the owner's request on 2026-12-14, Engagement Rings in the header has no mega
+// menu: a click opens its page. Wedding Rings and Jewelry keep theirs. And, at the owner's request the same day, the
+// header ends at Jewelry: Ring Styles, Loose Stones and Gifts are no longer in it (RETIRED_HEADER_LINKS). Their
+// pages stay, and so does the footer's "Ring styles".
 
 export const DEFAULT_MENU_IDS: MenuPlacement = { header: "menu-main", footer: "menu-footer" };
 export const ENGAGEMENT_RINGS_URL = "/collections/engagement";
+export const RETIRED_HEADER_LINKS: readonly string[] = ["/ring-styles", "/collections/loose-stones", "/collections/gifts"];
 
 export function defaultMenus(now: string): { menus: Menu[]; placement: MenuPlacement } {
   let next = 0;
@@ -306,9 +309,6 @@ export function defaultMenus(now: string): { menus: Menu[]; placement: MenuPlace
       item("Engagement Rings", ENGAGEMENT_RINGS_URL),
       item("Wedding Rings", "/collections/wedding", panel()),
       item("Jewelry", "/collections/fine-jewelry", panel()),
-      item("Ring Styles", "/ring-styles"),
-      item("Loose Stones", "/collections/loose-stones"),
-      item("Gifts", "/collections/gifts"),
     ],
   };
   const footer: Menu = {
@@ -336,6 +336,18 @@ export function withoutEngagementPanel(menu: Menu): Menu | null {
     return { ...item, children: [] };
   });
   return changed ? { ...menu, items } : null;
+}
+
+// A database that got the main menu before 2026-12-14 also has Ring Styles, Loose Stones and Gifts in the header.
+// Once per database (src/lib/menu-store.ts) they go: in the seeded main menu only, every top-level item that has no
+// sub-items and links to exactly one of RETIRED_HEADER_LINKS is taken out. The item is found by its link, so a
+// renamed one is found too. One the owner gave sub-items is their own dropdown and stays, and so does a sub-item
+// that links to one of these pages. Nothing else about the menu changes. Returns the changed menu, or null when
+// there is nothing to change.
+export function withoutRetiredHeaderLinks(menu: Menu): Menu | null {
+  if (menu.id !== DEFAULT_MENU_IDS.header) return null;
+  const items = menu.items.filter(item => !RETIRED_HEADER_LINKS.includes(item.url) || item.children.length > 0);
+  return items.length === menu.items.length ? null : { ...menu, items };
 }
 
 // ── The places ──
