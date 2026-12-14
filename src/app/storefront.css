@@ -2671,15 +2671,29 @@ button.nav-button {
 .social-proof,
 .section.social-proof {
   background: #E9F0EA;
-  padding-block: 36px 72px;
+  padding-block: 36px var(--section-space, 72px);
   text-align: center;
 }
 
 @media (max-width: 767px) {
   .social-proof,
   .section.social-proof {
-    padding-block: 28px 48px;
+    padding-block: 28px var(--section-space, 48px);
   }
+}
+
+/* ===== HOMEPAGE SECTION SPACING =====
+   One gap for every homepage section, from 40px on a phone to 64px from 1280px up.
+   .section reads --section-space (globals.css), so other pages keep their 64/96px. */
+.home-page {
+  --section-space: clamp(40px, 5vw, 64px);
+}
+
+/* Neighbours with the same background: the second one gets half the space on top,
+   so there is no doubled gap of one flat colour. */
+.home-page .quiz-band + .section-oatmeal,
+.home-page .brand-story + .specials {
+  padding-top: calc(var(--section-space) / 2);
 }
 
 .review-heading {

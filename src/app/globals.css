@@ -115,11 +115,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   }
 }
 .section {
-  padding-block: 64px;
+  padding-block: var(--section-space, 64px);
 }
 @media (min-width: 768px) {
   .section {
-    padding-block: 96px;
+    padding-block: var(--section-space, 96px);
   }
 }
 .section-oatmeal {

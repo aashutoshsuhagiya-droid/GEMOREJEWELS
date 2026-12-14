@@ -252,6 +252,16 @@ test("storefront responsive rules cover tablet, mobile, and narrow phones", () =
   assert.match(storefrontCss, /@media \(prefers-reduced-motion: reduce\)/, "responsive polish must preserve reduced-motion behavior");
 });
 
+test("homepage sections share one smaller gap while other pages keep theirs", () => {
+  const globalsCss = read("src/app/globals.css");
+  assert.match(read("src/app/page.tsx"), /<main id="top" className="home-page">/, "the homepage's main element carries the class that sets its spacing");
+  assert.match(globalsCss, /\.section \{\s*padding-block: var\(--section-space, 64px\);\s*\}/, "sections read the spacing value and fall back to 64px elsewhere");
+  assert.match(globalsCss, /@media \(min-width: 768px\) \{\s*\.section \{\s*padding-block: var\(--section-space, 96px\);/, "from 768px other pages keep 96px");
+  assert.match(storefrontCss, /\.home-page \{\s*--section-space: clamp\(40px, 5vw, 64px\);\s*\}/, "the homepage gap scales from 40px to 64px");
+  assert.match(storefrontCss, /\.home-page \.quiz-band \+ \.section-oatmeal,\s*\.home-page \.brand-story \+ \.specials \{\s*padding-top: calc\(var\(--section-space\) \/ 2\);/, "neighbours with the same background get half the gap on top");
+  assert.doesNotMatch(storefrontCss, /\.home-page \.section \{/, "a .home-page .section padding rule would override the value strip's, gifting's and reviews' own padding");
+});
+
 test("SQLite keeps the existing persistent local path outside Vercel", () => {
   const workingDirectory = resolve("storage-fixture");
   const expected = join(workingDirectory, "data", "gemoire-admin.db");
