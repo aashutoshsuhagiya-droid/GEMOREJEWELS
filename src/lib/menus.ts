@@ -282,11 +282,14 @@ export function outdentItem(items: readonly MenuItem[], id: string): MenuItem[] 
 }
 
 // ── The menus a new database starts with ──
-// The same links the header, the mobile menu and the footer showed before menus could be edited, so nothing on the
-// storefront moves. One change: the footer's "Fine jewellery" went to /collections/fine-jewellery, which is no page;
-// it goes to /collections/fine-jewelry.
+// The same links the header, the mobile menu and the footer showed before menus could be edited, with two changes.
+// The footer's "Fine jewellery" went to /collections/fine-jewellery, which is no page; it goes to
+// /collections/fine-jewelry. And, at the owner's request on 2026-12-14, Engagement Rings and Wedding Rings in the
+// header have no mega menu: a click opens their page (DIRECT_HEADER_LINKS below). Jewelry keeps its own.
 
 export const DEFAULT_MENU_IDS: MenuPlacement = { header: "menu-main", footer: "menu-footer" };
+export const ENGAGEMENT_RINGS_URL = "/collections/engagement";
+export const WEDDING_RINGS_URL = "/collections/wedding";
 
 export function defaultMenus(now: string): { menus: Menu[]; placement: MenuPlacement } {
   let next = 0;
@@ -301,8 +304,8 @@ export function defaultMenus(now: string): { menus: Menu[]; placement: MenuPlace
     items: [
       item("Sale", "/collections/sale"),
       item("Ready-to-Ship", "/collections/ready-to-ship"),
-      item("Engagement Rings", "/collections/engagement", panel()),
-      item("Wedding Rings", "/collections/wedding", panel()),
+      item("Engagement Rings", ENGAGEMENT_RINGS_URL),
+      item("Wedding Rings", WEDDING_RINGS_URL),
       item("Jewelry", "/collections/fine-jewelry", panel()),
       item("Ring Styles", "/ring-styles"),
       item("Loose Stones", "/collections/loose-stones"),
@@ -319,6 +322,30 @@ export function defaultMenus(now: string): { menus: Menu[]; placement: MenuPlace
     ],
   };
   return { menus: [main, footer], placement: { ...DEFAULT_MENU_IDS } };
+}
+
+// The header links that lost their mega menu on 2026-12-14, at the owner's request: Engagement Rings, then Wedding
+// Rings. A database that got the main menu before then still has those panels. Once per database and per link
+// (src/lib/menu-store.ts), recorded under the link's own meta_store key, the panel goes. A link whose key is written
+// is never looked at again, so sub-items the owner puts back in Admin → Menus stay, and a link added here later still
+// gets its turn on a database where the others already ran.
+export const DIRECT_HEADER_LINKS: ReadonlyArray<{ key: string; url: string }> = [
+  { key: "menu-engagement-panel-v1", url: ENGAGEMENT_RINGS_URL },
+  { key: "menu-wedding-panel-v1", url: WEDDING_RINGS_URL },
+];
+
+// In the seeded main menu only, every top-level item linking to exactly one of `urls` loses its sub-items. The item
+// is found by its link, so a renamed one is found too, and nothing else about the menu changes. Returns the changed
+// menu, or null when there is nothing to change.
+export function withoutHeaderPanels(menu: Menu, urls: readonly string[]): Menu | null {
+  if (menu.id !== DEFAULT_MENU_IDS.header) return null;
+  let changed = false;
+  const items = menu.items.map(item => {
+    if (!urls.includes(item.url) || !item.children.length) return item;
+    changed = true;
+    return { ...item, children: [] };
+  });
+  return changed ? { ...menu, items } : null;
 }
 
 // ── The places ──

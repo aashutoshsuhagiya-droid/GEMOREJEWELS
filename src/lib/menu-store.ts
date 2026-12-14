@@ -2,7 +2,7 @@ import "server-only";
 
 import type Database from "better-sqlite3";
 import {
-  checkMenu, defaultMenus, menuPlaces, placeMenu,
+  DEFAULT_MENU_IDS, DIRECT_HEADER_LINKS, checkMenu, defaultMenus, menuPlaces, placeMenu, withoutHeaderPanels,
   type Menu, type MenuErrors, type MenuPlace, type MenuPlaceChoice, type MenuPlacement,
 } from "@/lib/menus";
 
@@ -27,9 +27,37 @@ const writePlacement = (db: Sqlite, placement: MenuPlacement) => db.prepare("INS
 // Strictly later than the stored time, so two saves within one millisecond still tell a stale tab apart.
 const later = (previous?: string) => new Date(Math.max(Date.now(), previous ? Date.parse(previous) + 1 : 0)).toISOString();
 
-// A database without menus gets the ones the storefront showed before menus could be edited. Runs when the database
-// opens and after "Reset demo data". A database that has its placement already is left alone, even with no menus.
+// Engagement Rings and Wedding Rings in the header lost their mega menus on 2026-12-14 (DIRECT_HEADER_LINKS and
+// withoutHeaderPanels in src/lib/menus.ts). This takes them out of a main menu seeded before then, once per database
+// and per link: each link's key is written even when nothing changed, so sub-items the owner adds back in Admin →
+// Menus stay after a restart, and a link whose key is already written is left alone (a database where only the
+// Engagement Rings change ran gets the Wedding Rings one, and keeps whatever Engagement Rings has now). A new database
+// has no main menu yet when this runs, so it only writes the keys, and the seed after it has no panels there. The
+// menu is written once, with editedAt moved on, so an admin tab still open on the old copy gets the 409 "changed in
+// another tab" instead of saving a panel back. A missing or unreadable main menu is left as it is: it must not stop
+// the database from opening.
+function dropHeaderPanelsOnce(db: Sqlite, now: string) {
+  const due = () => DIRECT_HEADER_LINKS.filter(link => !db.prepare("SELECT 1 FROM meta_store WHERE key=?").get(link.key));
+  if (!due().length) return;
+  db.transaction(() => {
+    const links = due();
+    if (!links.length) return;
+    let update: Menu | null = null;
+    try {
+      const stored = readOne(db, DEFAULT_MENU_IDS.header);
+      const changed = stored ? withoutHeaderPanels(stored, links.map(link => link.url)) : null;
+      if (stored && changed) update = { ...changed, editedAt: later(stored.editedAt) };
+    } catch { update = null; }
+    if (update) write(db, update);
+    for (const link of links) db.prepare("INSERT INTO meta_store (key,json,updated_at) VALUES (?,?,?)").run(link.key, JSON.stringify({ completedAt: now }), now);
+  }).immediate();
+}
+
+// A database without menus gets the ones the storefront showed before menus could be edited (with the changes listed
+// at defaultMenus). Runs when the database opens and after "Reset demo data". A database that has its placement
+// already is left alone, even with no menus, apart from the one-time changes above.
 export function ensureMenus(db: Sqlite, now: string = new Date().toISOString()): boolean {
+  dropHeaderPanelsOnce(db, now);
   if (db.prepare("SELECT 1 FROM meta_store WHERE key=?").get(PLACEMENT_KEY)) return false;
   const seed = defaultMenus(now);
   db.transaction(() => {
