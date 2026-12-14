@@ -884,10 +884,13 @@ img {
   display: flex;
 }
 
+/* The links are spaced with the viewport, and a menu too long for one row wraps to a
+   second centred row instead of running out of the header. */
 .desktop-nav {
-  flex-wrap: nowrap;
-  gap: 22px;
+  column-gap: clamp(24px, 2.8vw, 44px);
+  flex-wrap: wrap;
   min-width: 0;
+  row-gap: 0;
 }
 
 .header-actions {
@@ -6071,25 +6074,7 @@ button.video-play-badge:hover {
   }
 }
 
-@media (max-width: 1280px) {
-  .desktop-nav {
-    gap: 12px;
-  }
-
-  .desktop-nav a {
-    letter-spacing: .06em;
-  }
-}
-
 @media (max-width: 1023px) {
-  .desktop-nav {
-    gap: 10px;
-  }
-
-  .desktop-nav a {
-    letter-spacing: .04em;
-  }
-
   .header-actions .showroom-link {
     display: none;
   }

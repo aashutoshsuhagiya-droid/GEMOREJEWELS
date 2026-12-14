@@ -2,7 +2,7 @@ import "server-only";
 
 import type Database from "better-sqlite3";
 import {
-  DEFAULT_MENU_IDS, DIRECT_HEADER_LINKS, checkMenu, defaultMenus, menuPlaces, placeMenu, withoutHeaderPanels,
+  DEFAULT_MENU_IDS, DIRECT_HEADER_LINKS, checkMenu, defaultMenus, menuPlaces, placeMenu, withoutHeaderPanels, withoutRetiredHeaderLinks,
   type Menu, type MenuErrors, type MenuPlace, type MenuPlaceChoice, type MenuPlacement,
 } from "@/lib/menus";
 
@@ -13,6 +13,7 @@ import {
 type Sqlite = Database.Database;
 export const MENU_KIND = "menus";
 const PLACEMENT_KEY = "menu-placement";
+const HEADER_TRIM_KEY = "menu-header-trim-v1";
 
 export type MenuRow = Menu & { places: MenuPlace[] };
 export type MenuRefusal = { status: 400 | 404 | 409; error: string; errors?: MenuErrors; menu?: MenuRow };
@@ -53,11 +54,34 @@ function dropHeaderPanelsOnce(db: Sqlite, now: string) {
   }).immediate();
 }
 
+// Ring Styles, Loose Stones and Gifts left the header on 2026-12-14 (withoutRetiredHeaderLinks in src/lib/menus.ts).
+// This takes them out of a main menu seeded before then, once per database, in the same way as the change above: the
+// key is written even when nothing changed, so a link the owner puts back in Admin → Menus stays after a restart; a
+// new database only gets the key, and the seed after it has no such links; editedAt moves on, so an admin tab still
+// open on the old copy gets the 409 instead of saving the three links back; and a missing or unreadable main menu is
+// left as it is.
+function dropRetiredHeaderLinksOnce(db: Sqlite, now: string) {
+  const done = () => Boolean(db.prepare("SELECT 1 FROM meta_store WHERE key=?").get(HEADER_TRIM_KEY));
+  if (done()) return;
+  db.transaction(() => {
+    if (done()) return;
+    let update: Menu | null = null;
+    try {
+      const stored = readOne(db, DEFAULT_MENU_IDS.header);
+      const changed = stored ? withoutRetiredHeaderLinks(stored) : null;
+      if (stored && changed) update = { ...changed, editedAt: later(stored.editedAt) };
+    } catch { update = null; }
+    if (update) write(db, update);
+    db.prepare("INSERT INTO meta_store (key,json,updated_at) VALUES (?,?,?)").run(HEADER_TRIM_KEY, JSON.stringify({ completedAt: now }), now);
+  }).immediate();
+}
+
 // A database without menus gets the ones the storefront showed before menus could be edited (with the changes listed
 // at defaultMenus). Runs when the database opens and after "Reset demo data". A database that has its placement
 // already is left alone, even with no menus, apart from the one-time changes above.
 export function ensureMenus(db: Sqlite, now: string = new Date().toISOString()): boolean {
   dropHeaderPanelsOnce(db, now);
+  dropRetiredHeaderLinksOnce(db, now);
   if (db.prepare("SELECT 1 FROM meta_store WHERE key=?").get(PLACEMENT_KEY)) return false;
   const seed = defaultMenus(now);
   db.transaction(() => {
