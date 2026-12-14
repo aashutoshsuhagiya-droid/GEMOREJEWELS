@@ -3306,22 +3306,11 @@ button.video-play-badge:hover {
   scroll-snap-align: start;
 }
 
-/* Five across, a card is narrower than in a collection grid, so the name gets the
-   whole width and the rating moves beside the price, as on the compact card. */
-.related-track .product-info h3 {
-  flex-basis: 100%;
-}
-
-.related-track .price-pair {
-  flex: 1 1 auto;
-}
-
-.related-track .card-rating {
-  order: 1;
-}
-
-.related-track .product-info .metal-swatches {
-  order: 2;
+/* Five across, a card is narrower than in a collection grid, so the rating beside
+   the swatches shows one star, as on the compact card. Five stars would not fit
+   beside four swatches on a 207px card (five across at 1181px). */
+.related-track .card-rating .stars-extra {
+  display: none;
 }
 
 .related-arrow {
@@ -3817,8 +3806,8 @@ button.video-play-badge:hover {
 }
 
 /* The card's text block is a wrapping flex row so the rating can share a line:
-   beside the name on the desktop card, beside the price on the compact card
-   (the 900px block below). Flex items' margins do not collapse, so the gaps
+   beside the metal swatches on the desktop card, beside the price on the compact
+   card (the 900px block below). Flex items' margins do not collapse, so the gaps
    between the lines are the price's and the swatches' top margins alone. */
 .product-info {
   align-items: baseline;
@@ -3829,7 +3818,7 @@ button.video-play-badge:hover {
 }
 
 .product-info h3 {
-  flex: 1 1 0;
+  flex: 1 1 100%;
   font-size: 21px;
   margin: 0;
   min-width: 0;
@@ -3848,9 +3837,16 @@ button.video-play-badge:hover {
   margin: 8px 0 0;
 }
 
+/* On the desktop card the rating comes after the swatches (order) and sits at the
+   right end of their row (auto margin), centred on the dots. It takes the
+   swatches' 10px top margin so both are centred in the same box. If a card is too
+   narrow for both, the rating drops onto its own line below. */
 .card-rating {
+  align-self: center;
   color: var(--cullen-gold);
   font-size: 12px;
+  margin: 10px 0 0 auto;
+  order: 1;
 }
 
 /* 13px stars in a 12px line: at the body's line height their box would be taller
@@ -3860,7 +3856,7 @@ button.video-play-badge:hover {
 }
 
 .product-info .metal-swatches {
-  flex: 0 0 100%;
+  flex: 0 1 auto;
 }
 
 /* Mobile + tablet product card styles */
@@ -3889,12 +3885,14 @@ button.video-play-badge:hover {
     font-size: 14px;
   }
   .card-rating {
-    order: 1;
+    align-self: auto;
+    margin: 0;
   }
   .card-rating .stars-extra {
     display: none;
   }
   .product-info .metal-swatches {
+    flex-basis: 100%;
     order: 2;
   }
 }
