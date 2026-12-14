@@ -10,7 +10,7 @@ import { RING_SIZES, RING_SIZE_CHART, isRingSize, ringSizeText } from "../src/li
 import { TYPEAHEAD_RESET_MS, typeaheadMatch } from "../src/lib/option-select.ts";
 import { ENGRAVING_MAX_LENGTH, engravingError, engravingText, normalizeEngraving } from "../src/lib/engraving.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
-import { MENU_LIMITS, appendItem, checkMenu, countItems, defaultMenus, describeLink, findItem, handleFromName, indentItem, itemHeight, itemMoves, megaColumns, menuPlaces, menuSummary, moveItem, moveItemTo, outdentItem, placeMenu, removeItem, resolveMenuItems, tidyLink, updateItem, walkItems, withoutEngagementPanel } from "../src/lib/menus.ts";
+import { DIRECT_HEADER_LINKS, MENU_LIMITS, appendItem, checkMenu, countItems, defaultMenus, describeLink, findItem, handleFromName, indentItem, itemHeight, itemMoves, megaColumns, menuPlaces, menuSummary, moveItem, moveItemTo, outdentItem, placeMenu, removeItem, resolveMenuItems, tidyLink, updateItem, walkItems, withoutHeaderPanels } from "../src/lib/menus.ts";
 import { BLOG_COLORS, blogHtmlToEditorHtml, blogHtmlToText, legacyBodyToHtml, parseVideoUrl, renderBlogHtml, sanitizeBlogHtml, storedBodyToHtml, textExcerpt } from "../src/lib/blog-content.ts";
 import { BLOG_LIMITS, DEFAULT_BLOG, blogNames, blogVisibility, checkBlogPost, isPostLive, postListingDescription, postListingTitle } from "../src/lib/blog-posts.ts";
 import { FILES_PER_PAGE, FILE_LIMITS, checkFileChange, cleanFileName, displayFileName, extensionFor, filterFiles, folderNameError, formatFileSize, pageOfFiles, referenceSummary, sortFiles } from "../src/lib/files.ts";
@@ -3161,13 +3161,13 @@ test("menus: the storefront draws the placed menus, and a new database starts wi
   assert.deepEqual(placement, { header: "menu-main", footer: "menu-footer" });
   const [main, footer] = menus;
   assert.deepEqual(main.items.map(item => [item.title, item.url]), [["Sale", "/collections/sale"], ["Ready-to-Ship", "/collections/ready-to-ship"], ["Engagement Rings", "/collections/engagement"], ["Wedding Rings", "/collections/wedding"], ["Jewelry", "/collections/fine-jewelry"], ["Ring Styles", "/ring-styles"], ["Loose Stones", "/collections/loose-stones"], ["Gifts", "/collections/gifts"]], "the header's eight links, in their order");
-  assert.deepEqual(main.items.find(item => item.title === "Engagement Rings").children, [], "Engagement Rings opens its page on click, with no mega menu (the owner's request, 2026-12-14)");
-  for (const title of ["Wedding Rings", "Jewelry"]) {
-    const panel = main.items.find(item => item.title === title);
-    assert.deepEqual(panel.children.map(child => child.title), ["Shop by metal", "Collections", "Guidance"], `${title} opens the mega menu it opened before`);
-    assert.equal(panel.children[1].auto, "header-collections");
-    assert.deepEqual(panel.children[2].children.map(link => [link.title, link.url]), [["Diamond education", "/faq"], ["Our craft promise", "/faq"], ["Book an appointment", "/showroom"], ["Find your setting", "/"]]);
+  for (const title of ["Engagement Rings", "Wedding Rings"]) {
+    assert.deepEqual(main.items.find(item => item.title === title).children, [], `${title} opens its page on click, with no mega menu (the owner's request, 2026-12-14)`);
   }
+  const jewelry = main.items.find(item => item.title === "Jewelry");
+  assert.deepEqual(jewelry.children.map(child => child.title), ["Shop by metal", "Collections", "Guidance"], "Jewelry opens the mega menu it opened before");
+  assert.equal(jewelry.children[1].auto, "header-collections");
+  assert.deepEqual(jewelry.children[2].children.map(link => [link.title, link.url]), [["Diamond education", "/faq"], ["Our craft promise", "/faq"], ["Book an appointment", "/showroom"], ["Find your setting", "/"]]);
   assert.deepEqual(footer.items.map(group => [group.title, group.children.length]), [["Shop", 5], ["About us", 4], ["Client care", 4], ["Policies", 4]]);
   assert.equal(footer.items[0].children.find(link => link.title === "Fine jewellery").url, "/collections/fine-jewelry", "the footer's broken Fine jewellery link goes to the real page");
   for (const menu of menus) assert.equal(checkMenu(menu, menuContext({ takenHandles: new Set() })).errors, undefined, `${menu.title} passes its own check`);
@@ -3192,7 +3192,9 @@ test("menus: the storefront draws the placed menus, and a new database starts wi
   assert.equal(menuSummary(main), "Sale, Ready-to-Ship, Engagement Rings, Wedding Rings, Jewelry, Ring Styles, Loose Stones, Gifts");
 });
 
-test("menus: a main menu seeded before 2026-12-14 loses only the mega menu under Engagement Rings", () => {
+test("menus: a main menu seeded before 2026-12-14 loses the mega menus under Engagement Rings and Wedding Rings, each once", () => {
+  assert.deepEqual(DIRECT_HEADER_LINKS, [{ key: "menu-engagement-panel-v1", url: "/collections/engagement" }, { key: "menu-wedding-panel-v1", url: "/collections/wedding" }], "one key per link, so each change runs once on its own");
+  const ENGAGEMENT = ["/collections/engagement"], WEDDING = ["/collections/wedding"], BOTH = DIRECT_HEADER_LINKS.map(link => link.url);
   const panel = (prefix) => [
     menuItem(`${prefix}-metal`, "Shop by metal", "", [menuItem(`${prefix}-pt`, "Platinum", "/collections/engagement")]),
     menuItem(`${prefix}-auto`, "Collections", "", [], { auto: "header-collections" }),
@@ -3203,23 +3205,34 @@ test("menus: a main menu seeded before 2026-12-14 loses only the mega menu under
     items: [menuItem("sale", "Sale", "/collections/sale"), menuItem("eng", "Engagement Rings", "/collections/engagement", panel("e")), menuItem("wed", "Wedding Rings", "/collections/wedding", panel("w")), menuItem("jew", "Jewelry", "/collections/fine-jewelry", panel("j"))],
   };
   const before = structuredClone(oldMain);
-  const changed = withoutEngagementPanel(oldMain);
+  const without = (menu, indexes) => ({ ...menu, items: menu.items.filter((_, index) => !indexes.includes(index)) });
+
+  const changed = withoutHeaderPanels(oldMain, ENGAGEMENT);
   assert.deepEqual(oldMain, before, "the stored menu is not changed in place");
   assert.deepEqual(changed.items[1], { id: "eng", title: "Engagement Rings", url: "/collections/engagement", children: [] }, "the item keeps its id, title and link");
-  assert.deepEqual({ ...changed, items: changed.items.filter((_, index) => index !== 1) }, { ...before, items: before.items.filter((_, index) => index !== 1) }, "everything else is as it was, editedAt too (the store moves it on)");
+  assert.deepEqual(without(changed, [1]), without(before, [1]), "everything else is as it was, Wedding Rings' panel and editedAt too (the store moves editedAt on)");
   assert.equal(checkMenu(changed, menuContext({ id: "menu-main", takenHandles: new Set() })).errors, undefined, "the changed menu passes its own check");
-  assert.equal(withoutEngagementPanel(changed), null, "a second run has nothing to change");
+  assert.equal(withoutHeaderPanels(changed, ENGAGEMENT), null, "a second run has nothing to change");
 
-  assert.equal(withoutEngagementPanel(defaultMenus("2026-12-14T00:00:00.000Z").menus[0]), null, "a menu from today's seed has nothing to change");
-  assert.equal(withoutEngagementPanel({ ...oldMain, id: "menu-holiday" }), null, "a menu the owner made is left alone, wherever it is placed");
-  const renamed = withoutEngagementPanel({ ...oldMain, items: [menuItem("eng", "Bridal", "/collections/engagement", panel("e"))] });
-  assert.deepEqual(renamed.items[0].children, [], "a renamed item is found by its link");
-  assert.equal(renamed.items[0].title, "Bridal");
-  for (const url of ["/collections/engagement?metal=Platinum", "/collections/engagement/", "/collections/wedding", ""]) {
-    assert.equal(withoutEngagementPanel({ ...oldMain, items: [menuItem("x", "Rings", url, panel("x"))] }), null, `a top-level item linking to "${url}" keeps its panel`);
+  const weddingOnly = withoutHeaderPanels(oldMain, WEDDING);
+  assert.deepEqual(weddingOnly.items[2], { id: "wed", title: "Wedding Rings", url: "/collections/wedding", children: [] });
+  assert.deepEqual(without(weddingOnly, [2]), without(before, [2]), "with only the Wedding Rings key missing, Engagement Rings keeps the sub-items it has now");
+  const both = withoutHeaderPanels(oldMain, BOTH);
+  assert.deepEqual(both.items.slice(1, 3).map(item => [item.id, item.title, item.url, item.children]), [["eng", "Engagement Rings", "/collections/engagement", []], ["wed", "Wedding Rings", "/collections/wedding", []]], "both at once, as on a database that has neither key");
+  assert.deepEqual(without(both, [1, 2]), without(before, [1, 2]), "and nothing else changes");
+  assert.equal(withoutHeaderPanels(both, BOTH), null);
+  assert.equal(withoutHeaderPanels(oldMain, []), null, "no link due, nothing to change");
+
+  assert.equal(withoutHeaderPanels(defaultMenus("2026-12-14T00:00:00.000Z").menus[0], BOTH), null, "a menu from today's seed has nothing to change");
+  assert.equal(withoutHeaderPanels({ ...oldMain, id: "menu-holiday" }, BOTH), null, "a menu the owner made is left alone, wherever it is placed");
+  const renamed = withoutHeaderPanels({ ...oldMain, items: [menuItem("eng", "Bridal", "/collections/engagement", panel("e")), menuItem("wed", "Bands", "/collections/wedding", panel("w"))] }, BOTH);
+  assert.deepEqual(renamed.items.map(item => [item.title, item.children]), [["Bridal", []], ["Bands", []]], "a renamed item is found by its link");
+  for (const url of ["/collections/engagement?metal=Platinum", "/collections/engagement/", "/collections/wedding?metal=Platinum", "/collections/wedding/", "/collections/fine-jewelry", ""]) {
+    assert.equal(withoutHeaderPanels({ ...oldMain, items: [menuItem("x", "Rings", url, panel("x"))] }, BOTH), null, `a top-level item linking to "${url}" keeps its panel`);
   }
-  const nested = { ...oldMain, items: [menuItem("top", "Rings", "", [menuItem("inner", "Engagement", "/collections/engagement", [menuItem("leaf", "Oval", "/collections/engagement")])])] };
-  assert.equal(withoutEngagementPanel(nested), null, "a sub-item linking to the page is not a top-level item and is left alone");
+  assert.equal(withoutHeaderPanels({ ...oldMain, items: [menuItem("x", "Rings", "/collections/wedding", panel("x"))] }, ENGAGEMENT), null, "a link that is not due keeps its panel");
+  const nested = { ...oldMain, items: [menuItem("top", "Rings", "", [menuItem("inner", "Engagement", "/collections/engagement", [menuItem("leaf", "Oval", "/collections/engagement")]), menuItem("inner2", "Wedding", "/collections/wedding", [menuItem("leaf2", "Bands", "/collections/wedding")])])] };
+  assert.equal(withoutHeaderPanels(nested, BOTH), null, "a sub-item linking to the page is not a top-level item and is left alone");
 });
 
 test("menus: the header, the mobile menu and the footer draw the placed menus, which change only through their own routes", () => {
@@ -3246,14 +3259,15 @@ test("menus: the header, the mobile menu and the footer draw the placed menus, w
   assert.match(store, /if \(seenEditedAt !== stored\.editedAt\) return \{ status: 409, error: STALE_MENU, menu: stored \};/, "a save from an old copy of the menu is refused");
   assert.match(store, /if \(stored\.places\.length\) \{/, "a menu shown on the site can't be deleted");
   assert.match(store, /if \(db\.prepare\("SELECT 1 FROM meta_store WHERE key=\?"\)\.get\(PLACEMENT_KEY\)\) return false;/, "the seed runs once per database");
-  assert.match(store, /const ENGAGEMENT_PANEL_KEY = "menu-engagement-panel-v1";/);
-  const dropOnce = store.slice(store.indexOf("function dropEngagementPanelOnce"), store.indexOf("export function ensureMenus"));
-  assert.match(dropOnce, /if \(done\(\)\) return;\s*db\.transaction\(\(\) => \{\s*if \(done\(\)\) return;/, "the Engagement Rings change checks its key before and inside its transaction");
-  assert.match(dropOnce, /\}\)\.immediate\(\);/, "and takes the write lock first, so two servers opening one database change it once");
+  const dropOnce = store.slice(store.indexOf("function dropHeaderPanelsOnce"), store.indexOf("export function ensureMenus"));
+  assert.match(dropOnce, /const due = \(\) => DIRECT_HEADER_LINKS\.filter\(link => !db\.prepare\("SELECT 1 FROM meta_store WHERE key=\?"\)\.get\(link\.key\)\);/, "each link's key is looked up on its own");
+  assert.match(dropOnce, /if \(!due\(\)\.length\) return;\s*db\.transaction\(\(\) => \{\s*const links = due\(\);\s*if \(!links\.length\) return;/, "the keys are checked before and inside the transaction");
+  assert.match(dropOnce, /\}\)\.immediate\(\);/, "and it takes the write lock first, so two servers opening one database change it once");
   assert.match(dropOnce, /readOne\(db, DEFAULT_MENU_IDS\.header\)/, "only the seeded main menu");
-  assert.match(dropOnce, /update = \{ \.\.\.changed, editedAt: later\(stored\.editedAt\) \}/, "an admin tab open on the old copy can't save the panel back");
-  assert.match(dropOnce, /\} catch \{ update = null; \}\s*if \(update\) write\(db, update\);\s*db\.prepare\("INSERT INTO meta_store \(key,json,updated_at\) VALUES \(\?,\?,\?\)"\)\.run\(ENGAGEMENT_PANEL_KEY,/, "the key is written whether or not anything changed, so a panel the owner adds back stays");
-  assert.match(store, /export function ensureMenus\(.*\): boolean \{\s*dropEngagementPanelOnce\(db, now\);\s*if \(db\.prepare\("SELECT 1 FROM meta_store WHERE key=\?"\)\.get\(PLACEMENT_KEY\)\) return false;/, "it runs on every database before the seed, a new one included");
+  assert.match(dropOnce, /withoutHeaderPanels\(stored, links\.map\(link => link\.url\)\)/, "only the links whose key is missing");
+  assert.match(dropOnce, /update = \{ \.\.\.changed, editedAt: later\(stored\.editedAt\) \}/, "an admin tab open on the old copy can't save a panel back");
+  assert.match(dropOnce, /\} catch \{ update = null; \}\s*if \(update\) write\(db, update\);\s*for \(const link of links\) db\.prepare\("INSERT INTO meta_store \(key,json,updated_at\) VALUES \(\?,\?,\?\)"\)\.run\(link\.key,/, "every due key is written whether or not anything changed, so a panel the owner adds back stays");
+  assert.match(store, /export function ensureMenus\(.*\): boolean \{\s*dropHeaderPanelsOnce\(db, now\);\s*if \(db\.prepare\("SELECT 1 FROM meta_store WHERE key=\?"\)\.get\(PLACEMENT_KEY\)\) return false;/, "it runs on every database before the seed, a new one included");
   for (const route of ["src/app/api/admin/menus/route.ts", "src/app/api/admin/menus/[id]/route.ts"]) {
     const source = read(route);
     for (const handler of source.split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: every handler answers 401 first`);

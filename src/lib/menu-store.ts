@@ -2,7 +2,7 @@ import "server-only";
 
 import type Database from "better-sqlite3";
 import {
-  DEFAULT_MENU_IDS, checkMenu, defaultMenus, menuPlaces, placeMenu, withoutEngagementPanel,
+  DEFAULT_MENU_IDS, DIRECT_HEADER_LINKS, checkMenu, defaultMenus, menuPlaces, placeMenu, withoutHeaderPanels,
   type Menu, type MenuErrors, type MenuPlace, type MenuPlaceChoice, type MenuPlacement,
 } from "@/lib/menus";
 
@@ -13,7 +13,6 @@ import {
 type Sqlite = Database.Database;
 export const MENU_KIND = "menus";
 const PLACEMENT_KEY = "menu-placement";
-const ENGAGEMENT_PANEL_KEY = "menu-engagement-panel-v1";
 
 export type MenuRow = Menu & { places: MenuPlace[] };
 export type MenuRefusal = { status: 400 | 404 | 409; error: string; errors?: MenuErrors; menu?: MenuRow };
@@ -28,33 +27,37 @@ const writePlacement = (db: Sqlite, placement: MenuPlacement) => db.prepare("INS
 // Strictly later than the stored time, so two saves within one millisecond still tell a stale tab apart.
 const later = (previous?: string) => new Date(Math.max(Date.now(), previous ? Date.parse(previous) + 1 : 0)).toISOString();
 
-// Engagement Rings in the header lost its mega menu on 2026-12-14 (withoutEngagementPanel in src/lib/menus.ts). This
-// takes it out of a main menu seeded before then, once per database: the key is written even when nothing changed, so
-// sub-items the owner adds back in Admin → Menus stay after a restart. A new database has no main menu yet when this
-// runs, so it only writes the key, and the seed after it has no panel there. The menu's editedAt moves on, so an
-// admin tab still open on the old copy gets the 409 "changed in another tab" instead of saving the panel back. A
-// missing or unreadable main menu is left as it is: it must not stop the database from opening.
-function dropEngagementPanelOnce(db: Sqlite, now: string) {
-  const done = () => Boolean(db.prepare("SELECT 1 FROM meta_store WHERE key=?").get(ENGAGEMENT_PANEL_KEY));
-  if (done()) return;
+// Engagement Rings and Wedding Rings in the header lost their mega menus on 2026-12-14 (DIRECT_HEADER_LINKS and
+// withoutHeaderPanels in src/lib/menus.ts). This takes them out of a main menu seeded before then, once per database
+// and per link: each link's key is written even when nothing changed, so sub-items the owner adds back in Admin →
+// Menus stay after a restart, and a link whose key is already written is left alone (a database where only the
+// Engagement Rings change ran gets the Wedding Rings one, and keeps whatever Engagement Rings has now). A new database
+// has no main menu yet when this runs, so it only writes the keys, and the seed after it has no panels there. The
+// menu is written once, with editedAt moved on, so an admin tab still open on the old copy gets the 409 "changed in
+// another tab" instead of saving a panel back. A missing or unreadable main menu is left as it is: it must not stop
+// the database from opening.
+function dropHeaderPanelsOnce(db: Sqlite, now: string) {
+  const due = () => DIRECT_HEADER_LINKS.filter(link => !db.prepare("SELECT 1 FROM meta_store WHERE key=?").get(link.key));
+  if (!due().length) return;
   db.transaction(() => {
-    if (done()) return;
+    const links = due();
+    if (!links.length) return;
     let update: Menu | null = null;
     try {
       const stored = readOne(db, DEFAULT_MENU_IDS.header);
-      const changed = stored ? withoutEngagementPanel(stored) : null;
+      const changed = stored ? withoutHeaderPanels(stored, links.map(link => link.url)) : null;
       if (stored && changed) update = { ...changed, editedAt: later(stored.editedAt) };
     } catch { update = null; }
     if (update) write(db, update);
-    db.prepare("INSERT INTO meta_store (key,json,updated_at) VALUES (?,?,?)").run(ENGAGEMENT_PANEL_KEY, JSON.stringify({ completedAt: now }), now);
+    for (const link of links) db.prepare("INSERT INTO meta_store (key,json,updated_at) VALUES (?,?,?)").run(link.key, JSON.stringify({ completedAt: now }), now);
   }).immediate();
 }
 
 // A database without menus gets the ones the storefront showed before menus could be edited (with the changes listed
 // at defaultMenus). Runs when the database opens and after "Reset demo data". A database that has its placement
-// already is left alone, even with no menus, apart from the one-time change above.
+// already is left alone, even with no menus, apart from the one-time changes above.
 export function ensureMenus(db: Sqlite, now: string = new Date().toISOString()): boolean {
-  dropEngagementPanelOnce(db, now);
+  dropHeaderPanelsOnce(db, now);
   if (db.prepare("SELECT 1 FROM meta_store WHERE key=?").get(PLACEMENT_KEY)) return false;
   const seed = defaultMenus(now);
   db.transaction(() => {
