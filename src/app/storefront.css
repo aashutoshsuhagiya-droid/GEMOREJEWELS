@@ -6141,6 +6141,160 @@ button.video-play-badge:hover {
   }
 }
 
+/* ===== PINNED HEADER (>=1024px) =====
+   On desktop the header scrolls away with the page. Once only its last 64px are left on screen, Header() pins it
+   back to the top as one row, sliding in from above: [logo] [links] [search, account, bag] [Contact Us, currency].
+   A spacer as tall as the full header keeps its place, so the page does not move. "pin-tight": the links fit only
+   without Contact Us and the currency. "no-pin": they don't fit even then, so the header stays the sticky two-row
+   header of before. Nothing here applies below 1024px. */
+.account-icon {
+  display: none;
+  fill: none;
+  flex-shrink: 0;
+  height: 21px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+  width: 21px;
+}
+
+@media (min-width: 1024px) {
+  .site-header {
+    position: relative;
+  }
+
+  .site-header.no-pin {
+    position: sticky;
+  }
+
+  .site-header.pinned {
+    animation: site-header-pin .3s ease-in-out;
+    left: 0;
+    position: fixed;
+    right: 0;
+    top: 0;
+  }
+
+  /* Header() measures hidden copies of the header: the full header's height, and whether the links fit in the
+     pinned row. Fixed, so the page does not move while they are measured. */
+  .site-header.pin-probe {
+    animation: none;
+    left: 0;
+    pointer-events: none;
+    position: fixed;
+    right: 0;
+    top: 0;
+    visibility: hidden;
+  }
+
+  .site-header.pinned .header-inner {
+    column-gap: 24px;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: 64px;
+    max-width: none;
+    min-height: 64px;
+    padding-inline: 32px;
+  }
+
+  .site-header.pinned .header-inner>.logo {
+    grid-column: 1;
+  }
+
+  /* One line, even where the two-row header lets a long menu wrap: Header() measures whether it fits. */
+  .site-header.pinned .header-inner .desktop-nav {
+    flex-wrap: nowrap;
+    grid-column: 2;
+    grid-row: 1;
+    padding-bottom: 0;
+  }
+
+  .site-header.pinned .header-inner .header-actions {
+    gap: 4px;
+    grid-column: 3;
+  }
+
+  .site-header.pinned .header-inner>.header-contact {
+    gap: 16px;
+    grid-column: 4;
+  }
+
+  .site-header.pinned.pin-tight .header-inner>.header-contact {
+    display: none;
+  }
+
+  .site-header.pinned .logo-main {
+    font-size: 22px;
+  }
+
+  .site-header.pinned .logo-sub,
+  .site-header.pinned .header-contact .header-phone-icon,
+  .site-header.pinned .header-contact .header-phone-number,
+  .site-header.pinned .account-label,
+  .site-header.pinned .cart-label {
+    display: none;
+  }
+
+  .site-header.pinned .account-icon,
+  .site-header.pinned .cart-icon {
+    display: block;
+  }
+
+  .site-header.pinned .header-actions .icon-link,
+  .site-header.pinned .cart-trigger {
+    height: 40px;
+    justify-content: center;
+    margin-inline: 0;
+    min-width: 40px;
+    padding: 0;
+    position: relative;
+    width: 40px;
+  }
+
+  .site-header.pinned .cart-trigger .cart-badge {
+    height: 17px;
+    margin: 0;
+    min-width: 17px;
+    position: absolute;
+    right: -1px;
+    top: 2px;
+  }
+
+  .site-header.pinned .currency-selector {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  /* The currency list opens leftwards from the right edge of the screen. */
+  .site-header.pinned .currency-popover {
+    left: auto;
+    right: 0;
+  }
+
+  .site-header.pinned .currency-popover::before {
+    left: auto;
+    right: 22px;
+  }
+
+  /* The product photos stick 20px under the pinned row (64px and its 1px border) rather than under the two-row header. */
+  body:has(.site-header:not(.no-pin)) .pdp-gallery {
+    top: 85px;
+  }
+}
+
+@keyframes site-header-pin {
+  from {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-header.pinned {
+    animation: none;
+  }
+}
+
 /* ===== COMPACT HEADER (<=1023px) =====
    One row, three columns: [menu + phone] [logo] [search + account + bag].
    One logo size per breakpoint: 26px, 22px at <=480px, 20px at <=359px. */

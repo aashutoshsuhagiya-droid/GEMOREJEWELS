@@ -240,6 +240,20 @@ test("header exposes the requested click-to-call number", () => {
   assert.match(header, /<HeaderPhone compact\/>/, "mobile visitors must retain a compact call action");
 });
 
+test("desktop header: pinned as one row once it has scrolled away, with a spacer so the page does not move", () => {
+  assert.match(header, /const PIN_AT = 64;/, "the header pins once only 64px of it are left on screen");
+  assert.match(header, /window\.matchMedia\("\(min-width: 1024px\)"\)/, "only from 1024px up");
+  assert.match(header, /<div ref=\{spacerRef\} className="site-header-spacer" aria-hidden="true" style=\{pinned && fit \? \{ height: fit\.height \} : undefined\}\/>/, "a spacer as tall as the full header holds its place while it is pinned");
+  assert.match(header, /aria-label="Account"><AccountIcon\/><span className="account-label">Account<\/span><\/Link>/, "the two-row header still says Account; the pinned row shows the icon");
+  const start = storefrontCss.indexOf("/* ===== PINNED HEADER (>=1024px) =====");
+  assert.ok(start > 0, "the pinned header rules have their own block");
+  const pinned = storefrontCss.slice(start);
+  assert.match(pinned, /@media \(min-width: 1024px\) \{\s*\.site-header \{\s*position: relative;\s*\}\s*\.site-header\.no-pin \{\s*position: sticky;/, "on desktop the header scrolls away, unless the pinned row can't hold the links");
+  assert.match(pinned, /\.site-header\.pinned \{\s*animation: site-header-pin \.3s ease-in-out;/, "it slides in from above");
+  assert.match(pinned, /\.site-header\.pinned \.header-inner \.desktop-nav \{\s*flex-wrap: nowrap;/, "the pinned links stay on one line");
+  assert.match(pinned, /@media \(prefers-reduced-motion: reduce\) \{\s*\.site-header\.pinned \{\s*animation: none;/);
+});
+
 test("storefront responsive rules cover tablet, mobile, and narrow phones", () => {
   assert.match(storefrontCss, /html, body \{ max-width: 100%; overflow-x: clip; \}/, "the page must prevent accidental horizontal overflow");
   assert.match(storefrontCss, /@media \(max-width: 900px\)/, "tablet layouts need a dedicated collapse breakpoint");
