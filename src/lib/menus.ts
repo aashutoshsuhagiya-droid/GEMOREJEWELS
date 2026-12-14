@@ -282,11 +282,13 @@ export function outdentItem(items: readonly MenuItem[], id: string): MenuItem[] 
 }
 
 // ── The menus a new database starts with ──
-// The same links the header, the mobile menu and the footer showed before menus could be edited, so nothing on the
-// storefront moves. One change: the footer's "Fine jewellery" went to /collections/fine-jewellery, which is no page;
-// it goes to /collections/fine-jewelry.
+// The same links the header, the mobile menu and the footer showed before menus could be edited, with two changes.
+// The footer's "Fine jewellery" went to /collections/fine-jewellery, which is no page; it goes to
+// /collections/fine-jewelry. And, at the owner's request on 2026-12-14, Engagement Rings in the header has no mega
+// menu: a click opens its page. Wedding Rings and Jewelry keep theirs.
 
 export const DEFAULT_MENU_IDS: MenuPlacement = { header: "menu-main", footer: "menu-footer" };
+export const ENGAGEMENT_RINGS_URL = "/collections/engagement";
 
 export function defaultMenus(now: string): { menus: Menu[]; placement: MenuPlacement } {
   let next = 0;
@@ -301,7 +303,7 @@ export function defaultMenus(now: string): { menus: Menu[]; placement: MenuPlace
     items: [
       item("Sale", "/collections/sale"),
       item("Ready-to-Ship", "/collections/ready-to-ship"),
-      item("Engagement Rings", "/collections/engagement", panel()),
+      item("Engagement Rings", ENGAGEMENT_RINGS_URL),
       item("Wedding Rings", "/collections/wedding", panel()),
       item("Jewelry", "/collections/fine-jewelry", panel()),
       item("Ring Styles", "/ring-styles"),
@@ -319,6 +321,21 @@ export function defaultMenus(now: string): { menus: Menu[]; placement: MenuPlace
     ],
   };
   return { menus: [main, footer], placement: { ...DEFAULT_MENU_IDS } };
+}
+
+// A database that got the main menu before 2026-12-14 has the mega menu under Engagement Rings. Once per database
+// (src/lib/menu-store.ts) that panel goes: in the seeded main menu only, every top-level item linking to exactly
+// /collections/engagement loses its sub-items. The item is found by its link, so a renamed one is found too, and
+// nothing else about the menu changes. Returns the changed menu, or null when there is nothing to change.
+export function withoutEngagementPanel(menu: Menu): Menu | null {
+  if (menu.id !== DEFAULT_MENU_IDS.header) return null;
+  let changed = false;
+  const items = menu.items.map(item => {
+    if (item.url !== ENGAGEMENT_RINGS_URL || !item.children.length) return item;
+    changed = true;
+    return { ...item, children: [] };
+  });
+  return changed ? { ...menu, items } : null;
 }
 
 // ── The places ──

@@ -10,7 +10,7 @@ import { RING_SIZES, RING_SIZE_CHART, isRingSize, ringSizeText } from "../src/li
 import { TYPEAHEAD_RESET_MS, typeaheadMatch } from "../src/lib/option-select.ts";
 import { ENGRAVING_MAX_LENGTH, engravingError, engravingText, normalizeEngraving } from "../src/lib/engraving.ts";
 import { collectionSubcategories } from "../src/data/collection-subcategories.ts";
-import { MENU_LIMITS, appendItem, checkMenu, countItems, defaultMenus, describeLink, findItem, handleFromName, indentItem, itemHeight, itemMoves, megaColumns, menuPlaces, menuSummary, moveItem, moveItemTo, outdentItem, placeMenu, removeItem, resolveMenuItems, tidyLink, updateItem, walkItems } from "../src/lib/menus.ts";
+import { MENU_LIMITS, appendItem, checkMenu, countItems, defaultMenus, describeLink, findItem, handleFromName, indentItem, itemHeight, itemMoves, megaColumns, menuPlaces, menuSummary, moveItem, moveItemTo, outdentItem, placeMenu, removeItem, resolveMenuItems, tidyLink, updateItem, walkItems, withoutEngagementPanel } from "../src/lib/menus.ts";
 import { BLOG_COLORS, blogHtmlToEditorHtml, blogHtmlToText, legacyBodyToHtml, parseVideoUrl, renderBlogHtml, sanitizeBlogHtml, storedBodyToHtml, textExcerpt } from "../src/lib/blog-content.ts";
 import { BLOG_LIMITS, DEFAULT_BLOG, blogNames, blogVisibility, checkBlogPost, isPostLive, postListingDescription, postListingTitle } from "../src/lib/blog-posts.ts";
 import { FILES_PER_PAGE, FILE_LIMITS, checkFileChange, cleanFileName, displayFileName, extensionFor, filterFiles, folderNameError, formatFileSize, pageOfFiles, referenceSummary, sortFiles } from "../src/lib/files.ts";
@@ -3161,7 +3161,8 @@ test("menus: the storefront draws the placed menus, and a new database starts wi
   assert.deepEqual(placement, { header: "menu-main", footer: "menu-footer" });
   const [main, footer] = menus;
   assert.deepEqual(main.items.map(item => [item.title, item.url]), [["Sale", "/collections/sale"], ["Ready-to-Ship", "/collections/ready-to-ship"], ["Engagement Rings", "/collections/engagement"], ["Wedding Rings", "/collections/wedding"], ["Jewelry", "/collections/fine-jewelry"], ["Ring Styles", "/ring-styles"], ["Loose Stones", "/collections/loose-stones"], ["Gifts", "/collections/gifts"]], "the header's eight links, in their order");
-  for (const title of ["Engagement Rings", "Wedding Rings", "Jewelry"]) {
+  assert.deepEqual(main.items.find(item => item.title === "Engagement Rings").children, [], "Engagement Rings opens its page on click, with no mega menu (the owner's request, 2026-12-14)");
+  for (const title of ["Wedding Rings", "Jewelry"]) {
     const panel = main.items.find(item => item.title === title);
     assert.deepEqual(panel.children.map(child => child.title), ["Shop by metal", "Collections", "Guidance"], `${title} opens the mega menu it opened before`);
     assert.equal(panel.children[1].auto, "header-collections");
@@ -3191,6 +3192,36 @@ test("menus: the storefront draws the placed menus, and a new database starts wi
   assert.equal(menuSummary(main), "Sale, Ready-to-Ship, Engagement Rings, Wedding Rings, Jewelry, Ring Styles, Loose Stones, Gifts");
 });
 
+test("menus: a main menu seeded before 2026-12-14 loses only the mega menu under Engagement Rings", () => {
+  const panel = (prefix) => [
+    menuItem(`${prefix}-metal`, "Shop by metal", "", [menuItem(`${prefix}-pt`, "Platinum", "/collections/engagement")]),
+    menuItem(`${prefix}-auto`, "Collections", "", [], { auto: "header-collections" }),
+    menuItem(`${prefix}-guide`, "Guidance", "", [menuItem(`${prefix}-faq`, "Diamond education", "/faq")]),
+  ];
+  const oldMain = {
+    id: "menu-main", title: "Main menu", handle: "main-menu", createdAt: "2026-12-10T00:00:00.000Z", editedAt: "2026-12-11T00:00:00.000Z",
+    items: [menuItem("sale", "Sale", "/collections/sale"), menuItem("eng", "Engagement Rings", "/collections/engagement", panel("e")), menuItem("wed", "Wedding Rings", "/collections/wedding", panel("w")), menuItem("jew", "Jewelry", "/collections/fine-jewelry", panel("j"))],
+  };
+  const before = structuredClone(oldMain);
+  const changed = withoutEngagementPanel(oldMain);
+  assert.deepEqual(oldMain, before, "the stored menu is not changed in place");
+  assert.deepEqual(changed.items[1], { id: "eng", title: "Engagement Rings", url: "/collections/engagement", children: [] }, "the item keeps its id, title and link");
+  assert.deepEqual({ ...changed, items: changed.items.filter((_, index) => index !== 1) }, { ...before, items: before.items.filter((_, index) => index !== 1) }, "everything else is as it was, editedAt too (the store moves it on)");
+  assert.equal(checkMenu(changed, menuContext({ id: "menu-main", takenHandles: new Set() })).errors, undefined, "the changed menu passes its own check");
+  assert.equal(withoutEngagementPanel(changed), null, "a second run has nothing to change");
+
+  assert.equal(withoutEngagementPanel(defaultMenus("2026-12-14T00:00:00.000Z").menus[0]), null, "a menu from today's seed has nothing to change");
+  assert.equal(withoutEngagementPanel({ ...oldMain, id: "menu-holiday" }), null, "a menu the owner made is left alone, wherever it is placed");
+  const renamed = withoutEngagementPanel({ ...oldMain, items: [menuItem("eng", "Bridal", "/collections/engagement", panel("e"))] });
+  assert.deepEqual(renamed.items[0].children, [], "a renamed item is found by its link");
+  assert.equal(renamed.items[0].title, "Bridal");
+  for (const url of ["/collections/engagement?metal=Platinum", "/collections/engagement/", "/collections/wedding", ""]) {
+    assert.equal(withoutEngagementPanel({ ...oldMain, items: [menuItem("x", "Rings", url, panel("x"))] }), null, `a top-level item linking to "${url}" keeps its panel`);
+  }
+  const nested = { ...oldMain, items: [menuItem("top", "Rings", "", [menuItem("inner", "Engagement", "/collections/engagement", [menuItem("leaf", "Oval", "/collections/engagement")])])] };
+  assert.equal(withoutEngagementPanel(nested), null, "a sub-item linking to the page is not a top-level item and is left alone");
+});
+
 test("menus: the header, the mobile menu and the footer draw the placed menus, which change only through their own routes", () => {
   const layout = read("src/app/layout.tsx");
   assert.match(layout, /const placedMenus = adminRepository\.menus\(db => storefrontMenus\(db\)\);/);
@@ -3215,6 +3246,14 @@ test("menus: the header, the mobile menu and the footer draw the placed menus, w
   assert.match(store, /if \(seenEditedAt !== stored\.editedAt\) return \{ status: 409, error: STALE_MENU, menu: stored \};/, "a save from an old copy of the menu is refused");
   assert.match(store, /if \(stored\.places\.length\) \{/, "a menu shown on the site can't be deleted");
   assert.match(store, /if \(db\.prepare\("SELECT 1 FROM meta_store WHERE key=\?"\)\.get\(PLACEMENT_KEY\)\) return false;/, "the seed runs once per database");
+  assert.match(store, /const ENGAGEMENT_PANEL_KEY = "menu-engagement-panel-v1";/);
+  const dropOnce = store.slice(store.indexOf("function dropEngagementPanelOnce"), store.indexOf("export function ensureMenus"));
+  assert.match(dropOnce, /if \(done\(\)\) return;\s*db\.transaction\(\(\) => \{\s*if \(done\(\)\) return;/, "the Engagement Rings change checks its key before and inside its transaction");
+  assert.match(dropOnce, /\}\)\.immediate\(\);/, "and takes the write lock first, so two servers opening one database change it once");
+  assert.match(dropOnce, /readOne\(db, DEFAULT_MENU_IDS\.header\)/, "only the seeded main menu");
+  assert.match(dropOnce, /update = \{ \.\.\.changed, editedAt: later\(stored\.editedAt\) \}/, "an admin tab open on the old copy can't save the panel back");
+  assert.match(dropOnce, /\} catch \{ update = null; \}\s*if \(update\) write\(db, update\);\s*db\.prepare\("INSERT INTO meta_store \(key,json,updated_at\) VALUES \(\?,\?,\?\)"\)\.run\(ENGAGEMENT_PANEL_KEY,/, "the key is written whether or not anything changed, so a panel the owner adds back stays");
+  assert.match(store, /export function ensureMenus\(.*\): boolean \{\s*dropEngagementPanelOnce\(db, now\);\s*if \(db\.prepare\("SELECT 1 FROM meta_store WHERE key=\?"\)\.get\(PLACEMENT_KEY\)\) return false;/, "it runs on every database before the seed, a new one included");
   for (const route of ["src/app/api/admin/menus/route.ts", "src/app/api/admin/menus/[id]/route.ts"]) {
     const source = read(route);
     for (const handler of source.split(/export async function /).slice(1)) assert.match(handler, /^\w+\([^)]*\)[^{]*\{\s*if \(!await getAdminSession\(\)\) return NextResponse\.json\(\{ error: "Unauthorized" \}, \{ status: 401 \}\);/, `${route}: every handler answers 401 first`);
