@@ -87,10 +87,6 @@ export function LetUsConnect() {
             <Link href="/virtual-appointment" className="button">Book a virtual appointment</Link>
             <Link href="/contact" className="button button-outline">Contact us</Link>
           </div>
-          <div className="lets-connect-contact">
-            <a href="tel:+918849760876">Call · +91 884 976 0876</a>
-            <a href="mailto:hello@gemoirejewels.com">Email · hello@gemoirejewels.com</a>
-          </div>
         </div>
       </div>
     </section>

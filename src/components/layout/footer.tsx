@@ -4,6 +4,22 @@ import { MenuLink } from "@/components/layout/menu-link";
 import { CurrencyRatesIndicator, CurrencyRegionLabel } from "@/components/commerce/currency-store";
 import { FooterNewsletter } from "@/components/layout/footer-newsletter";
 
+const SOCIAL_LINKS = [
+  { id: "instagram", label: "Instagram", icon: "/icons/social/instagram.svg" },
+  { id: "tiktok", label: "TikTok", icon: "/icons/social/tiktok.svg" },
+  { id: "facebook", label: "Facebook", icon: "/icons/social/facebook.svg" },
+  { id: "youtube", label: "YouTube", icon: "/icons/social/youtube.svg" },
+  { id: "pinterest", label: "Pinterest", icon: "/icons/social/pinterest.svg" },
+  { id: "linkedin", label: "LinkedIn", icon: "/icons/social/linkedin.svg" },
+] as const;
+
+const PAYMENT_METHODS = [
+  { id: "visa", label: "Visa", icon: "/icons/payments/visa.svg" },
+  { id: "mastercard", label: "Mastercard", icon: "/icons/payments/mastercard.svg" },
+  { id: "amex", label: "American Express", icon: "/icons/payments/amex.svg" },
+  { id: "paypal", label: "PayPal", icon: "/icons/payments/paypal.svg" },
+] as const;
+
 // The link columns come from the menu shown in the footer (Admin → Menus, src/lib/menus.ts): each top-level item is a
 // column heading and its sub-items are the column's links. The root layout resolves the menu on the server.
 export function Footer({ menu = [] }: { menu?: StorefrontMenuItem[] }) {
@@ -22,10 +38,11 @@ export function Footer({ menu = [] }: { menu?: StorefrontMenuItem[] }) {
             </div>
             <p>Fine jewellery with a considered point of view, made for the moments you carry forward.</p>
             <div className="footer-socials">
-              {["IG", "TT", "FB", "YT", "P", "in"].map((s, idx) => {
-                const labels = ["Instagram", "TikTok", "Facebook", "YouTube", "Pinterest", "LinkedIn"];
-                return <a key={s} href="#top" aria-label={labels[idx]} className="footer-social">{s}</a>;
-              })}
+              {SOCIAL_LINKS.map((item) => (
+                <a key={item.id} href="#top" aria-label={item.label} title={item.label} className="footer-social">
+                  <img src={item.icon} alt="" width={18} height={18} className="footer-social-icon" aria-hidden="true" />
+                </a>
+              ))}
             </div>
           </div>
           {menu.map((group) => (
@@ -40,11 +57,18 @@ export function Footer({ menu = [] }: { menu?: StorefrontMenuItem[] }) {
           ))}
         </div>
         <div className="footer-bottom">
-          <div className="footer-payments">
-            <span className="payment-pill">Visa</span>
-            <span className="payment-pill">Mastercard</span>
-            <span className="payment-pill">Amex</span>
-            <span className="payment-pill">PayPal</span>
+          <div className="footer-payments" aria-label="Accepted payment methods">
+            {PAYMENT_METHODS.map((method) => (
+              <img
+                key={method.id}
+                src={method.icon}
+                alt={method.label}
+                title={method.label}
+                width={47}
+                height={30}
+                className="payment-badge"
+              />
+            ))}
           </div>
           <div className="footer-legal">
             <span>Secure checkout · SSL encrypted</span>
