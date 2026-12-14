@@ -482,6 +482,14 @@ test("storefront pages read their pictures from the site image registry", () => 
   assert.match(files.showroomPage, /export const dynamic = "force-dynamic";/, "a statically built page would keep showing the old photo");
 });
 
+test("the homepage has no Gemoire Specials offer cards", () => {
+  // Removed on request. Older branches still have it in page.tsx, so a merge could bring it back.
+  assert.doesNotMatch(read("src/app/page.tsx"), /GemoireSpecials/);
+  assert.match(read("src/app/page.tsx"), /<BrandStorySection\/><CollectionTiles\/>/, "Who we are is followed by the collection tiles");
+  assert.equal(existsSync(resolve(root, "src/components/marketing/gemoire-specials.tsx")), false);
+  assert.doesNotMatch(storefrontCss, /\.specials\b/, "no styles left for the removed section (.gifting-specials is a different section)");
+});
+
 test("a slot shows the admin's image only when its address is safe, and falls back to the default", () => {
   const hero = siteImageSlots.find(slot => slot.key === "home.hero");
   const story = siteImageSlots.find(slot => slot.key === "home.story.1");
