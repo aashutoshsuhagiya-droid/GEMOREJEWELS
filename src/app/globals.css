@@ -1488,7 +1488,16 @@ summary::-webkit-details-marker {
   height: 40px;
   place-items: center;
   text-decoration: none;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
   width: 40px;
+}
+.footer-social-icon {
+  display: block;
+  height: 18px;
+  object-fit: contain;
+  opacity: 0.9;
+  transition: opacity 0.2s ease;
+  width: 18px;
 }
 @media (max-width: 480px) {
   .footer-socials {
@@ -1502,21 +1511,25 @@ summary::-webkit-details-marker {
 }
 .footer-social:hover {
   background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+  transform: translateY(-1px);
+}
+.footer-social:hover .footer-social-icon {
+  opacity: 1;
 }
 .footer-payments {
+  align-items: center;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
-.payment-pill {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+.payment-badge {
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 4px;
-  color: rgba(255, 255, 255, 0.75);
-  padding: 6px 10px;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+  display: block;
+  height: 30px;
+  width: auto;
 }
 .footer-legal {
   display: flex;

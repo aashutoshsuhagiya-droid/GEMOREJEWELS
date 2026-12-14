@@ -127,12 +127,18 @@ export function VideoGallery({ posters }: { posters: string[] }) {
               );
             })}
           </div>
-          <button className="video-arrow video-arrow--prev" onClick={() => stepBy(-1)} disabled={!canPrev} aria-label="Previous video">
-            <span aria-hidden="true">‹</span>
-          </button>
-          <button className="video-arrow video-arrow--next" onClick={() => stepBy(1)} disabled={!canNext} aria-label="Next video">
-            <span aria-hidden="true">›</span>
-          </button>
+          {/* Arrows only when the row is wider than the page; while every tile fits
+              (and the row is centred) there is nothing to scroll to. */}
+          {canPrev || canNext ? (
+            <>
+              <button className="video-arrow video-arrow--prev" onClick={() => stepBy(-1)} disabled={!canPrev} aria-label="Previous video">
+                <span aria-hidden="true">‹</span>
+              </button>
+              <button className="video-arrow video-arrow--next" onClick={() => stepBy(1)} disabled={!canNext} aria-label="Next video">
+                <span aria-hidden="true">›</span>
+              </button>
+            </>
+          ) : null}
         </div>
       </div>
     </section>
