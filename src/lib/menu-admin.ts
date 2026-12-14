@@ -13,6 +13,7 @@ const SITE_PAGES: ReadonlyArray<{ url: string; title: string }> = [
   { url: "/about", title: "About" },
   { url: "/contact", title: "Contact" },
   { url: "/faq", title: "FAQs" },
+  { url: "/reviews", title: "Client reviews" },
   { url: "/blog", title: "Journal (blog)" },
   { url: "/ring-styles", title: "Ring styles" },
   { url: "/ring-sizing", title: "Ring sizing" },

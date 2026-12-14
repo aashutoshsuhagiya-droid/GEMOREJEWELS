@@ -55,7 +55,8 @@ function mutationError(resource: EntityName, value: Record<string, unknown>) {
     seoPages: ["slug", "title", "canonical", "jsonLdType", "status"],
     redirects: ["from", "to"],
     faqs: ["question", "answer"],
-    reviews: ["productId", "customerName", "quote", "status"],
+    // productId may be "": a review sent from the /reviews page about the whole experience, not one piece.
+    reviews: ["customerName", "quote", "status"],
     blog: ["title", "slug", "body", "status"],
     bookings: ["name", "email", "city", "date", "status"],
     craft: ["orderId"],
@@ -77,6 +78,10 @@ function mutationError(resource: EntityName, value: Record<string, unknown>) {
     if (metalsError) return metalsError;
   }
   if (resource === "seoPages" && !String(value.slug).startsWith("/")) return "SEO page slugs must start with /.";
+  if (resource === "reviews") {
+    if (typeof value.productId !== "string") return "productId is required.";
+    if (!["published", "hidden", "pending"].includes(String(value.status))) return "Choose a review status.";
+  }
   return null;
 }
 

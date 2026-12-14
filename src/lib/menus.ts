@@ -314,7 +314,7 @@ export function defaultMenus(now: string): { menus: Menu[]; placement: MenuPlace
     items: [
       item("Shop", "", [item("Engagement rings", "/collections/engagement"), item("Wedding rings", "/collections/wedding"), item("Fine jewellery", "/collections/fine-jewelry"), item("Ring styles", "/ring-styles"), item("Ready-to-ship", "/collections/ready-to-ship")]),
       item("About us", "", [item("Our story", "/about"), item("Diamond origins", "/about#origins"), item("Our ateliers", "/about#ateliers"), item("Journal", "/blog")]),
-      item("Client care", "", [item("Shipping Policy", "/shipping-policy"), item("Returns & exchanges", "/return-exchange-policy"), item("Ring sizing", "/ring-sizing"), item("FAQs", "/faq")]),
+      item("Client care", "", [item("Shipping Policy", "/shipping-policy"), item("Returns & exchanges", "/return-exchange-policy"), item("Ring sizing", "/ring-sizing"), item("FAQs", "/faq"), item(FOOTER_REVIEWS_LINK.title, FOOTER_REVIEWS_LINK.url)]),
       item("Policies", "", [item("Payment Policy", "/payment-policy"), item("Privacy Policy", "/privacy-policy"), item("Terms of Service", "/terms-of-service"), item("Contact us", "/contact")]),
     ],
   };
@@ -338,3 +338,23 @@ export function placeMenu(placement: MenuPlacement, menuId: string, choice: Menu
 
 export const menuPlaces = (placement: MenuPlacement, menuId: string): MenuPlace[] =>
   (Object.keys(placement) as MenuPlace[]).filter(place => placement[place] === menuId);
+
+// ── The footer's link to the client reviews page ──
+// Added on 2026-12-14 with the /reviews page, as the last link of the footer's "Client care" column. A new database
+// gets it from defaultMenus; withFooterReviewsLink adds it to a footer menu saved before then (addFooterReviewsLinkOnce
+// in src/lib/menu-store.ts). It returns null, and the menu stays as it is, when the menu links to /reviews already or
+// has no "Client care" column: an owner who rebuilt the footer decides where the link goes.
+export const FOOTER_REVIEWS_LINK = { title: "Client reviews", url: "/reviews", column: "Client care" } as const;
+
+export function withFooterReviewsLink(menu: Menu): Menu | null {
+  const linksThere = (url: string) => url.split(/[?#]/)[0].replace(/\/+$/, "") === FOOTER_REVIEWS_LINK.url;
+  const entries = [...walkItems(menu.items)];
+  if (entries.some(({ item }) => linksThere(item.url))) return null;
+  const column = menu.items.find(item => !item.auto && item.title.trim().toLowerCase() === FOOTER_REVIEWS_LINK.column.toLowerCase());
+  if (!column || entries.length >= MENU_LIMITS.items) return null;
+  const taken = new Set(entries.map(({ item }) => item.id));
+  let id = "item-client-reviews";
+  for (let n = 2; taken.has(id); n++) id = `item-client-reviews-${n}`;
+  const link: MenuItem = { id, title: FOOTER_REVIEWS_LINK.title, url: FOOTER_REVIEWS_LINK.url, children: [] };
+  return { ...menu, items: menu.items.map(item => item === column ? { ...item, children: [...item.children, link] } : item) };
+}
