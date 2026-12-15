@@ -114,7 +114,7 @@ export function jsonLdForPath(
   if (pathname === "/faq" && site.structuredData.faq && page?.jsonLdType === "FAQPage") {
     nodes.push({
       "@type": "FAQPage",
-      mainEntity: adminRepository.list("faqs").filter(faq => faq.published).map(faq => ({
+      mainEntity: adminRepository.list("faqs").filter(faq => faq.published).sort((a, b) => a.position - b.position).map(faq => ({
         "@type": "Question",
         name: faq.question,
         acceptedAnswer: { "@type": "Answer", text: faq.answer },
