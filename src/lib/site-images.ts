@@ -104,7 +104,7 @@ export const siteImageSlots: readonly SiteImageSlot[] = [
   ...homeVideos.map((video, index): SiteImageSlot => ({ key: `home.video.${index + 1}`, group: "Homepage", label: `Video row · ${video.title}`, where: `Video row at the bottom of the homepage, tile ${index + 1}`, width: 720, height: 1280, fit: "cover", tip: "A tall photo (9:16, like a phone video). It is the cover shown before the video plays.", src: unsplash(video.photo, "auto=format&fit=crop&crop=faces&h=960&w=540&q=80") })),
 
   // ── Diamond shapes: one ring photo per shape ──
-  ...shapes.map((shape): SiteImageSlot => ({ key: shapeImageKey(shape), group: "Diamond shapes", label: `${shape} ring`, where: shape === "Heart" ? "Shape row at the top of the Engagement Rings collection page" : "\"Shop by diamond shape\" on the homepage, and the shape row on the Engagement Rings collection page", width: 800, height: 600, fit: "contain", tip: SHAPE_TIP, src: shape === "Heart" ? "" : `/images/shapes/${slug(shape)}.png` })),
+  ...shapes.map((shape): SiteImageSlot => ({ key: shapeImageKey(shape), group: "Diamond shapes", label: `${shape} ring`, where: shape === "Heart" ? "\"Find Your Diamond Shape\" on the homepage (until you upload it, hovering Heart keeps the last ring showing), and the shape row at the top of the Engagement Rings collection page" : "\"Find Your Diamond Shape\" on the homepage, and the shape row on the Engagement Rings collection page", width: 800, height: 600, fit: "contain", tip: SHAPE_TIP, src: shape === "Heart" ? "" : `/images/shapes/${slug(shape)}.png` })),
 
   // ── Shape filter tiles: the row of shape buttons on collection pages that have no picture strip. Every slot starts
   // empty, and a button without a picture keeps its drawn line icon (ShapeIcon). ──

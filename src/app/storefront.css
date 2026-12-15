@@ -6811,7 +6811,7 @@ button.video-play-badge:hover {
 
 /* ===================================================================
    SPLIT-SCREEN SHAPE HERO — homepage "Shop by diamond shape"
-   LEFT: ring preview panel | RIGHT: 3 x 3 grid of shape links
+   LEFT: ring preview panel | RIGHT: 3-column grid of the ten shape links
    (src/components/marketing/split-screen-shape-hero.tsx)
 
    One contiguous block. The base rules are the 768px-and-up layout, so a
@@ -6945,6 +6945,11 @@ button.video-play-badge:hover {
 
 .ssh-grid-item {
   min-width: 0;
+}
+
+/* Ten shapes in three columns: the one left over sits in the middle of its own row. */
+.ssh-grid-item:last-child:nth-child(3n + 1) {
+  grid-column: 2;
 }
 
 /* The whole tile is the link. Its focus ring is the site-wide a:focus-visible outline
