@@ -1660,6 +1660,32 @@ button.nav-button {
   text-align: center;
 }
 
+@media (min-width: 768px) {
+  .quiz-card {
+    padding: 44px 48px;
+  }
+}
+
+/* Heading + subheading stay put; the question below changes with each answer. */
+.quiz-intro h2 {
+  text-wrap: balance;
+}
+
+.quiz-intro .lede {
+  margin: 12px auto 0;
+  text-wrap: pretty;
+}
+
+.quiz-step {
+  border-top: 1px solid var(--cullen-border);
+  margin-top: 28px;
+  padding-top: 28px;
+}
+
+.quiz-question {
+  font-size: clamp(1.35rem, 2.2vw, 1.6rem);
+}
+
 .quiz-options {
   display: flex;
   flex-wrap: wrap;
@@ -1699,6 +1725,11 @@ button.nav-button {
   display: grid;
   gap: 42px;
   grid-template-columns: .9fr 1.1fr;
+}
+
+/* "Your Favorite Pieces, / Ready to Ship" instead of a lone "Ship" on the second line. */
+.ready-grid h2 {
+  text-wrap: balance;
 }
 
 @media (max-width: 900px) {
