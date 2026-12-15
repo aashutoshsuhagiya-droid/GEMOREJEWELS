@@ -6811,7 +6811,7 @@ button.video-play-badge:hover {
 
 /* ===================================================================
    SPLIT-SCREEN SHAPE HERO — homepage "Shop by diamond shape"
-   LEFT: ring preview panel | RIGHT: 3-column grid of the ten shape links
+   LEFT: ring preview panel | RIGHT: the ten shape links in two rows of five
    (src/components/marketing/split-screen-shape-hero.tsx)
 
    One contiguous block. The base rules are the 768px-and-up layout, so a
@@ -6932,24 +6932,20 @@ button.video-play-badge:hover {
   justify-content: center;
 }
 
+/* Ten shapes, five to a row: two full rows. */
 .ssh-grid {
   display: grid;
-  gap: 12px 8px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 6px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   list-style: none;
   margin: 0;
-  max-width: 320px;
+  max-width: 400px;
   padding: 0;
   width: 100%;
 }
 
 .ssh-grid-item {
   min-width: 0;
-}
-
-/* Ten shapes in three columns: the one left over sits in the middle of its own row. */
-.ssh-grid-item:last-child:nth-child(3n + 1) {
-  grid-column: 2;
 }
 
 /* The whole tile is the link. Its focus ring is the site-wide a:focus-visible outline
@@ -6960,28 +6956,30 @@ button.video-play-badge:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 6px 4px;
+  padding: 6px 0;
 }
 
+/* 6px narrower than its column at most, so in a narrow column the circles shrink
+   instead of touching. */
 .ssh-circle {
+  aspect-ratio: 1;
   background: #FFFFFF;
   border: 1px solid var(--cullen-border);
   border-radius: 50%;
   display: grid;
-  height: 64px;
   place-items: center;
   transition: border-color .25s ease, box-shadow .25s ease, transform .3s cubic-bezier(.16, 1, .3, 1);
-  width: 64px;
+  width: min(64px, 100% - 6px);
 }
 
 /* ShapeIcon sets no size or stroke of its own. The stroke is in viewBox units (32 wide),
    so 1 at 38px draws the same 1.2px line as .shape-card svg on the collection pages. */
 .ssh-circle svg {
-  height: 38px;
+  height: auto;
   stroke: var(--cullen-muted);
   stroke-width: 1;
   transition: stroke .25s ease;
-  width: 38px;
+  width: min(38px, 60%);
 }
 
 .ssh-shape-name {
@@ -7089,19 +7087,23 @@ button.video-play-badge:hover {
   }
 
   .ssh-grid {
-    gap: 8px 6px;
-    max-width: 260px;
+    gap: 10px 2px;
   }
 
   .ssh-circle {
-    height: 52px;
-    width: 52px;
+    width: min(52px, 100% - 6px);
   }
 
   .ssh-circle svg {
-    height: 32px;
     stroke-width: 1.2;
-    width: 32px;
+    width: min(32px, 62%);
+  }
+
+  /* 11px from 393px up, down to 9.5px at 340px and below, so the longest name
+     (Marquise) fits its fifth of a 320px screen. */
+  .ssh-shape-name {
+    font-size: clamp(9.5px, 2.8vw, 11px);
+    letter-spacing: .05em;
   }
 }
 
