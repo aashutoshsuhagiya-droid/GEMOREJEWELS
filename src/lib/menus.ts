@@ -287,7 +287,8 @@ export function outdentItem(items: readonly MenuItem[], id: string): MenuItem[] 
 // /collections/fine-jewelry. At the owner's request on 2026-12-14, Engagement Rings and Wedding Rings in the header
 // have no mega menu: a click opens their page (DIRECT_HEADER_LINKS below). Jewelry keeps its own. And, at the owner's
 // request the same day, the header ends at Jewelry: Ring Styles, Loose Stones and Gifts are no longer in it
-// (RETIRED_HEADER_LINKS). Their pages stay, and so does the footer's "Ring styles".
+// (RETIRED_HEADER_LINKS). Their pages stay. The footer's links are the owner's list of 2026-12-15 (withFooterLayout
+// below).
 
 export const DEFAULT_MENU_IDS: MenuPlacement = { header: "menu-main", footer: "menu-footer" };
 export const ENGAGEMENT_RINGS_URL = "/collections/engagement";
@@ -315,10 +316,10 @@ export function defaultMenus(now: string): { menus: Menu[]; placement: MenuPlace
   const footer: Menu = {
     id: DEFAULT_MENU_IDS.footer, title: "Footer menu", handle: "footer", createdAt: now, editedAt: now,
     items: [
-      item("Shop", "", [item("Engagement rings", "/collections/engagement"), item("Wedding rings", "/collections/wedding"), item("Fine jewellery", "/collections/fine-jewelry"), item("Ring styles", "/ring-styles"), item("Ready-to-ship", "/collections/ready-to-ship")]),
-      item("About us", "", [item("Our story", "/about"), item("Diamond origins", "/about#origins"), item("Our ateliers", "/about#ateliers"), item("Journal", "/blog")]),
-      item("Client care", "", [item("Shipping Policy", "/shipping-policy"), item("Returns & exchanges", "/return-exchange-policy"), item("Ring sizing", "/ring-sizing"), item("FAQs", "/faq"), item(FOOTER_REVIEWS_LINK.title, FOOTER_REVIEWS_LINK.url)]),
-      item("Policies", "", [item("Payment Policy", "/payment-policy"), item("Privacy Policy", "/privacy-policy"), item("Terms of Service", "/terms-of-service"), item("Contact us", "/contact")]),
+      item("Shop", "", [item("Engagement Rings", "/collections/engagement"), item("Wedding Rings", "/collections/wedding"), item("Fine Jewelry", "/collections/fine-jewelry"), item("Best Sellers", "/collections/best-sellers"), item("Ready-to-Ship", "/collections/ready-to-ship")]),
+      item("About Us", "", [item("Our Story", "/about"), item("Diamond Origins", "/about#origins"), item("Our Craftsmanship", "/about#craftsmanship"), item("Journal", "/blog")]),
+      item("Client Care", "", [item("Shipping Policy", "/shipping-policy"), item("Returns & Exchanges", "/return-exchange-policy"), item("Ring Sizing", "/ring-sizing"), item("FAQs", "/faq"), item("Contact Us", "/contact")]),
+      item("Policies", "", [item("Payment Policy", "/payment-policy"), item("Privacy Policy", "/privacy-policy"), item("Terms of Service", "/terms-of-service")]),
     ],
   };
   return { menus: [main, footer], placement: { ...DEFAULT_MENU_IDS } };
@@ -378,22 +379,30 @@ export function placeMenu(placement: MenuPlacement, menuId: string, choice: Menu
 export const menuPlaces = (placement: MenuPlacement, menuId: string): MenuPlace[] =>
   (Object.keys(placement) as MenuPlace[]).filter(place => placement[place] === menuId);
 
-// ── The footer's link to the client reviews page ──
-// Added on 2026-12-14 with the /reviews page, as the last link of the footer's "Client care" column. A new database
-// gets it from defaultMenus; withFooterReviewsLink adds it to a footer menu saved before then (addFooterReviewsLinkOnce
-// in src/lib/menu-store.ts). It returns null, and the menu stays as it is, when the menu links to /reviews already or
-// has no "Client care" column: an owner who rebuilt the footer decides where the link goes.
-export const FOOTER_REVIEWS_LINK = { title: "Client reviews", url: "/reviews", column: "Client care" } as const;
+// ── The footer's links, 2026-12-15 ──
+// At the owner's request on 2026-12-15 the footer follows the owner's list (defaultMenus above): links in Title Case,
+// "Best Sellers" in place of "Ring styles", "Our Craftsmanship" in place of "Our ateliers", "Contact Us" moved from
+// Policies to Client Care, and no "Client reviews" link (the /reviews page stays). A footer saved before then gets the
+// new links once per database (updateFooterLayoutOnce in src/lib/menu-store.ts), but only while it is exactly the
+// footer it was seeded with, with or without the "Client reviews" link added on 2026-12-14. withFooterLayout returns
+// null, and the menu stays as it is, for any other footer: one the owner changed in Admin → Menus is theirs.
+const FOOTER_BEFORE_2026_12_15: ReadonlyArray<readonly [string, ReadonlyArray<readonly [string, string]>]> = [
+  ["Shop", [["Engagement rings", "/collections/engagement"], ["Wedding rings", "/collections/wedding"], ["Fine jewellery", "/collections/fine-jewelry"], ["Ring styles", "/ring-styles"], ["Ready-to-ship", "/collections/ready-to-ship"]]],
+  ["About us", [["Our story", "/about"], ["Diamond origins", "/about#origins"], ["Our ateliers", "/about#ateliers"], ["Journal", "/blog"]]],
+  ["Client care", [["Shipping Policy", "/shipping-policy"], ["Returns & exchanges", "/return-exchange-policy"], ["Ring sizing", "/ring-sizing"], ["FAQs", "/faq"]]],
+  ["Policies", [["Payment Policy", "/payment-policy"], ["Privacy Policy", "/privacy-policy"], ["Terms of Service", "/terms-of-service"], ["Contact us", "/contact"]]],
+];
 
-export function withFooterReviewsLink(menu: Menu): Menu | null {
-  const linksThere = (url: string) => url.split(/[?#]/)[0].replace(/\/+$/, "") === FOOTER_REVIEWS_LINK.url;
-  const entries = [...walkItems(menu.items)];
-  if (entries.some(({ item }) => linksThere(item.url))) return null;
-  const column = menu.items.find(item => !item.auto && item.title.trim().toLowerCase() === FOOTER_REVIEWS_LINK.column.toLowerCase());
-  if (!column || entries.length >= MENU_LIMITS.items) return null;
-  const taken = new Set(entries.map(({ item }) => item.id));
-  let id = "item-client-reviews";
-  for (let n = 2; taken.has(id); n++) id = `item-client-reviews-${n}`;
-  const link: MenuItem = { id, title: FOOTER_REVIEWS_LINK.title, url: FOOTER_REVIEWS_LINK.url, children: [] };
-  return { ...menu, items: menu.items.map(item => item === column ? { ...item, children: [...item.children, link] } : item) };
+const footerOutline = (items: MenuItem[]) =>
+  JSON.stringify(items.map(column => [column.title, column.url, column.auto ?? "", column.children.map(link => [link.title, link.url, link.children.length])]));
+
+const oldFooterOutline = (withReviewsLink: boolean) => JSON.stringify(FOOTER_BEFORE_2026_12_15.map(([title, links]) => [
+  title, "", "", [...links, ...(withReviewsLink && title === "Client care" ? [["Client reviews", "/reviews"] as const] : [])].map(([text, url]) => [text, url, 0]),
+]));
+
+export function withFooterLayout(menu: Menu): Menu | null {
+  const outline = footerOutline(menu.items);
+  if (outline !== oldFooterOutline(false) && outline !== oldFooterOutline(true)) return null;
+  const seeded = defaultMenus(menu.editedAt).menus.find(seed => seed.id === DEFAULT_MENU_IDS.footer);
+  return seeded ? { ...menu, items: seeded.items } : null;
 }

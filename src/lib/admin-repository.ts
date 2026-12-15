@@ -28,7 +28,7 @@ import { applyManualMembers, handPickedIds, hasHandPicked, readCollectionInput, 
 import { normalizeRedirect } from "@/lib/redirect-rules";
 import { claimPathWrites, movedPathWrites } from "@/lib/seo-rules";
 import { migrateLegacyDiscount, quoteInUsd, toCents, fromCents, type DiscountQuote, type LegacyDiscount, type PricingLine } from "@/lib/discounts";
-import { addFooterReviewsLinkOnce, ensureMenus } from "@/lib/menu-store";
+import { ensureMenus, updateFooterLayoutOnce } from "@/lib/menu-store";
 import { ensureMetaobjects } from "@/lib/metaobject-store";
 import { fulfilOrder } from "@/lib/order-store";
 import type { CheckoutLineSnapshot } from "@/lib/abandoned-checkouts";
@@ -224,11 +224,11 @@ function ensureMetaobjectsOnce(db: Sqlite) {
 }
 // The header and footer menus (src/lib/menu-store.ts): a database without them gets the links the storefront showed
 // before menus could be edited. Called on every database() call, like ensureDiscounts, so a running server gets them.
-// A footer saved before the /reviews page gets its "Client reviews" link, once.
+// A footer still as it was seeded before 2026-12-15 gets the owner's new footer links, once.
 function ensureMenusOnce(db: Sqlite) {
   if (global.__gemoireMenusDb === db) return;
   global.__gemoireMenusDb = db;
-  try { ensureMenus(db); addFooterReviewsLinkOnce(db); } catch (error) { global.__gemoireMenusDb = undefined; throw error; }
+  try { ensureMenus(db); updateFooterLayoutOnce(db); } catch (error) { global.__gemoireMenusDb = undefined; throw error; }
 }
 // Discounts saved before they could combine are moved to the record of src/lib/discounts.ts. Called on every
 // database() call, like ensureInventory, so a server that was already running moves them too. Records in the new

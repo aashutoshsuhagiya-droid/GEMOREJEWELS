@@ -6,7 +6,7 @@ import {
   type Menu, type MenuErrors, type MenuPlace, type MenuPlaceChoice, type MenuPlacement,
 } from "@/lib/menus";
 
-import { withFooterReviewsLink } from "@/lib/menus";
+import { withFooterLayout } from "@/lib/menus";
 
 // The server side of Admin → Menus. The rules are in src/lib/menus.ts. Menus are entity_store rows of the kind
 // "menus" (so the data export keeps them), and which menu shows in the header and which in the footer is the
@@ -176,16 +176,17 @@ export function deleteMenu(db: Sqlite, id: string, seenEditedAt?: unknown): { st
   }).immediate();
 }
 
-// "Client reviews" in the footer (withFooterReviewsLink in src/lib/menus.ts), added to the menu placed in the footer
-// once per database. The key is written even when nothing changed, so an owner who removes the link in Admin → Menus
-// keeps it removed after a restart. Runs after ensureMenus, so a new database already has the link from the seed and
-// only gets the key. The menu's editedAt moves on, so an admin tab still open on the old copy gets the 409 "changed in
-// another tab" instead of saving the link away. A missing or unreadable menu is left as it is: it must not stop the
-// database from opening.
-const FOOTER_REVIEWS_KEY = "menu-footer-reviews-link-v1";
+// The footer's links of 2026-12-15 (withFooterLayout in src/lib/menus.ts), given to the menu placed in the footer once
+// per database, and only while it is the untouched old seed. The key is written even when nothing changed, so later
+// edits in Admin → Menus are never undone after a restart. Runs after ensureMenus, so a new database already has the
+// new links from the seed and only gets the key. The menu's editedAt moves on, so an admin tab still open on the old
+// copy gets the 409 "changed in another tab" instead of saving the old links back. A missing or unreadable menu is
+// left as it is: it must not stop the database from opening. (It replaces the 2026-12-14 "Client reviews" step, whose
+// key "menu-footer-reviews-link-v1" is no longer read: the owner's list has no such link.)
+const FOOTER_LAYOUT_KEY = "menu-footer-layout-2026-12-15";
 
-export function addFooterReviewsLinkOnce(db: Sqlite, now: string = new Date().toISOString()) {
-  const done = () => Boolean(db.prepare("SELECT 1 FROM meta_store WHERE key=?").get(FOOTER_REVIEWS_KEY));
+export function updateFooterLayoutOnce(db: Sqlite, now: string = new Date().toISOString()) {
+  const done = () => Boolean(db.prepare("SELECT 1 FROM meta_store WHERE key=?").get(FOOTER_LAYOUT_KEY));
   if (done()) return;
   db.transaction(() => {
     if (done()) return;
@@ -193,10 +194,10 @@ export function addFooterReviewsLinkOnce(db: Sqlite, now: string = new Date().to
     try {
       const footerId = menuPlacement(db).footer;
       const stored = footerId ? readOne(db, footerId) : undefined;
-      const changed = stored ? withFooterReviewsLink(stored) : null;
+      const changed = stored ? withFooterLayout(stored) : null;
       if (stored && changed) update = { ...changed, editedAt: later(stored.editedAt) };
     } catch { update = null; }
     if (update) write(db, update);
-    db.prepare("INSERT INTO meta_store (key,json,updated_at) VALUES (?,?,?)").run(FOOTER_REVIEWS_KEY, JSON.stringify({ completedAt: now }), now);
+    db.prepare("INSERT INTO meta_store (key,json,updated_at) VALUES (?,?,?)").run(FOOTER_LAYOUT_KEY, JSON.stringify({ completedAt: now }), now);
   }).immediate();
 }
