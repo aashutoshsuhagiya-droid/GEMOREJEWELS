@@ -15,18 +15,16 @@ export function CraftsmanshipSection() {
       <div className="shell showroom-grid">
         <div>
           <p className="eyebrow eyebrow-light">Our Craftsmanship</p>
-          <h2>Crafted by hand, measured by nothing less than perfect</h2>
+          <h2>
+            Made with Care.<br /> Designed by You.
+          </h2>
           <p className="craft-copy">
-            Every Gemoire piece begins with a lab-grown diamond — cut to the same brilliance as a
-            mined stone, without the footprint. We match each diamond to your setting, one at a time.
+            Every Gemoire piece starts with an idea. Choose your favorite design, select your
+            diamond and metal, and make it your own.
           </p>
           <p className="craft-copy">
-            In our atelier a single craftsman designs, sets and finishes your ring by hand. Every
-            prong is seated, polished and checked under the loupe before it earns the Gemoire name.
-          </p>
-          <p className="craft-copy">
-            Before it ships, each ring is independently certified and covered by our lifetime
-            warranty — so the craft you choose today stays flawless for decades.
+            From the first step to the final finish, every detail is carefully crafted to bring
+            your vision to life.
           </p>
           <div className="craft-actions">
             <Link href="/collections/engagement" className="button button-white">Customize Now</Link>
