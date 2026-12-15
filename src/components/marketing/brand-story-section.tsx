@@ -18,19 +18,17 @@ export function BrandStorySection() {
         </div>
         <div className="brand-story-content">
           <p className="eyebrow">Who we are</p>
-          <h2>Jewelry, made to be kept for a lifetime</h2>
+          <h2>Why Choose Gemoire Jewels?</h2>
           <p className="brand-story-text">
-            Gemoire was built on one idea: fine jewellery should be honest. Every piece begins with
-            a lab-grown diamond — the same chemistry as a mined stone, made to be accessible and
-            free from conflict.
+            At Gemoire, we believe fine jewelry should be beautiful, meaningful and made with care.
           </p>
           <p className="brand-story-text">
-            Each ring is set by hand in our atelier, one piece at a time, then independently
-            certified and backed by a lifetime warranty.
+            We bring together lab-grown diamonds, thoughtful designs and quality craftsmanship to
+            create jewelry for life’s special moments and everyday wear.
           </p>
           <p className="brand-story-text">
-            Because our stones are grown in tightly controlled environments, their origin is fully
-            traceable and their footprint far lighter — responsible jewellery, without compromise.
+            From choosing your diamond to the final details, we want every piece to feel personal
+            and worth keeping.
           </p>
           <Link href="/about" className="button button-outline">About us</Link>
         </div>
