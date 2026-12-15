@@ -34,11 +34,12 @@ import { fulfilOrder } from "@/lib/order-store";
 import type { CheckoutLineSnapshot } from "@/lib/abandoned-checkouts";
 import { DiscountsChangedError, collectionDiscountProblem, moveLegacyDiscounts, orderDiscounts, priceBagFor, productDiscountProblem, recordDiscountUse, type Membership as DiscountMembership } from "@/lib/discount-store";
 import { SHOP_PAY_PAYMENT_METHOD, type ShopPayAttempt, type ShopPaySelection, type ShopPaySessionRecord } from "@/lib/shop-pay";
+import { faqs as storeFaqs, previousSeedFaqs } from "@/data/faqs";
 
 type Sqlite = Database.Database;
 // __gemoireInventoryDbV2: the history table gained the Incoming and purchase order columns. A server that was already
 // running set the first marker before they existed, so the marker was renamed to make it add them.
-declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; var __gemoireInventoryDbV2: Sqlite | undefined; var __gemoireDiscountsDb: Sqlite | undefined; var __gemoireMenusDb: Sqlite | undefined; var __gemoireMetaobjectsDb: Sqlite | undefined; }
+declare global { var __gemoireDb: Sqlite | undefined; var __gemoireMediaDb: Sqlite | undefined; var __gemoireInventoryDbV2: Sqlite | undefined; var __gemoireDiscountsDb: Sqlite | undefined; var __gemoireMenusDb: Sqlite | undefined; var __gemoireMetaobjectsDb: Sqlite | undefined; var __gemoireFaqContentDb: Sqlite | undefined; }
 
 const imagePool = [
   "https://images.unsplash.com/photo-1605100804763-247f67b3557e?auto=format&fit=crop&w=1200&q=85",
@@ -198,6 +199,7 @@ function database(): Sqlite {
     ensureDiscounts(global.__gemoireDb);
     ensureMenusOnce(global.__gemoireDb);
     ensureMetaobjectsOnce(global.__gemoireDb);
+    replaceSeedFaqsOnce(global.__gemoireDb);
     return global.__gemoireDb;
   }
   const filename = sqliteDatabasePath();
@@ -213,8 +215,35 @@ function database(): Sqlite {
   ensureDiscounts(db);
   ensureMenusOnce(db);
   ensureMetaobjectsOnce(db);
+  replaceSeedFaqsOnce(db);
   synchronizeAllProductReviewSummaries();
   return db;
+}
+// The FAQ list of src/data/faqs.ts (2026-12-15), once per database. FAQs still exactly as first seeded (faq-1 to
+// faq-8) are removed, the new ones go first, and FAQs the owner added or edited stay, after them. The key is written
+// even when nothing changed, so a FAQ deleted in Admin → FAQs stays deleted after a restart. Called on every
+// database() call, like the menus, so a server that was already running gets the new list too.
+const FAQ_CONTENT_KEY = "faq-content-2026-12-15";
+const faqRecord = (faq: (typeof storeFaqs)[number], index: number): Faq => ({ ...faq, position: index, published: true });
+function replaceSeedFaqsOnce(db: Sqlite) {
+  if (global.__gemoireFaqContentDb === db) return;
+  global.__gemoireFaqContentDb = db;
+  try { replaceSeedFaqs(db); } catch (error) { global.__gemoireFaqContentDb = undefined; throw error; }
+}
+function replaceSeedFaqs(db: Sqlite) {
+  const done = () => Boolean(db.prepare("SELECT 1 FROM meta_store WHERE key=?").get(FAQ_CONTENT_KEY));
+  if (done()) return;
+  db.transaction(() => {
+    if (done()) return;
+    const stored = (db.prepare("SELECT json FROM entity_store WHERE kind='faqs'").all() as { json: string }[]).map(row => JSON.parse(row.json) as Faq);
+    const asSeeded = (faq: Faq) => previousSeedFaqs.some((seed, index) => faq.id === `faq-${index + 1}` && faq.question === seed.question && faq.answer === seed.answer);
+    const isNew = (faq: Faq) => storeFaqs.some(item => item.id === faq.id);
+    stored.filter(asSeeded).forEach(faq => db.prepare("DELETE FROM entity_store WHERE kind='faqs' AND id=?").run(faq.id));
+    storeFaqs.map(faqRecord).filter(faq => !stored.some(item => item.id === faq.id)).forEach(faq => put(db, "faqs", faq));
+    stored.filter(faq => !asSeeded(faq) && !isNew(faq)).sort((a, b) => a.position - b.position)
+      .forEach((faq, index) => put(db, "faqs", { ...faq, position: storeFaqs.length + index }));
+    putMeta(db, FAQ_CONTENT_KEY, { completedAt: new Date().toISOString() });
+  }).immediate();
 }
 // Admin → Metaobjects' starting lists (src/lib/metaobject-store.ts), once per database, like the menus.
 function ensureMetaobjectsOnce(db: Sqlite) {
@@ -289,7 +318,7 @@ function seed(db: Sqlite) {
   const products = makeProducts(); const customers = makeCustomers(); const orders = makeOrders(products, customers);
   orders.forEach(order => { const customer = customers.find(item => item.id === order.customerId)!; if (order.paymentStatus !== "Pending") customer.totalSpent += order.totalUsd; customer.orderCount += 1; });
   const collections: Collection[] = ["Aaria", "Kavya", "Mira"].map((name, index) => ({ id: name.toLowerCase(), name, slug: name.toLowerCase(), description: `${name} is a quietly considered GEMOIREJEWELSLLP collection.`, coverImage: imagePool[index], productIds: products.filter(product => product.collectionIds.includes(name.toLowerCase())).map(product => product.id), homepage: true, homepageOrder: index, megaProductId: products[index].id, revenue30d: 18655 + index * 5616, baseCurrency: "USD" as const })).concat([{ id: "ready-to-ship", name: "Ready-to-Ship", slug: "ready-to-ship", description: "Pieces ready to begin their next chapter this week.", coverImage: imagePool[3], productIds: products.filter(product => product.readyToShip).map(product => product.id), homepage: true, homepageOrder: 3, megaProductId: products[4].id, revenue30d: 13930, baseCurrency: "USD" as const }]);
-  const faqs: Faq[] = ["How long will my ring take to craft?", "Do you ship worldwide?", "What is a lab-grown diamond?", "Which diamond shape is right for me?", "Is there a lifetime warranty?", "Do you offer moissanite?", "Where are your showrooms?", "Will my diamond come with certification?"].map((question, index) => ({ id: `faq-${index + 1}`, question, answer: index === 0 ? "Most made-to-order rings are crafted in four to six weeks. Ready-to-ship pieces leave our studio within ten business days." : "Our client care team will guide you through every detail with clear, considered advice.", position: index, published: true }));
+  const faqs: Faq[] = [...storeFaqs].map(faqRecord);
   type ReviewPlatform = "Google" | "Trustpilot" | "Jagga" | "Facebook";
   const platforms: ReviewPlatform[] = ["Google", "Trustpilot", "Jagga", "Facebook"];
   const platformReviewBase: Record<ReviewPlatform, string> = {
