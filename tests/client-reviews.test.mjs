@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import {
   PENDING_REVIEW_CAP, REVIEW_LIMITS, checkReviewSubmission, pageOfReviews, readReviewQuery, reviewsHref, summarizeReviews,
 } from "../src/lib/client-reviews.ts";
-import { FOOTER_REVIEWS_LINK, defaultMenus, walkItems, withFooterReviewsLink } from "../src/lib/menus.ts";
+import { defaultMenus, walkItems, withFooterLayout } from "../src/lib/menus.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const read = relativePath => readFileSync(resolve(root, relativePath), "utf8");
@@ -85,30 +85,66 @@ test("a review from the form is checked field by field", () => {
   assert.equal(checkReviewSubmission({ ...good, name: "Asha\u0000\u0007K." }, pieces).review?.name, "Asha K.", "control characters are dropped");
 });
 
-test("the footer's Client care column gets the reviews link: new menus from the seed, saved menus once", () => {
-  const seed = defaultMenus("2026-12-14T00:00:00.000Z").menus.find(menu => menu.handle === "footer");
-  const care = seed.items.find(item => item.title === "Client care");
-  assert.deepEqual(care.children.at(-1) && { title: care.children.at(-1).title, url: care.children.at(-1).url }, { title: FOOTER_REVIEWS_LINK.title, url: "/reviews" });
-  assert.equal(withFooterReviewsLink(seed), null, "a menu that has the link already is left alone");
+// The footer had a "Client reviews" link from 2026-12-14; the owner's list of 2026-12-15 has none (src/lib/menus.ts,
+// withFooterLayout). The /reviews page itself stays.
+test("the footer follows the owner's list of 2026-12-15: new menus from the seed, the old seeded footer once", () => {
+  const seed = defaultMenus("2026-12-15T00:00:00.000Z").menus.find(menu => menu.handle === "footer");
+  const links = menu => menu.items.map(column => [column.title, column.children.map(link => [link.title, link.url])]);
+  assert.deepEqual(links(seed), [
+    ["Shop", [["Engagement Rings", "/collections/engagement"], ["Wedding Rings", "/collections/wedding"], ["Fine Jewelry", "/collections/fine-jewelry"], ["Best Sellers", "/collections/best-sellers"], ["Ready-to-Ship", "/collections/ready-to-ship"]]],
+    ["About Us", [["Our Story", "/about"], ["Diamond Origins", "/about#origins"], ["Our Craftsmanship", "/about#craftsmanship"], ["Journal", "/blog"]]],
+    ["Client Care", [["Shipping Policy", "/shipping-policy"], ["Returns & Exchanges", "/return-exchange-policy"], ["Ring Sizing", "/ring-sizing"], ["FAQs", "/faq"], ["Contact Us", "/contact"]]],
+    ["Policies", [["Payment Policy", "/payment-policy"], ["Privacy Policy", "/privacy-policy"], ["Terms of Service", "/terms-of-service"]]],
+  ]);
+  assert.equal(withFooterLayout(seed), null, "the new footer is left alone");
 
-  const old = { ...seed, items: seed.items.map(item => item === care ? { ...item, children: care.children.slice(0, -1) } : item) };
-  const updated = withFooterReviewsLink(old);
-  const column = updated.items.find(item => item.title === "Client care");
-  assert.deepEqual(column.children.map(item => item.url), ["/shipping-policy", "/return-exchange-policy", "/ring-sizing", "/faq", "/reviews"]);
-  assert.equal(column.children.at(-1).id, "item-client-reviews");
-  assert.deepEqual(updated.items.filter(item => item.title !== "Client care"), old.items.filter(item => item.title !== "Client care"), "the other columns are untouched");
-  assert.equal(old.items.find(item => item.title === "Client care").children.length, 4, "the stored menu object is not changed in place");
-
-  const renamed = { ...old, items: old.items.map(item => item.title === "Client care" ? { ...item, title: "  CLIENT CARE " } : item) };
-  assert.ok(withFooterReviewsLink(renamed), "the column is found whatever its case");
-  const taken = { ...old, items: [...old.items, { id: "item-client-reviews", title: "Other", url: "/about", children: [] }] };
-  const ids = [...walkItems(withFooterReviewsLink(taken).items)].map(entry => entry.item.id);
-  assert.equal(new Set(ids).size, ids.length, "the new link's id is not one the menu uses");
-  assert.equal(withFooterReviewsLink({ ...old, items: old.items.filter(item => item.title !== "Client care") }), null, "no Client care column: the owner decides where the link goes");
-  for (const url of ["/reviews?rating=5", "/reviews/", "/reviews#write-review"]) {
-    const linked = { ...old, items: [...old.items, { id: "x", title: "Reviews", url, children: [] }] };
-    assert.equal(withFooterReviewsLink(linked), null, url);
+  // The footer seeded from 2026-12-10 to 2026-12-14, as a database stores it, with its own ids.
+  let n = 100;
+  const item = (title, url, children = []) => ({ id: `item-seed-${++n}`, title, url, children });
+  const oldFooter = withReviewsLink => ({ ...seed, createdAt: "2026-12-10T00:00:00.000Z", editedAt: "2026-12-14T10:00:00.000Z", items: [
+    item("Shop", "", [item("Engagement rings", "/collections/engagement"), item("Wedding rings", "/collections/wedding"), item("Fine jewellery", "/collections/fine-jewelry"), item("Ring styles", "/ring-styles"), item("Ready-to-ship", "/collections/ready-to-ship")]),
+    item("About us", "", [item("Our story", "/about"), item("Diamond origins", "/about#origins"), item("Our ateliers", "/about#ateliers"), item("Journal", "/blog")]),
+    item("Client care", "", [item("Shipping Policy", "/shipping-policy"), item("Returns & exchanges", "/return-exchange-policy"), item("Ring sizing", "/ring-sizing"), item("FAQs", "/faq"), ...(withReviewsLink ? [item("Client reviews", "/reviews")] : [])]),
+    item("Policies", "", [item("Payment Policy", "/payment-policy"), item("Privacy Policy", "/privacy-policy"), item("Terms of Service", "/terms-of-service"), item("Contact us", "/contact")]),
+  ] });
+  for (const withReviewsLink of [false, true]) {
+    const old = oldFooter(withReviewsLink);
+    const updated = withFooterLayout(old);
+    assert.deepEqual(links(updated), links(seed), `the old seeded footer ${withReviewsLink ? "with" : "without"} the Client reviews link gets the owner's list`);
+    const { items: _new, ...kept } = updated;
+    const { items: _old, ...before } = old;
+    assert.deepEqual(kept, before, "id, title, handle and dates stay (menu-store moves editedAt on when it writes)");
+    assert.equal(old.items[0].children[0].title, "Engagement rings", "the stored menu object is not changed in place");
+    const ids = [...walkItems(updated.items)].map(entry => entry.item.id);
+    assert.equal(new Set(ids).size, ids.length, "every link has its own id");
   }
+
+  // A footer the owner changed in Admin → Menus is theirs.
+  const old = oldFooter(true);
+  const changeColumn = (index, change) => ({ ...old, items: old.items.map((column, at) => at === index ? change(column) : column) });
+  const edited = {
+    "a column taken out": { ...old, items: old.items.slice(0, 3) },
+    "a link taken out": changeColumn(0, column => ({ ...column, children: column.children.slice(1) })),
+    "a link added": changeColumn(1, column => ({ ...column, children: [...column.children, item("Showroom", "/showroom")] })),
+    "a column renamed": changeColumn(1, column => ({ ...column, title: "About" })),
+    "a link renamed": changeColumn(2, column => ({ ...column, children: column.children.map(link => link.url === "/faq" ? { ...link, title: "Help" } : link) })),
+    "a link pointed elsewhere": changeColumn(3, column => ({ ...column, children: column.children.map(link => link.url === "/contact" ? { ...link, url: "/showroom" } : link) })),
+    "a column heading made a link": changeColumn(0, column => ({ ...column, url: "/collections/all" })),
+    "a sub-link added under a link": changeColumn(0, column => ({ ...column, children: column.children.map((link, at) => at === 0 ? { ...link, children: [item("Solitaire", "/collections/engagement")] } : link) })),
+    "the columns reordered": { ...old, items: [...old.items].reverse() },
+    "the reviews link moved": { ...old, items: old.items.map(column => column.title === "Client care" ? { ...column, children: [column.children.at(-1), ...column.children.slice(0, -1)] } : column) },
+  };
+  for (const [change, menu] of Object.entries(edited)) assert.equal(withFooterLayout(menu), null, change);
+
+  const store = read("src/lib/menu-store.ts");
+  const once = store.slice(store.indexOf("export function updateFooterLayoutOnce"));
+  assert.match(once, /const done = \(\) => Boolean\(db\.prepare\("SELECT 1 FROM meta_store WHERE key=\?"\)\.get\(FOOTER_LAYOUT_KEY\)\);\s*if \(done\(\)\) return;\s*db\.transaction\(\(\) => \{\s*if \(done\(\)\) return;/, "its key is checked before and inside the transaction");
+  assert.match(once, /const footerId = menuPlacement\(db\)\.footer;\s*const stored = footerId \? readOne\(db, footerId\) : undefined;\s*const changed = stored \? withFooterLayout\(stored\) : null;/, "the menu shown in the footer, by the rule in menus.ts");
+  assert.match(once, /update = \{ \.\.\.changed, editedAt: later\(stored\.editedAt\) \}/, "an admin tab open on the old copy can't save the old links back");
+  assert.match(once, /\} catch \{ update = null; \}\s*if \(update\) write\(db, update\);\s*db\.prepare\("INSERT INTO meta_store \(key,json,updated_at\) VALUES \(\?,\?,\?\)"\)\.run\(FOOTER_LAYOUT_KEY,/, "the key is written whether or not anything changed");
+  assert.match(once, /\}\)\.immediate\(\);/, "and it takes the write lock first");
+  assert.doesNotMatch(store, /withFooterReviewsLink|FOOTER_REVIEWS_KEY/, "nothing adds the Client reviews link back");
+  assert.match(read("src/lib/admin-repository.ts"), /try \{ ensureMenus\(db\); updateFooterLayoutOnce\(db\); \}/, "it runs after the seed, so a new database already has the new links");
 });
 
 test("a sent review waits: saved as pending, and every storefront list shows published reviews only", () => {

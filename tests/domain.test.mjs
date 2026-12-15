@@ -3647,9 +3647,9 @@ test("menus: the storefront draws the placed menus, and a new database starts wi
   assert.deepEqual(jewelry.children.map(child => child.title), ["Shop by metal", "Collections", "Guidance"], "Jewelry opens the mega menu it opened before");
   assert.equal(jewelry.children[1].auto, "header-collections");
   assert.deepEqual(jewelry.children[2].children.map(link => [link.title, link.url]), [["Diamond education", "/faq"], ["Our craft promise", "/faq"], ["Book an appointment", "/showroom"], ["Find your setting", "/"]]);
-  // Client care's fifth link is "Client reviews" (/reviews), added 2026-12-14 (tests/client-reviews.test.mjs).
-  assert.deepEqual(footer.items.map(group => [group.title, group.children.length]), [["Shop", 5], ["About us", 4], ["Client care", 5], ["Policies", 4]]);
-  assert.equal(footer.items[0].children.find(link => link.title === "Fine jewellery").url, "/collections/fine-jewelry", "the footer's broken Fine jewellery link goes to the real page");
+  // The footer's links are the owner's list of 2026-12-15 (tests/client-reviews.test.mjs has every link).
+  assert.deepEqual(footer.items.map(group => [group.title, group.children.length]), [["Shop", 5], ["About Us", 4], ["Client Care", 5], ["Policies", 3]]);
+  assert.equal(footer.items[0].children.find(link => link.title === "Fine Jewelry").url, "/collections/fine-jewelry", "the footer's broken Fine jewellery link goes to the real page");
   for (const menu of menus) assert.equal(checkMenu(menu, menuContext({ takenHandles: new Set() })).errors, undefined, `${menu.title} passes its own check`);
   const allIds = [...walkItems([...main.items, ...footer.items])].map(entry => entry.item.id);
   assert.equal(new Set(allIds).size, allIds.length, "every seeded item has its own id");
@@ -3670,7 +3670,7 @@ test("menus: the storefront draws the placed menus, and a new database starts wi
   assert.equal(tidyLink(" https://gemorejewels.vercel.app/collections/sale?x=1#y ", ["gemorejewels.vercel.app"]), "/collections/sale?x=1#y", "a pasted address on this site is kept as its path");
   assert.equal(tidyLink("https://example.com/a", ["gemorejewels.vercel.app"]), "https://example.com/a");
   assert.equal(menuSummary(main), "Sale, Ready-to-Ship, Engagement Rings, Wedding Rings, Jewelry");
-  assert.ok(footer.items[0].children.some(link => link.url === "/ring-styles"), "the footer keeps its Ring styles link");
+  assert.ok(!footer.items[0].children.some(link => link.url === "/ring-styles"), "Best Sellers took the footer's Ring styles place (the owner's list, 2026-12-15)");
 });
 
 test("menus: a main menu seeded before 2026-12-14 loses the mega menus under Engagement Rings and Wedding Rings, each once", () => {
@@ -3737,7 +3737,7 @@ test("menus: a main menu seeded before 2026-12-14 loses only Ring Styles, Loose 
 
   assert.equal(withoutRetiredHeaderLinks(defaultMenus("2026-12-14T00:00:00.000Z").menus[0]), null, "a menu from today's seed has nothing to change");
   assert.equal(withoutRetiredHeaderLinks({ ...oldMain, id: "menu-holiday" }), null, "a menu the owner made is left alone, wherever it is placed, even with all three links in it");
-  assert.equal(withoutRetiredHeaderLinks(defaultMenus("2026-12-14T00:00:00.000Z").menus[1]), null, "the footer menu keeps its Ring styles link");
+  assert.equal(withoutRetiredHeaderLinks(defaultMenus("2026-12-14T00:00:00.000Z").menus[1]), null, "the footer menu is not the header's, so this rule leaves it alone");
   assert.deepEqual(withoutRetiredHeaderLinks({ ...oldMain, items: [...kept(), menuItem("gifts", "Presents", "/collections/gifts")] }).items, kept(), "a renamed item is found by its link");
   assert.deepEqual(withoutRetiredHeaderLinks({ ...oldMain, items: [menuItem("sale", "Sale", "/collections/sale"), menuItem("stones", "Loose Stones", "/collections/loose-stones"), menuItem("jew", "Jewelry", "/collections/fine-jewelry")] }).items.map(item => item.id), ["sale", "jew"], "a menu holding only one of the three loses that one");
   for (const url of ["/collections/gifts?sort=price", "/collections/gift-for-her", "/collections/gifts/", "/ring-styles#halo", ""]) {
